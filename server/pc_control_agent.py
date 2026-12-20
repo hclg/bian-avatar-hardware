@@ -126,12 +126,21 @@ def get_screen_size() -> tuple[int, int]:
         return 1920, 1080
 
 
-def capture_screen_jpeg(max_width: int = 960, quality: int = 72) -> bytes:
-    from PIL import ImageGrab
-    img = ImageGrab.grab().convert("RGB")
-    if img.width > max_width:
-        ratio = max_width / float(img.width)
-        img = img.resize((max_width, int(img.height * ratio)))
+def capture_screen_jpeg(max_width: int = 960, quality: int = 72, allow_placeholder: bool = True) -> bytes:
+    from PIL import Image, ImageDraw, ImageGrab
+    try:
+        img = ImageGrab.grab().convert("RGB")
+        if img.width > max_width:
+            ratio = max_width / float(img.width)
+            img = img.resize((max_width, int(img.height * ratio)))
+    except Exception as e:
+        if not allow_placeholder:
+            raise RuntimeError(f"screen_locked_or_unavailable: {e}") from e
+        img = Image.new("RGB", (640, 360), (7, 15, 27))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([16, 16, 623, 343], outline=(0, 229, 255), width=2)
+        draw.text((155, 145), "BIAN VISION // DESKTOP LOCKED", fill=(0, 229, 255))
+        draw.text((140, 185), "Unlock Windows to resume live screen feed", fill=(160, 200, 220))
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
@@ -180,7 +189,15 @@ def send_wol(mac_str: str = Z690_MAC) -> dict:
 
 
 def analyze_screen_with_vision(question: str = "请用简洁中文描述当前电脑屏幕上显示的内容，如果有报错或重点信息请直接指出。") -> dict:
-    jpg = capture_screen_jpeg(max_width=1024, quality=75)
+    try:
+        jpg = capture_screen_jpeg(max_width=1024, quality=75, allow_placeholder=False)
+    except Exception:
+        return {
+            "ok": False,
+            "error": "screen_locked",
+            "analysis": "电脑当前处于锁屏或息屏状态，解锁桌面后我就能立刻看到屏幕内容啦。",
+            "active_window": get_active_window_title(),
+        }
     b64 = base64.b64encode(jpg).decode("ascii")
     payload = {
         "model": AG_MODEL,
