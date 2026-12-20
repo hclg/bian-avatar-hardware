@@ -80,20 +80,30 @@ def set_autostart(enable: bool) -> None:
 
 
 def start_server() -> None:
-    if is_port_open(8000) and is_port_open(8003):
-        print("[OK] 彼岸服务器已经在运行中 (8000 / 8003)")
+    if is_port_open(8000) and is_port_open(8003) and is_port_open(8010):
+        print("[OK] 彼岸服务器已经在运行中 (8000 / 8003 / 8010)")
         return
+    if PID_FILE.exists():
+        import psutil
+        try:
+            current = psutil.Process(int(PID_FILE.read_text("utf-8")))
+            if any(Path(a).name == "bian_server_daemon.py" for a in current.cmdline()):
+                print("[WARN] 现有守护进程尚未就绪，请检查日志")
+                return
+        except (ValueError, psutil.NoSuchProcess):
+            pass
     STOP_FILE.unlink(missing_ok=True)
     pyw = str(VENV_PYTHONW if VENV_PYTHONW.exists() else VENV_PYTHON)
     subprocess.Popen(
         [pyw, str(DAEMON_SCRIPT)],
         cwd=str(BASE_DIR),
         creationflags=CREATE_NO_WINDOW | DETACHED_PROCESS,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         close_fds=True,
     )
     print("正在后台启动彼岸服务器 (WSL xiaozhi-server + Windows 端口转发)...", flush=True)
     for _ in range(15):
-        if is_port_open(8000) and is_port_open(8003):
+        if is_port_open(8000) and is_port_open(8003) and is_port_open(8010):
             print("[OK] 彼岸服务器启动成功！(端口 8000 & 8003 在线)")
             return
         time.sleep(1.0)
@@ -101,39 +111,16 @@ def start_server() -> None:
 
 
 def stop_server() -> None:
+    if not PID_FILE.exists():
+        print("[WARN] 未找到受管实例，请检查服务状态")
+        return
     STOP_FILE.write_text("stop", encoding="utf-8")
-    if PID_FILE.exists():
-        try:
-            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
-            subprocess.run(
-                ["taskkill", "/F", "/T", "/PID", str(pid)],
-                creationflags=CREATE_NO_WINDOW,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
-        PID_FILE.unlink(missing_ok=True)
-    # Also stop any standalone tcp_forwarder.py and WSL app.py
-    subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'tcp_forwarder\\.py|bian_server_daemon\\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-        ],
-        creationflags=CREATE_NO_WINDOW,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    subprocess.run(
-        ["wsl", "-d", "Ubuntu", "bash", "-c", "killall python3 2>/dev/null || true"],
-        creationflags=CREATE_NO_WINDOW,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    STOP_FILE.unlink(missing_ok=True)
-    print("[OK] 彼岸服务器已全部停止")
+    for _ in range(30):
+        if not PID_FILE.exists() and not any(is_port_open(p) for p in (8000,8003,8010)):
+            print("[OK] 彼岸服务器已停止")
+            return
+        time.sleep(1)
+    print("[WARN] 停止尚未完成，请检查日志，不会终止其他 Python 服务")
 
 
 def query_robot() -> dict | None:
@@ -161,6 +148,7 @@ def set_robot_power(mode: str) -> None:
 def print_status() -> None:
     ws_ok = is_port_open(8000)
     ota_ok = is_port_open(8003)
+    hub_ok = is_port_open(8010)
     auto_ok = is_autostart_enabled()
     rob = query_robot()
 
@@ -168,6 +156,7 @@ def print_status() -> None:
     print("       🌸 彼岸漫游体 V1.5 服务器控制开关")
     print("==============================================")
     print(f"  服务器状态 (8000/8003) : {'[运行中]' if (ws_ok and ota_ok) else '[已停止]'}")
+    print("  桌面 Hub (8010)       " + ("[监听中]" if hub_ok else "[未就绪]"))
     print(f"  Windows 开机自动启动   : {'[已开启]' if auto_ok else '[已关闭]'}")
     if rob:
         pm = "休眠省电中" if rob.get("power_mode") == "sleep" else "正常运行中"

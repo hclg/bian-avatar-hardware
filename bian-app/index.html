@@ -186,7 +186,7 @@
         </div>
 
         <div class="hud-card">
-          <div class="hud-title"><span>[04] 华硕 Z690 电脑全控矩阵 (键鼠 / 音量 / 软件 / Shell)</span><span>I225-V</span></div>
+          <div class="hud-title"><span>[04] 华硕 Z690 电脑全控矩阵 (键鼠 / 音量 / 软件)</span><span>I225-V</span></div>
           <div class="row">
             <button class="btn green" onclick="wakePc()">⚡ 远程开机</button>
             <button class="btn" onclick="pcCmd('lock_screen')">🔒 锁屏</button>
@@ -206,16 +206,15 @@
             <button class="btn" onclick="pcCmd('hotkey',{keys:'win+d'})">🖥 显示桌面</button>
           </div>
           <div class="row" style="margin-top:9px">
-            <input id="appInput" placeholder="软件/网址/文字/PowerShell命令 (如: 微信 / b站 / notepad / 你好)">
+            <input id="appInput" placeholder="应用别名或文字 (如: 微信 / b站 / notepad / 你好)">
           </div>
           <div class="row">
             <button class="btn" onclick="pcCmd('open_app',{app:$('appInput').value})">🚀 打开软件</button>
             <button class="btn" onclick="pcCmd('type_text',{text:$('appInput').value,press_enter:true})">⌨ 输入文字</button>
-            <button class="btn gold" onclick="pcCmd('run_cmd',{command:$('appInput').value})">💻 执行命令</button>
             <button class="btn red" onclick="pcCmd('close_app',{process:$('appInput').value})">✖ 关闭进程</button>
           </div>
           <div class="row" style="margin-top:9px">
-            <input id="pcTok" type="password" value="3Sih3lqdNI7hVMFx7RBpeN5prbVTZdlE" placeholder="外网访问密钥 (本地桌面端免填)">
+            <input id="pcTok" type="password" value="" placeholder="外网访问密钥 (本地桌面端免填)">
           </div>
         </div>
       </div>
@@ -246,10 +245,15 @@ async function otaCheck(){try{log('OTA检查: '+await apiPost('./api/rover/ota_c
 async function wakePc(){try{log('WoL开机: '+await apiPost('./api/rover/wake_pc',{}))}catch(e){log('WoL失败: '+e.message)}}
 async function pcCmd(action,extra={}){try{log('电脑控制: '+await apiPost('./api/pc',{action,...extra}))}catch(e){log('电脑控制失败: '+e.message)}}
 
-function refreshScreen(){
-  const tok=encodeURIComponent(($('pcTok').value||'').trim());
-  $('screenImg').src='./api/screen.jpg?t='+Date.now()+'&token='+tok;
-  $('screenCap').textContent='实时画面 · '+new Date().toLocaleTimeString();
+async function refreshScreen(){
+  try{
+    const res=await fetch('./api/screen.jpg',{headers:authHdr(),cache:'no-store'});
+    if(!res.ok)throw Error(res.status);
+    const previous=$('screenImg').src;
+    $('screenImg').src=URL.createObjectURL(await res.blob());
+    if(previous.startsWith('blob:'))URL.revokeObjectURL(previous);
+    $('screenCap').textContent='画面 · '+new Date().toLocaleTimeString();
+  }catch{ $('screenCap').textContent='无法读取画面，请检查授权。'; }
 }
 
 async function seeScreen(){
@@ -304,7 +308,6 @@ async function refreshAll(){
 }
 
 refreshAll();
-refreshScreen();
 setInterval(refreshAll, 6000);
 </script>
 </body>

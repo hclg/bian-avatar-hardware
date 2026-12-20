@@ -30,7 +30,7 @@ def _get_token() -> str:
     ):
         if p.exists():
             return p.read_text(encoding="utf-8").strip()
-    return "3Sih3lqdNI7hVMFx7RBpeN5prbVTZdlE"
+    raise RuntimeError("Bian Hub 尚未配对")
 
 
 def _call_hub(path: str, payload: dict | None = None, timeout: int = 25) -> dict:

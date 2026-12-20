@@ -1,6 +1,7 @@
 """Zero-LLM-latency voice fast-path for Bian Rover V1.5 physical commands."""
 
 import asyncio
+from pathlib import Path
 import json
 import re
 import urllib.request
@@ -23,11 +24,23 @@ def _clean(text: str) -> str:
     return re.sub(r"[\s，。！？、,.!?~～…“”\"'：:;；\-—]+", "", text or "").strip()
 
 
+def direct_stop(text):
+    return _clean(text).removeprefix("彼岸") in {"停下", "停车", "急停", "别动", "立定", "停止", "停止移动"}
+
+
+def unsafe_reference(text):
+    return bool(re.search(r"(不|别|没有|如果|假如|刚才|他说|她说|比如|举例|能否|怎么|为什么|吗|[?“”「」?])", text)
+                and re.search(r"(前进|后退|向前|向后|往前|往后|向左|向右|往左|往右|转|过来|巡逻|关机|休眠|升级|锁屏|点击|打开|开微信|重启|停止|停下|走|移动|跳舞|扭|删除|发送)", text)
+                and not direct_stop(text))
+
+
 def _match_rover_command(text: str) -> Optional[Tuple[str, Dict[str, Any], str, str]]:
     """
     Returns (mcp_tool_name, args, emotion, cute_reply) if text is a clear direct Rover command,
     else None (fall through to normal LLM chat).
     """
+    if unsafe_reference(text):
+        return None
     cleaned = _clean(text)
     if not cleaned or len(cleaned) > 16:
         return None
@@ -53,7 +66,7 @@ def _match_rover_command(text: str) -> Optional[Tuple[str, Dict[str, Any], str, 
         return ("self_chassis_perform", {"emote": "spin_happy"}, "laughing", "好呀，开心转圈圈给你看！")
     if any(k in cleaned for k in ("扭一扭", "扭动", "撒娇", "跳个舞", "跳舞")):
         return ("self_chassis_perform", {"emote": "wiggle"}, "loving", "嘿嘿，扭一扭撒个娇~")
-    if any(k in cleaned for k in ("巡逻", "巡检", "转一转")):
+    if cleaned in ("巡逻", "巡检", "转一转"):
         return ("self_chassis_perform", {"emote": "patrol"}, "thinking", "收到，开始巡逻桌面啦！")
     if any(k in cleaned for k in ("害羞", "躲起来")):
         return ("self_chassis_perform", {"emote": "shy_retreat"}, "embarrassed", "哎呀，害羞退退退~")
@@ -80,6 +93,8 @@ def _match_rover_command(text: str) -> Optional[Tuple[str, Dict[str, Any], str, 
 
 
 def _match_pc_command(text: str) -> Optional[Tuple[Dict[str, Any], str, str]]:
+    if unsafe_reference(text):
+        return None
     cleaned = _clean(text)
     if not cleaned or len(cleaned) > 16 or any(q in cleaned for q in _QUESTION_MARKERS):
         return None
@@ -111,10 +126,10 @@ def _call_pc_agent(payload: Dict[str, Any]) -> str:
         method="POST",
         headers={
             "Content-Type": "application/json",
-            "Authorization": "Bearer 3Sih3lqdNI7hVMFx7RBpeN5prbVTZdlE",
+            "Authorization": "Bearer " + (Path(__file__).resolve().parents[2] / "data/pc_agent_token.txt").read_text("utf-8").strip(),
         },
     )
-    with urllib.request.urlopen(req, timeout=3) as resp:
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3) as resp:
         return resp.read().decode("utf-8")
 
 
@@ -123,61 +138,42 @@ async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, sp
     If `text` matches a clear Bian Rover physical/power/OTA or PC-control command,
     execute immediately (~15ms) without waiting for 2 LLM turns.
     """
-    pc_matched = _match_pc_command(text)
-    if pc_matched:
-        payload, emotion, reply = pc_matched
-        await send_stt_message(conn, text)
-        conn.client_abort = False
-        conn.sentence_id = str(uuid.uuid4().hex)
-        try:
-            res = await asyncio.to_thread(_call_pc_agent, payload)
-            conn.logger.bind(tag=TAG).info(f"[电脑极速控制] {payload} -> {res}")
-        except Exception as e:
-            conn.logger.bind(tag=TAG).warning(f"[电脑极速控制] 失败: {e}")
-        speak_fn(conn, reply)
-        return True
-
-    matched = _match_rover_command(text)
-    if not matched:
+    if unsafe_reference(text):
         return False
-
-    mcp_client = getattr(conn, "mcp_client", None)
-    if not mcp_client or not getattr(mcp_client, "tools", None):
+    pc = _match_pc_command(text)
+    matched = None if pc else _match_rover_command(text)
+    if not pc and not matched:
         return False
-
-    tool_name, args, emotion, reply = matched
-    if not mcp_client.has_tool(tool_name):
-        return False
-
-    conn.logger.bind(tag=TAG).info(
-        f"[极速直通] 语音='{text}' -> {tool_name}({args}) (跳过LLM双轮等待)"
-    )
     await send_stt_message(conn, text)
     conn.client_abort = False
-    conn.sentence_id = str(uuid.uuid4().hex)
-
-    # 1. Fire live emotion to LCD right away
+    conn.sentence_id = uuid.uuid4().hex
+    emotion, reply = "neutral", "没有确认执行结果，请检查设备。"
     try:
-        await conn.websocket.send(
-            json.dumps(
-                {
-                    "type": "llm",
-                    "text": reply,
-                    "emotion": emotion,
-                    "session_id": conn.session_id,
-                }
-            )
-        )
-    except Exception:
-        pass
-
-    # 2. Fire MCP tool directly over WebSocket (~15ms latency!)
-    try:
-        res = await call_mcp_tool(conn, mcp_client, tool_name, args, timeout=6)
-        conn.logger.bind(tag=TAG).info(f"[极速直通] 执行结果: {res}")
-    except Exception as e:
-        conn.logger.bind(tag=TAG).warning(f"[极速直通] 执行异常: {e}")
-
-    # 3. Speak snappy acknowledgment immediately via TTS
-    speak_fn(conn, reply)
+        if pc:
+            payload, mood, _ = pc
+            if payload["action"] in {"shutdown_pc", "sleep_pc", "lock_screen", "mouse_click"}:
+                reply = "这项操作请在电脑上确认。"
+            else:
+                res = json.loads(await asyncio.to_thread(_call_pc_agent, payload))
+                if res.get("ok") is True:
+                    emotion, reply = mood, "电脑收到了打开应用的请求。"
+        else:
+            tool_name, args, mood, _ = matched
+            client = getattr(conn, "mcp_client", None)
+            if args.get("emote") == "patrol":
+                reply = "暂不支持无人巡逻，请在现场手动控制。"
+            elif tool_name in {"self_system_check_ota_update", "self_system_set_power_mode"}:
+                reply = "请在控制台确认电源或升级操作。"
+            elif client and client.has_tool(tool_name):
+                raw = await call_mcp_tool(conn, client, tool_name, args, timeout=6)
+                res = json.loads(raw) if isinstance(raw, str) else raw
+                if res.get("ok") is True:
+                    emotion = mood
+                    reply = "收到刹车回执。" if args.get("action") == "brake" else "底盘收到指令了。"
+    except Exception as exc:
+        conn.logger.bind(tag=TAG).warning(f"直通操作未确认: {type(exc).__name__}")
+    if not conn.client_abort:
+        await conn.websocket.send(json.dumps({"type": "llm", "text": reply,
+            "emotion": emotion, "session_id": conn.session_id}))
+        speak_fn(conn, reply)
     return True
