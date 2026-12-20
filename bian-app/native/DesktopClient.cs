@@ -22,9 +22,13 @@ public static class DesktopClient
     const string Robot="http://192.168.1.144/api/";
     public static Task<JsonObject?> Get(string name)=>Client.GetFromJsonAsync<JsonObject>(name);
     public static Task<JsonObject?> Rover()=>Get(Robot+"status");
+    // Both the Hub and ESP32 read a fixed Content-Length. JsonContent streams
+    // chunked JSON and can appear as an empty request on these endpoints.
+    static StringContent Body(object value)=>new(JsonSerializer.Serialize(value),Encoding.UTF8,"application/json");
     public static async Task<JsonObject> Post(string name,object body)
     {
-        using var response=await Client.PostAsJsonAsync(name,body);
+        using var payload=Body(body);
+        using var response=await Client.PostAsync(name,payload);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
@@ -53,7 +57,7 @@ public static class DesktopClient
     public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct)
     {
         if(hub){
-            using var req=new HttpRequestMessage(HttpMethod.Post,"stream"){Content=JsonContent.Create(new{message=text})};
+            using var req=new HttpRequestMessage(HttpMethod.Post,"stream"){Content=Body(new{message=text})};
             using var response=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
             response.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);

@@ -6,6 +6,7 @@ Supports both interactive menu (double-click 彼岸服务器开关.bat) and CLI 
 """
 
 import argparse
+import http.client
 import json
 import os
 import socket
@@ -79,8 +80,34 @@ def set_autostart(enable: bool) -> None:
             print("[OK] 已关闭 Windows 开机自动启动")
 
 
+def hub_ready() -> bool:
+    try:
+        with _OPENER.open("http://127.0.0.1:8010/health", timeout=1.5) as response:
+            data = json.load(response)
+            return data.get("ok") is True and data.get("agent") == "Bian-Hub-V4"
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):
+        return False
+
+
+def voice_services() -> tuple[bool, bool]:
+    # The forwarder accepts TCP before WSL is ready. Check the two read-only
+    # handlers through the same LAN address the robot uses.
+    host = get_lan_ip()
+
+    def read(path: str) -> str:
+        try:
+            with _OPENER.open(f"http://{host}:{path}", timeout=1.5) as response:
+                return response.read(4096).decode("utf-8").strip()
+        except (OSError, ValueError, http.client.HTTPException):
+            return ""
+
+    socket_ok = read("8000/xiaozhi/v1/") == "Server is running"
+    ota_ok = f"ws://{host}:8000/xiaozhi/v1/" in read("8003/xiaozhi/ota/")
+    return socket_ok, ota_ok
+
+
 def start_server() -> None:
-    if is_port_open(8000) and is_port_open(8003) and is_port_open(8010):
+    if hub_ready() and all(voice_services()):
         print("[OK] 彼岸服务器已经在运行中 (8000 / 8003 / 8010)")
         return
     if PID_FILE.exists():
@@ -103,8 +130,8 @@ def start_server() -> None:
     )
     print("正在后台启动彼岸服务器 (WSL xiaozhi-server + Windows 端口转发)...", flush=True)
     for _ in range(15):
-        if is_port_open(8000) and is_port_open(8003) and is_port_open(8010):
-            print("[OK] 彼岸服务器启动成功！(端口 8000 & 8003 在线)")
+        if hub_ready() and all(voice_services()):
+            print("[OK] 彼岸服务器启动成功！(端口 8000 / 8003 / Hub V4 就绪)")
             return
         time.sleep(1.0)
     print("[WARN] 启动超时，请检查 tmp\\bian_daemon.log")
@@ -146,17 +173,17 @@ def set_robot_power(mode: str) -> None:
 
 
 def print_status() -> None:
-    ws_ok = is_port_open(8000)
-    ota_ok = is_port_open(8003)
-    hub_ok = is_port_open(8010)
+    ws_ok, ota_ok = voice_services()
+    hub_ok = hub_ready()
     auto_ok = is_autostart_enabled()
     rob = query_robot()
 
     print("\n==============================================")
-    print("       🌸 彼岸漫游体 V1.5 服务器控制开关")
+    print("       彼岸本机服务与设备状态")
     print("==============================================")
-    print(f"  服务器状态 (8000/8003) : {'[运行中]' if (ws_ok and ota_ok) else '[已停止]'}")
-    print("  桌面 Hub (8010)       " + ("[监听中]" if hub_ok else "[未就绪]"))
+    print("  语音服务 (8000)        " + ("[就绪]" if ws_ok else "[未就绪]"))
+    print("  OTA 本地路由 (8003)    " + ("[就绪]" if ota_ok else "[未就绪或地址不匹配]"))
+    print("  桌面 Hub V4 (8010)     " + ("[就绪]" if hub_ok else "[未就绪]"))
     print(f"  Windows 开机自动启动   : {'[已开启]' if auto_ok else '[已关闭]'}")
     if rob:
         pm = "休眠省电中" if rob.get("power_mode") == "sleep" else "正常运行中"

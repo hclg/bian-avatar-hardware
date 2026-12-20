@@ -11,6 +11,7 @@ def mapping():
         yield ROOT / "server" / name, SERVER / name
     for name in ("bian_voice.py", "rover_fast_cmd.py"):
         yield ROOT / "server" / name, SERVER / "core/utils" / name
+    yield ROOT/"server/helloHandle.py", SERVER/"core/handle/helloHandle.py"
     yield ROOT/"server/receiveAudioHandle.py", SERVER/"core/handle/receiveAudioHandle.py"
     yield ROOT/"server/bian_pc_agent_tools.py", SERVER/"plugins_func/functions/bian_pc_agent_tools.py"
     for name in ("App.xaml", "App.xaml.cs", "Bian.csproj", "DesktopClient.cs",

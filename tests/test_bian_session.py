@@ -75,6 +75,20 @@ class TestSession(unittest.TestCase):
         self.hub.bridge(dict(req,op="record",reply="旧的",epoch=ctx["epoch"]))
         self.assertFalse(self.hub.state()["messages"])
 
+    def test_discovery_does_not_disclose_or_claim(self):
+        hello = dict(op="hello", device=self.device)
+        self.assertFalse(self.hub.bridge(hello)["paired"])
+        self.assertEqual(self.hub.state()["candidate"], self.device)
+        self.hub.update(dict(op="pair", value=self.device))
+        self.start()
+        self.end()
+        result = self.hub.bridge(hello)
+        self.assertTrue(result["paired"])
+        self.assertNotIn("history", result)
+        self.assertNotIn("notice", result)
+        self.assertEqual(self.hub.state()["tasks"][0]["delivery"], "pending")
+        self.assertTrue(self.hub.state()["voiceActive"])
+
     def test_restart_persists_no_dialogue(self):
         with tempfile.TemporaryDirectory() as d:
             db = Path(d)/"test.sqlite"

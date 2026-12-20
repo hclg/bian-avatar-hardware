@@ -220,6 +220,8 @@ class Session:
                 self._signal()
             self.last_voice = time.time()
             base = {"ok": True, "paired": True, "epoch": self.epoch, "mode": self.prefs["mode"]}
+            if data["op"] == "hello":
+                return base
             if data["op"] == "claim":
                 return {**base, **self.claim("rover")}
             if data["op"] == "context":
