@@ -43,10 +43,12 @@
 - **主控**：ESP32-S3-N16R8（16MB Flash / 8MB OPI PSRAM）
 - **外设**：1.69" ST7789V 屏幕、INMP441 I2S 麦克风、MAX98357A I2S 功放、PCA9685（I2C `GPIO1/2`）+ V318 双路 N20 电机驱动（NVS 已持久化 `left_invert: true`）
 - **局域网地址**：`http://192.168.1.144`
-  - 状态查询：`GET http://192.168.1.144/api/status`
-  - 无线 OTA 升级：`POST http://192.168.1.144/api/ota`（直接上传编译后的 `.bin`，无需插 USB）
-  - 版本检查：`POST http://192.168.1.144/api/ota_check`
-  - 底盘控制：`POST http://192.168.1.144/api/chassis`
+  - 状态查询：`GET http://192.168.1.144/api/status`（返回版本、运行分区 `ota_0`/`ota_1`、下一 OTA 分区、编译时间、RSSI、PCA9685 状态）
+  - 无线 OTA 刷写：`POST http://192.168.1.144/api/ota`（直接 POST `xiaozhi.bin` 原始二进制流，写入备用分区并自动重启；内置双分区防变砖回滚）
+  - URL 拉取 OTA：`POST http://192.168.1.144/api/ota_url`（`{"url":"http://.../xiaozhi.bin"}`）
+  - 资源包 OTA：`POST http://192.168.1.144/api/ota_assets_url`（`{"url":"http://.../custom_assets.bin"}`）
+  - 服务端版本检查：`POST http://192.168.1.144/api/ota_check`
+  - 底盘/动作/电源控制：`POST /api/move`、`POST /api/power`、`POST /api/calibrate`、`POST /api/probe`、`POST /api/reboot`
 - **双云容灾**：固件 `v3.2.0` 优先 3 秒超时连接本地 `192.168.1.6:8003`，失败自动切换至云端 `https://bian.hclogo.cn/xiaozhi/ota/` ➔ `wss://bian.hclogo.cn/xiaozhi/v1/`。
 - **远程开机（WoL）**：固件内置 `self.system.wake_pc` MCP 工具，向宿主机广播魔术包。
 
@@ -85,13 +87,30 @@
 - 说明：一条命令自动拉起 `tcp_forwarder.py`、`pc_control_agent.py`（Bian Hub `:8010`）、`ssh -R 18010` 隧道和 WSL `xiaozhi-server`（`app.py`）。
 - 日志目录：`C:\Users\HCLG\Projects\xiaozhi-server\tmp\`（`bian_daemon.log`、`pc_agent.log`、`xiaozhi_server.log`、`tcp_forwarder.log`、`cloud_tunnel.log`）。
 
-### 5.2 固件编译与无线 OTA（WSL Ubuntu）
-```bash
-# 在 WSL Ubuntu 中编译 ESP32-S3 固件（ESP-IDF v6.1 位于 /opt/esp/esp-idf）
-wsl -d Ubuntu bash -c "source /opt/esp/esp-idf/export.sh && cd /mnt/c/Users/HCLG/Projects/xiaozhi-esp32 && idf.py build"
-```
-- 编译产物：`C:\Users\HCLG\Projects\xiaozhi-esp32\build\xiaozhi.bin`
-- 无线升级：通过 `deploy_rover_ota.py` 或直接向 `http://192.168.1.144/api/ota` POST 二进制固件（升级完成后核对 `/api/status` 的 `version` 与 `running_partition`）。
+### 5.2 固件开发、编译与一键无线 OTA 完整流程（无需插 USB）
+
+1. **在固件仓拉分支并提升版本号**：
+   - 进入 `C:\Users\HCLG\Projects\xiaozhi-esp32`，按分支规范从 `origin/main` 创建 `codex/<任务名>`。
+   - 核对并递增 `C:\Users\HCLG\Projects\xiaozhi-esp32\CMakeLists.txt` 第 12 行的 `set(PROJECT_VER "3.x.x")`（当前线上为 `3.2.0`）。
+   - 板级核心代码位于 `main/boards/bread-compact-wifi-lcd/`（含 `rover_ota_server.cc`、`rover_chassis.cc`、`compact_wifi_board_lcd.cc` 等）。
+2. **在 WSL Ubuntu 中使用 ESP-IDF v6.1 编译固件**：
+   ```powershell
+   wsl -d Ubuntu bash -c "source /opt/esp/esp-idf/export.sh && cd /mnt/c/Users/HCLG/Projects/xiaozhi-esp32 && idf.py build"
+   ```
+   - 编译产物路径：`C:\Users\HCLG\Projects\xiaozhi-esp32\build\xiaozhi.bin`
+3. **升级前检查机器人在线状态（只读）**：
+   ```powershell
+   C:\Users\HCLG\Projects\xiaozhi-server\.venv\Scripts\python.exe C:\Users\HCLG\Projects\bian-avatar-hardware\scripts\ota_upgrade_rover.py --check-only
+   ```
+4. **一键无线 OTA 刷写并自动校验分区切换（A/B 双分区防变砖）**：
+   ```powershell
+   C:\Users\HCLG\Projects\xiaozhi-server\.venv\Scripts\python.exe C:\Users\HCLG\Projects\bian-avatar-hardware\scripts\ota_upgrade_rover.py --bin C:\Users\HCLG\Projects\xiaozhi-esp32\build\xiaozhi.bin --ip 192.168.1.144
+   ```
+   - 脚本会自动绕过本机系统代理（防止 Mihomo 劫持局域网请求）、校验 ESP32 固件头 `0xE9`、上传 `.bin` 到 `POST http://192.168.1.144/api/ota`、等待小车重启并验证 `running_partition` 已在 `ota_0` ↔ `ota_1` 间成功翻转、`version` 已更新、`pca9685_online: true`。
+   - **备用方式**：也可直接在浏览器打开 `http://192.168.1.144/` 或桌面贾维斯 HUD `http://127.0.0.1:8010/` 上传 `xiaozhi.bin`。
+   - **极少数离线救砖兜底（USB 线刷）**：仅当设备无法连 Wi-Fi 时接 USB 串口，在 WSL/本机用 `idf.py -p <COM口> flash` 烧录。
+5. **OTA 验收通过后再合入固件仓 `main`**：
+   - 将 `xiaozhi-esp32` 任务分支推送并合入 `origin/main`，汇报中分开写明「固件代码合入 SHA」与「实机 OTA 版本/分区验证结果」。
 
 ### 5.3 重新打包桌面 `.exe`（贾维斯控制台）
 ```powershell
