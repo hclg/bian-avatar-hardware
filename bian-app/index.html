@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#020710">
+  <link rel="manifest" href="./manifest.json">
+  <title>彼岸 V3.0 // 贾维斯全知战术中枢</title>
+  <style>
+    :root{
+      --bg:#020710;--panel:rgba(6,19,36,.84);--cyan:#00f0ff;--cyan-dim:rgba(0,240,255,.22);
+      --gold:#ffb703;--red:#ff3355;--green:#00ff9d;--text:#d8f6ff;--muted:#6ea8c4;
+    }
+    *{box-sizing:border-box;margin:0;padding:0;font-family:"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif}
+    body{
+      background:
+        radial-gradient(circle at 50% 10%, rgba(0,240,255,.14), transparent 50%),
+        linear-gradient(rgba(0,240,255,.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,240,255,.04) 1px, transparent 1px),
+        var(--bg);
+      background-size:100% 100%, 28px 28px, 28px 28px, 100% 100%;
+      color:var(--text);min-height:100vh;padding:12px;overflow-x:hidden;
+    }
+    .shell{max-width:1180px;margin:0 auto;display:grid;gap:12px}
+    .topbar{
+      display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;
+      padding:10px 16px;background:var(--panel);border:1px solid var(--cyan-dim);
+      border-left:3px solid var(--cyan);backdrop-filter:blur(10px);
+      clip-path:polygon(0 0,calc(100% - 14px) 0,100% 14px,100% 100%,14px 100%,0 calc(100% - 14px));
+    }
+    .brand h1{font-size:16px;letter-spacing:1.4px;color:var(--cyan);text-shadow:0 0 12px rgba(0,240,255,.55)}
+    .brand small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+    .status-pills{display:flex;gap:7px;flex-wrap:wrap}
+    .pill{
+      font-size:11px;padding:4px 9px;border:1px solid var(--cyan-dim);background:rgba(0,240,255,.07);
+      color:var(--cyan);border-radius:3px;
+    }
+    .pill.ok{border-color:rgba(0,255,157,.45);color:var(--green);background:rgba(0,255,157,.08)}
+    .pill.warn{border-color:rgba(255,183,3,.45);color:var(--gold);background:rgba(255,183,3,.08)}
+    .pill.err{border-color:rgba(255,51,85,.45);color:var(--red);background:rgba(255,51,85,.08)}
+
+    .grid-2{display:grid;grid-template-columns:1fr 1.15fr;gap:12px}
+    @media(max-width:880px){.grid-2{grid-template-columns:1fr}}
+
+    .hud-card{
+      position:relative;background:var(--panel);border:1px solid var(--cyan-dim);padding:13px;
+      backdrop-filter:blur(10px);
+      clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,0 100%);
+    }
+    .hud-card::before{content:"";position:absolute;top:0;left:0;width:36px;height:2px;background:var(--cyan);box-shadow:0 0 8px var(--cyan)}
+    .hud-title{font-size:12px;letter-spacing:1px;color:var(--cyan);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+
+    .reactor-wrap{display:flex;align-items:center;gap:14px;margin-bottom:10px;flex-wrap:wrap}
+    .reactor{position:relative;width:104px;height:104px;flex:0 0 104px;display:grid;place-items:center}
+    .ring{position:absolute;border-radius:50%;border:2px solid transparent}
+    .r1{inset:0;border-top-color:var(--cyan);border-right-color:var(--cyan-dim);animation:spin 7s linear infinite}
+    .r2{inset:9px;border-bottom-color:var(--gold);border-left-color:rgba(255,183,3,.3);animation:spinR 4.5s linear infinite}
+    .r3{inset:20px;border:1px dashed var(--cyan);animation:spin 12s linear infinite}
+    .core{
+      width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;
+      color:#001219;background:radial-gradient(circle,#fff 0%,var(--cyan) 55%,#0077b6 100%);
+      box-shadow:0 0 22px var(--cyan),inset 0 0 10px #fff;
+    }
+    @keyframes spin{to{transform:rotate(360deg)}}
+    @keyframes spinR{to{transform:rotate(-360deg)}}
+
+    .telemetry{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12px}
+    .kv span{color:var(--muted);font-size:10px;display:block}
+    .kv b{color:#fff;font-family:Consolas,"Microsoft YaHei",monospace;font-size:12px}
+
+    .dpad{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;max-width:290px;margin:8px auto}
+    .btn{
+      background:rgba(0,240,255,.08);color:var(--text);border:1px solid var(--cyan-dim);
+      padding:9px 7px;font-size:12px;cursor:pointer;transition:.15s;
+      clip-path:polygon(0 0,calc(100% - 7px) 0,100% 7px,100% 100%,7px 100%,0 calc(100% - 7px));
+      touch-action:manipulation;
+    }
+    .btn:hover{background:rgba(0,240,255,.22);border-color:var(--cyan);box-shadow:0 0 10px rgba(0,240,255,.28)}
+    .btn:active{transform:scale(.97);background:var(--cyan);color:#001219;font-weight:700}
+    .btn.gold{border-color:rgba(255,183,3,.45);color:var(--gold);background:rgba(255,183,3,.08)}
+    .btn.red{border-color:rgba(255,51,85,.5);color:#ff8fa3;background:rgba(255,51,85,.12)}
+    .btn.green{border-color:rgba(0,255,157,.45);color:var(--green);background:rgba(0,255,157,.09)}
+    .row{display:flex;gap:7px;flex-wrap:wrap;margin-top:7px}
+    .row .btn{flex:1;min-width:74px}
+
+    input{
+      width:100%;background:rgba(2,10,22,.92);color:var(--cyan);border:1px solid var(--cyan-dim);
+      padding:8px 10px;font-size:12px;outline:none;
+    }
+    input:focus{border-color:var(--cyan);box-shadow:0 0 8px rgba(0,240,255,.25)}
+
+    .screen-box{
+      position:relative;background:#01060e;border:1px solid var(--cyan-dim);border-radius:4px;
+      overflow:hidden;min-height:165px;display:grid;place-items:center;margin-bottom:8px;
+    }
+    .screen-box img{width:100%;height:auto;display:block;max-height:240px;object-fit:contain}
+    .screen-cap{position:absolute;bottom:4px;left:6px;font-size:10px;background:rgba(2,7,16,.78);padding:2px 6px;color:var(--cyan)}
+
+    .terminal{
+      background:rgba(1,6,14,.92);border:1px solid var(--cyan-dim);padding:9px 11px;
+      font-family:Consolas,"Microsoft YaHei",monospace;font-size:12px;color:var(--green);
+      height:125px;overflow-y:auto;line-height:1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <div class="brand">
+        <h1>🌸 彼岸 V3.0 // 贾维斯全知战术中枢</h1>
+        <small>同源零跨域网关 · 实时屏幕视觉 · 双模型大脑 (Qwen 极速 / AG 4h-low 思考) · 全域自检</small>
+      </div>
+      <div class="status-pills">
+        <span class="pill" id="pRover">外骨骼: 检测中</span>
+        <span class="pill" id="pPc">Z690 电脑: 检测中</span>
+        <span class="pill" id="pLocal">本地大脑: 检测中</span>
+        <span class="pill" id="pCloud">东京云端: 检测中</span>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <!-- Left Column: Rover + Chat -->
+      <div style="display:grid;gap:12px">
+        <div class="hud-card">
+          <div class="hud-title"><span>[01] 外骨骼核心 &amp; 自身全域状态</span><span id="slotBadge">--</span></div>
+          <div class="reactor-wrap">
+            <div class="reactor">
+              <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
+              <div class="core" id="coreState">在线</div>
+            </div>
+            <div class="telemetry">
+              <div class="kv"><span>小车固件 / 模式</span><b id="tVer">--</b></div>
+              <div class="kv"><span>PCA9685 / Wi-Fi</span><b id="tPca">--</b></div>
+              <div class="kv"><span>电脑 CPU / 内存</span><b id="tCpu">--</b></div>
+              <div class="kv"><span>C盘剩余 / 分辨率</span><b id="tDisk">--</b></div>
+              <div class="kv" style="grid-column:1 / span 2"><span>当前电脑活动窗口</span><b id="tWin">--</b></div>
+            </div>
+          </div>
+
+          <div class="dpad">
+            <div></div><button class="btn" onclick="mv('forward')">▲ 前进</button><div></div>
+            <button class="btn" onclick="mv('turn_left')">◀ 左转</button>
+            <button class="btn red" onclick="mv('brake')">■ 急停</button>
+            <button class="btn" onclick="mv('turn_right')">▶ 右转</button>
+            <div></div><button class="btn" onclick="mv('backward')">▼ 后退</button><div></div>
+          </div>
+
+          <div class="row">
+            <button class="btn" onclick="em('wiggle')">💕 撒娇扭动</button>
+            <button class="btn" onclick="em('spin_happy')">✨ 开心转圈</button>
+            <button class="btn" onclick="em('patrol')">🚗 桌面巡逻</button>
+            <button class="btn" onclick="em('nod')">👀 凑近点头</button>
+          </div>
+          <div class="row">
+            <button class="btn gold" onclick="pwr('sleep')">🌙 休眠省电</button>
+            <button class="btn green" onclick="pwr('wake')">☀ 远程唤醒</button>
+            <button class="btn" onclick="otaCheck()">📡 检查 OTA</button>
+            <button class="btn" onclick="refreshAll()">🔄 刷新状态</button>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <div class="hud-title"><span>[02] 彼岸全能文字指挥 &amp; 事件日志</span><span>自然语言直控一切</span></div>
+          <div class="terminal" id="log">&gt; 贾维斯中枢 V3.0 已就绪（同源直连，零跨域拦截）。</div>
+          <div class="row" style="margin-top:8px">
+            <input id="chatInput" placeholder="输入任何指令：看看我屏幕上有什么 / 汇报状态 / 打开B站 / 音量大一点 / 前进..." onkeydown="if(event.key==='Enter')sendChat()">
+            <button class="btn green" style="flex:0 0 92px" onclick="sendChat()">⚡ 发送指令</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Live PC Vision + Full PC Control -->
+      <div style="display:grid;gap:12px">
+        <div class="hud-card">
+          <div class="hud-title">
+            <span>[03] 实时电脑视觉预览 (彼岸之眼)</span>
+            <div>
+              <button class="btn" style="padding:3px 9px" onclick="refreshScreen()">刷新画面</button>
+              <button class="btn green" style="padding:3px 9px" onclick="seeScreen()">👁️ 让彼岸看屏分析</button>
+            </div>
+          </div>
+          <div class="screen-box">
+            <img id="screenImg" alt="点击刷新画面预览当前电脑屏幕">
+            <div class="screen-cap" id="screenCap">点击「刷新画面」或「让彼岸看屏分析」</div>
+          </div>
+        </div>
+
+        <div class="hud-card">
+          <div class="hud-title"><span>[04] 华硕 Z690 电脑全控矩阵 (键鼠 / 音量 / 软件 / Shell)</span><span>I225-V</span></div>
+          <div class="row">
+            <button class="btn green" onclick="wakePc()">⚡ 远程开机</button>
+            <button class="btn" onclick="pcCmd('lock_screen')">🔒 锁屏</button>
+            <button class="btn gold" onclick="pcCmd('sleep_pc')">😴 睡眠</button>
+            <button class="btn red" onclick="if(confirm('确认10秒后关机？'))pcCmd('shutdown_pc',{delay_s:10})">⏻ 关机</button>
+          </div>
+          <div class="row">
+            <button class="btn" onclick="pcCmd('hotkey',{keys:'vol_down',repeat:4})">🔉 音量-</button>
+            <button class="btn" onclick="pcCmd('hotkey',{keys:'vol_up',repeat:4})">🔊 音量+</button>
+            <button class="btn" onclick="pcCmd('hotkey',{keys:'vol_mute'})">🔇 静音</button>
+            <button class="btn" onclick="pcCmd('hotkey',{keys:'play_pause'})">⏯ 播放/暂停</button>
+          </div>
+          <div class="row">
+            <button class="btn" onclick="pcCmd('mouse_click',{button:'left'})">🖱️ 左键</button>
+            <button class="btn" onclick="pcCmd('mouse_click',{button:'right'})">🖱️ 右键</button>
+            <button class="btn" onclick="pcCmd('hotkey',{keys:'alt+tab'})">📑 切窗口</button>
+            <button class="btn" onclick="pcCmd('hotkey',{keys:'win+d'})">🖥 显示桌面</button>
+          </div>
+          <div class="row" style="margin-top:9px">
+            <input id="appInput" placeholder="软件/网址/文字/PowerShell命令 (如: 微信 / b站 / notepad / 你好)">
+          </div>
+          <div class="row">
+            <button class="btn" onclick="pcCmd('open_app',{app:$('appInput').value})">🚀 打开软件</button>
+            <button class="btn" onclick="pcCmd('type_text',{text:$('appInput').value,press_enter:true})">⌨ 输入文字</button>
+            <button class="btn gold" onclick="pcCmd('run_cmd',{command:$('appInput').value})">💻 执行命令</button>
+            <button class="btn red" onclick="pcCmd('close_app',{process:$('appInput').value})">✖ 关闭进程</button>
+          </div>
+          <div class="row" style="margin-top:9px">
+            <input id="pcTok" type="password" value="3Sih3lqdNI7hVMFx7RBpeN5prbVTZdlE" placeholder="外网访问密钥 (本地桌面端免填)">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+const $=id=>document.getElementById(id);
+const log=m=>{const el=$('log');el.innerHTML=`&gt; [${new Date().toLocaleTimeString()}] ${m}<br>`+el.innerHTML};
+const authHdr=()=>({Authorization:'Bearer '+($('pcTok').value||'').trim()});
+
+async function apiGet(path){
+  const r=await fetch(path,{headers:authHdr()});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return await r.json();
+}
+async function apiPost(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...authHdr()},body:JSON.stringify(body)});
+  const txt=await r.text();
+  if(!r.ok)throw new Error('HTTP '+r.status+': '+txt);
+  return txt;
+}
+
+async function mv(a){try{log('底盘: '+await apiPost('./api/rover/move',{action:a,speed:80,duration_ms:700}))}catch(e){log('小车请求失败: '+e.message)}}
+async function em(e){try{log('动作: '+await apiPost('./api/rover/move',{emote:e}))}catch(err){log('小车请求失败: '+err.message)}}
+async function pwr(m){try{log('电源: '+await apiPost('./api/rover/power',{mode:m}));setTimeout(refreshAll,1200)}catch(e){log('电源切换失败: '+e.message)}}
+async function otaCheck(){try{log('OTA检查: '+await apiPost('./api/rover/ota_check',{}))}catch(e){log('OTA检查失败: '+e.message)}}
+async function wakePc(){try{log('WoL开机: '+await apiPost('./api/rover/wake_pc',{}))}catch(e){log('WoL失败: '+e.message)}}
+async function pcCmd(action,extra={}){try{log('电脑控制: '+await apiPost('./api/pc',{action,...extra}))}catch(e){log('电脑控制失败: '+e.message)}}
+
+function refreshScreen(){
+  const tok=encodeURIComponent(($('pcTok').value||'').trim());
+  $('screenImg').src='./api/screen.jpg?t='+Date.now()+'&token='+tok;
+  $('screenCap').textContent='实时画面 · '+new Date().toLocaleTimeString();
+}
+
+async function seeScreen(){
+  refreshScreen();
+  log('正在截取电脑屏幕并调用 AG 4h-low 视觉分析...');
+  try{
+    const res=JSON.parse(await apiPost('./api/pc',{action:'see_screen',question:'请用简洁中文描述当前电脑屏幕内容、活动窗口和重点信息。'}));
+    log('👁️ 彼岸看屏: '+(res.analysis||JSON.stringify(res)));
+  }catch(e){log('视觉分析失败: '+e.message)}
+}
+
+async function sendChat(){
+  const msg=$('chatInput').value.trim();
+  if(!msg)return;
+  $('chatInput').value='';
+  log('你: '+msg);
+  try{
+    const res=JSON.parse(await apiPost('./api/chat',{message:msg}));
+    log('🌸 彼岸: '+(res.reply||JSON.stringify(res)));
+    if(res.tool==='see_screen')refreshScreen();
+  }catch(e){log('指令失败: '+e.message)}
+}
+
+async function refreshAll(){
+  try{
+    const d=await apiGet('./api/overview');
+    const pc=d.pc||{}, rv=d.rover||{}, sv=d.server||{};
+    $('pPc').textContent='Z690 电脑: 在线';$('pPc').className='pill ok';
+    $('tCpu').textContent=pc.cpu_pct+'% / '+pc.ram_pct+'% ('+pc.ram_used_gb+'G)';
+    $('tDisk').textContent=pc.disk_c_free_gb+'GB / '+pc.screen;
+    $('tWin').textContent=pc.active_window||'桌面';
+
+    if(rv.online){
+      $('pRover').textContent='外骨骼: 在线';$('pRover').className='pill ok';
+      $('slotBadge').textContent=rv.running_partition+' ➔ '+rv.next_ota_partition;
+      $('tVer').textContent='v'+rv.version+' · '+(rv.power_mode==='sleep'?'休眠':'正常');
+      $('tPca').textContent=(rv.chassis&&rv.chassis.pca_awake?'已唤醒':'休眠')+' · '+rv.rssi+'dBm';
+      $('coreState').textContent=(rv.power_mode==='sleep')?'休眠':'在线';
+    }else{
+      $('pRover').textContent='外骨骼: 离线';$('pRover').className='pill err';
+      $('tVer').textContent='离线';$('tPca').textContent='--';$('coreState').textContent='离线';
+    }
+
+    $('pLocal').textContent=sv.local_online?'本地大脑: 在线':'本地大脑: 停止';
+    $('pLocal').className=sv.local_online?'pill ok':'pill err';
+    $('pCloud').textContent=sv.cloud_online?'东京云端: 在线':'东京云端: 离线';
+    $('pCloud').className=sv.cloud_online?'pill ok':'pill warn';
+  }catch(e){
+    $('pPc').textContent='中枢未连接';$('pPc').className='pill err';
+    log('状态刷新失败: '+e.message);
+  }
+}
+
+refreshAll();
+refreshScreen();
+setInterval(refreshAll, 6000);
+</script>
+</body>
+</html>
