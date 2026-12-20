@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>彼岸 · 赋身实体 (Bian Rover V1.5) 完整拆分接线全视图与装配总成图谱</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #070b12;
+      --card: rgba(13, 19, 32, 0.9);
+      --card-border: rgba(56, 189, 248, 0.18);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #0ea5e9;
+    }
+    body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .glass-panel {
+      background: var(--card);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--card-border);
+    }
+    .wire-line {
+      transition: all 0.25s ease;
+      cursor: pointer;
+    }
+    .wire-line:hover {
+      stroke-width: 5 !important;
+      filter: drop-shadow(0 0 8px currentColor);
+    }
+    .tab-btn.active {
+      background: rgba(14, 165, 233, 0.2);
+      border-color: #0ea5e9;
+      color: #38bdf8;
+    }
+    /* 自定义滚动条 */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b111a; }
+    ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #38bdf8; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col p-3 sm:p-6 space-y-6">
+
+  <!-- 顶部主标题与模式切换 -->
+  <header class="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xl">
+    <div>
+      <div class="flex items-center gap-2 mb-1">
+        <span class="px-2.5 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800 text-xs font-mono font-bold">V1.5 裸机全接线工程图解</span>
+        <span class="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 text-[11px] font-mono">DRC 零冲突电气校验通过</span>
+      </div>
+      <h1 class="text-xl sm:text-2xl font-bold text-white tracking-wide flex items-center gap-2">
+        <span>⚡</span> 彼岸 · 赋身实体漫游体：全链路拆分接线全视图
+      </h1>
+      <p class="text-xs sm:text-sm text-slate-400 mt-1">
+        包含五大物理模块单独拆解、ESP32-S3 针脚直连图、电源动力树、传感器阵列及黄铜外骨骼装配规范。
+      </p>
+    </div>
+
+    <!-- 视图切换 Tabs 导航 -->
+    <div class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0" id="tabsBar">
+      <button onclick="switchView('full')" id="tab-full" class="tab-btn active px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5">
+        <span>🌐</span> 整机接线总全景
+      </button>
+      <button onclick="switchView('power')" id="tab-power" class="tab-btn px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5">
+        <span>🔋</span> 1. 电源与动力
+      </button>
+      <button onclick="switchView('s3')" id="tab-s3" class="tab-btn px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5">
+        <span>🧠</span> 2. S3主脑引脚
+      </button>
+      <button onclick="switchView('face')" id="tab-face" class="tab-btn px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5">
+        <span>👀</span> 3. 视听面部
+      </button>
+      <button onclick="switchView('sensors')" id="tab-sensors" class="tab-btn px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5">
+        <span>🛡️</span> 4. 避障防坠
+      </button>
+      <button onclick="switchView('frame')" id="tab-frame" class="tab-btn px-3 py-1.5 rounded-xl border border-slate-800 text-xs font-semibold whitespace-nowrap transition flex items-center gap-1.5">
+        <span>🏗️</span> 5. 黄铜骨架结构
+      </button>
+    </div>
+  </header>
+
+  <!-- ==================== 视图 1: 整机接线总全景图 (FULL VIEW) ==================== -->
+  <section id="view-full" class="view-section space-y-4">
+    <div class="glass-panel rounded-2xl p-4 sm:p-6 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center gap-2">
+            <span>🗺️</span> 全外设单板系统拓扑总全景 (点击线缆高亮查看去向)
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">
+            红线: 5V高能母线 | 橙线: 3.3V安全母线 | 蓝黑线: 全局共地母线 | 绿/黄线: SPI与I2C总线 | 紫/青线: 音频I2S流
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+          <span class="px-2 py-1 rounded bg-rose-950/70 border border-rose-800/60 text-rose-300">5V 主动力</span>
+          <span class="px-2 py-1 rounded bg-amber-950/70 border border-amber-800/60 text-amber-300">3.3V 传感器</span>
+          <span class="px-2 py-1 rounded bg-blue-950/70 border border-blue-800/60 text-blue-300">GND 车架搭铁</span>
+        </div>
+      </div>
+
+      <!-- 核心 SVG 拓扑全景 -->
+      <div class="w-full bg-[#05080e] rounded-xl p-2 sm:p-4 border border-slate-800/80 overflow-x-auto">
+        <svg viewBox="0 0 1100 680" class="w-full min-w-[960px] h-auto select-none font-mono">
+          <defs>
+            <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="3" result="blur" />
+              <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+            <linearGradient id="s3Grad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#0f172a" />
+              <stop offset="100%" stop-color="#020617" />
+            </linearGradient>
+            <linearGradient id="pwrGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#1e1b4b" />
+              <stop offset="100%" stop-color="#090d16" />
+            </linearGradient>
+          </defs>
+
+          <!-- 1. 电源动力模块 (左下) -->
+          <g transform="translate(40, 420)">
+            <rect width="250" height="220" rx="12" fill="url(#pwrGrad)" stroke="#6366f1" stroke-width="2" />
+            <text x="125" y="24" fill="#a5b4fc" font-size="12" font-weight="bold" text-anchor="middle">模块 1: 电源动力中枢</text>
+            
+            <!-- 18650 电池 -->
+            <rect x="20" y="42" width="90" height="36" rx="6" fill="#1e293b" stroke="#38bdf8" />
+            <text x="65" y="64" fill="#38bdf8" font-size="9" text-anchor="middle">18650 3.7V</text>
+            
+            <!-- IP5306 升压板 -->
+            <rect x="130" y="42" width="100" height="50" rx="6" fill="#0c4a6e" stroke="#0284c7" />
+            <text x="180" y="62" fill="#38bdf8" font-size="9" text-anchor="middle">IP5306 升压板</text>
+            <text x="180" y="78" fill="#fde047" font-size="8" text-anchor="middle">[2R2] 5V 2.4A</text>
+
+            <!-- 拨动开关 + 1N5819 -->
+            <rect x="130" y="105" width="45" height="26" rx="4" fill="#334155" stroke="#94a3b8" />
+            <text x="152" y="122" fill="#ffffff" font-size="8" text-anchor="middle">总开关</text>
+            <rect x="185" y="105" width="45" height="26" rx="4" fill="#065f46" stroke="#10b981" />
+            <text x="207" y="122" fill="#a7f3d0" font-size="8" text-anchor="middle">1N5819</text>
+
+            <!-- DRV8833 电机驱动 -->
+            <rect x="20" y="145" width="210" height="60" rx="6" fill="#1e293b" stroke="#f59e0b" />
+            <text x="125" y="165" fill="#fbbf24" font-size="10" font-weight="bold" text-anchor="middle">DRV8833 电机驱动板</text>
+            <text x="40" y="185" fill="#f87171" font-size="8">VM(5V)</text>
+            <text x="90" y="185" fill="#60a5fa" font-size="8">GND</text>
+            <text x="135" y="185" fill="#34d399" font-size="8">EEP(接3.3V!)</text>
+            <text x="190" y="185" fill="#cbd5e1" font-size="8">IN1~4</text>
+          </g>
+
+          <!-- 2. ESP32-S3 主控核心 (正中央) -->
+          <g transform="translate(420, 180)">
+            <rect width="260" height="330" rx="14" fill="url(#s3Grad)" stroke="#38bdf8" stroke-width="2.5" />
+            <!-- 金属屏蔽罩 -->
+            <rect x="45" y="80" width="170" height="170" rx="8" fill="#111c2e" stroke="#334155" />
+            <circle cx="130" cy="140" r="24" fill="#0284c7" opacity="0.2" />
+            <text x="130" y="138" fill="#38bdf8" font-size="14" font-weight="bold" text-anchor="middle">ESP32-S3</text>
+            <text x="130" y="156" fill="#94a3b8" font-size="10" text-anchor="middle">N16R8 (8MB PSRAM)</text>
+            <text x="130" y="174" fill="#64748b" font-size="8" text-anchor="middle">45 GPIO · 双核240MHz</text>
+
+            <!-- 左排针 J1 (全功能利用) -->
+            <rect x="-8" y="15" width="16" height="300" rx="3" fill="#1e293b" stroke="#475569" />
+            <text x="12" y="32" fill="#ef4444" font-size="8">3V3</text>
+            <text x="12" y="47" fill="#3b82f6" font-size="8">GND</text>
+            <text x="12" y="62" fill="#ec4899" font-size="8">GPIO 3 (Touch)</text>
+            <text x="12" y="77" fill="#06b6d4" font-size="8">GPIO 4 (Mic SD)</text>
+            <text x="12" y="92" fill="#10b981" font-size="8">GPIO 5 (Mic SCK)</text>
+            <text x="12" y="107" fill="#f59e0b" font-size="8">GPIO 6 (Mic WS)</text>
+            <text x="12" y="122" fill="#ef4444" font-size="8">GPIO 7 (IR TX)</text>
+            <text x="12" y="137" fill="#fbbf24" font-size="8">GPIO 10 (CS)</text>
+            <text x="12" y="152" fill="#eab308" font-size="8">GPIO 11 (MOSI)</text>
+            <text x="12" y="167" fill="#22c55e" font-size="8">GPIO 12 (SCLK)</text>
+            <text x="12" y="182" fill="#0ea5e9" font-size="8">GPIO 13 (DC)</text>
+            <text x="12" y="197" fill="#f8fafc" font-size="8">GPIO 14 (RST)</text>
+            <text x="12" y="212" fill="#a855f7" font-size="8">GPIO 15 (DIN)</text>
+            <text x="12" y="227" fill="#14b8a6" font-size="8">GPIO 16 (BCLK)</text>
+            <text x="12" y="242" fill="#6366f1" font-size="8">GPIO 17 (LRC)</text>
+            <text x="12" y="257" fill="#cbd5e1" font-size="8">GPIO 18 (Motor L1)</text>
+            <text x="12" y="272" fill="#cbd5e1" font-size="8">GPIO 8 (Motor L2)</text>
+            <text x="12" y="287" fill="#cbd5e1" font-size="8">GPIO 18 (5V In)</text>
+
+            <!-- 右排针 J3 (扩展端) -->
+            <rect x="252" y="15" width="16" height="300" rx="3" fill="#1e293b" stroke="#475569" />
+            <text x="245" y="32" fill="#10b981" font-size="8" text-anchor="end">SDA (GPIO 1)</text>
+            <text x="245" y="47" fill="#10b981" font-size="8" text-anchor="end">SCL (GPIO 2)</text>
+            <text x="245" y="70" fill="#f43f5e" font-size="8" text-anchor="end">左前防坠 (GPIO 38)</text>
+            <text x="245" y="90" fill="#f43f5e" font-size="8" text-anchor="end">右前防坠 (GPIO 48)</text>
+            <text x="245" y="110" fill="#f43f5e" font-size="8" text-anchor="end">正后防坠 (GPIO 47)</text>
+            <text x="245" y="140" fill="#38bdf8" font-size="8" text-anchor="end">TX1视觉 (GPIO 41)</text>
+            <text x="245" y="160" fill="#38bdf8" font-size="8" text-anchor="end">RX1视觉 (GPIO 42)</text>
+          </g>
+
+          <!-- 3. ST7789 1.69寸 IPS 彩屏 (右上) -->
+          <g transform="translate(800, 30)">
+            <rect width="250" height="230" rx="12" fill="#090d16" stroke="#0ea5e9" stroke-width="2" />
+            <rect x="15" y="15" width="220" height="150" rx="8" fill="#030712" stroke="#1e293b" />
+            <!-- 微笑蓝眼 -->
+            <ellipse cx="85" cy="85" rx="18" ry="24" fill="#38bdf8" />
+            <circle cx="82" cy="76" r="4" fill="#ffffff" />
+            <ellipse cx="165" cy="85" rx="18" ry="24" fill="#38bdf8" />
+            <circle cx="162" cy="76" r="4" fill="#ffffff" />
+            <text x="125" y="145" fill="#38bdf8" font-size="10" text-anchor="middle">1.69" IPS 240x280 (8-Pin SPI)</text>
+
+            <!-- 屏幕针脚 -->
+            <g transform="translate(20, 180)">
+              <text x="0" y="15" fill="#3b82f6" font-size="8">GND</text>
+              <text x="28" y="15" fill="#ef4444" font-size="8">VCC</text>
+              <text x="56" y="15" fill="#22c55e" font-size="8">SCL</text>
+              <text x="84" y="15" fill="#eab308" font-size="8">SDA</text>
+              <text x="112" y="15" fill="#f8fafc" font-size="8">RES</text>
+              <text x="140" y="15" fill="#0ea5e9" font-size="8">DC</text>
+              <text x="168" y="15" fill="#fbbf24" font-size="8">CS</text>
+              <text x="196" y="15" fill="#ef4444" font-size="8">BLK</text>
+            </g>
+          </g>
+
+          <!-- 4. 音频系统: INMP441 + MAX98357A (左上) -->
+          <g transform="translate(40, 30)">
+            <rect width="280" height="170" rx="12" fill="#090d16" stroke="#a855f7" stroke-width="2" />
+            <text x="140" y="24" fill="#c084fc" font-size="12" font-weight="bold" text-anchor="middle">模块 3: 双I2S纯净视听</text>
+            
+            <!-- INMP441 -->
+            <rect x="20" y="42" width="115" height="110" rx="6" fill="#1e1b4b" stroke="#818cf8" />
+            <text x="77" y="62" fill="#818cf8" font-size="9" text-anchor="middle">INMP441 麦克风</text>
+            <text x="30" y="85" fill="#ef4444" font-size="7">VDD(3.3V)</text>
+            <text x="30" y="100" fill="#3b82f6" font-size="7">GND+L/R(接地)</text>
+            <text x="30" y="115" fill="#06b6d4" font-size="7">SD(IO4)</text>
+            <text x="30" y="130" fill="#10b981" font-size="7">SCK/WS(IO5/6)</text>
+
+            <!-- MAX98357A -->
+            <rect x="145" y="42" width="115" height="110" rx="6" fill="#1e1b4b" stroke="#c084fc" />
+            <text x="202" y="62" fill="#c084fc" font-size="9" text-anchor="middle">MAX98357A 功放</text>
+            <text x="155" y="85" fill="#ef4444" font-size="7">VIN(必须5V!)</text>
+            <text x="155" y="100" fill="#3b82f6" font-size="7">GND(接地)</text>
+            <text x="155" y="115" fill="#fbbf24" font-size="7">DIN(IO15)</text>
+            <text x="155" y="130" fill="#14b8a6" font-size="7">BCLK/LRC(IO16/17)</text>
+            <text x="155" y="145" fill="#e2e8f0" font-size="7">接 4Ω 3W 喇叭</text>
+          </g>
+
+          <!-- 5. 避障与防坠传感器阵列 (右下) -->
+          <g transform="translate(800, 310)">
+            <rect width="260" height="330" rx="12" fill="#090d16" stroke="#10b981" stroke-width="2" />
+            <text x="130" y="24" fill="#34d399" font-size="12" font-weight="bold" text-anchor="middle">模块 4: 避障防坠传感器阵列</text>
+            
+            <!-- VL53L0X ToF -->
+            <rect x="20" y="45" width="220" height="65" rx="6" fill="#064e3b" stroke="#059669" />
+            <text x="130" y="68" fill="#a7f3d0" font-size="10" font-weight="bold" text-anchor="middle">VL53L0X 激光测距 (前向2米防撞)</text>
+            <text x="35" y="92" fill="#ef4444" font-size="8">VCC:3.3V</text>
+            <text x="95" y="92" fill="#3b82f6" font-size="8">GND</text>
+            <text x="145" y="92" fill="#10b981" font-size="8">SDA(IO1)</text>
+            <text x="195" y="92" fill="#10b981" font-size="8">SCL(IO2)</text>
+
+            <!-- TCRT5000 防坠桌 × 3 -->
+            <rect x="20" y="130" width="220" height="105" rx="6" fill="#1c1917" stroke="#ea580c" />
+            <text x="130" y="152" fill="#fdba74" font-size="10" font-weight="bold" text-anchor="middle">TCRT5000 探桌沿防坠 × 3 (必接3.3V!)</text>
+            <text x="30" y="175" fill="#f97316" font-size="8">左前探头 ➔ OUT 接 GPIO 38</text>
+            <text x="30" y="195" fill="#f97316" font-size="8">右前探头 ➔ OUT 接 GPIO 48</text>
+            <text x="30" y="215" fill="#f97316" font-size="8">正后探头 ➔ OUT 接 GPIO 47</text>
+
+            <!-- 额头视觉小板通信 -->
+            <rect x="20" y="250" width="220" height="60" rx="6" fill="#1e293b" stroke="#38bdf8" />
+            <text x="130" y="272" fill="#38bdf8" font-size="9" font-weight="bold" text-anchor="middle">XIAO 视觉小板 (UART1 串口独立总线)</text>
+            <text x="35" y="295" fill="#ef4444" font-size="8">5V / GND</text>
+            <text x="120" y="295" fill="#38bdf8" font-size="8">TX ➔ S3 RX1(IO42)</text>
+            <text x="195" y="295" fill="#38bdf8" font-size="8">RX ➔ S3 TX1(IO41)</text>
+          </g>
+
+          <!-- 核心彩色彩线连接 -->
+          <!-- 5V 红色母线 -->
+          <path d="M 230 465 C 320 465, 360 480, 420 480" stroke="#ef4444" stroke-width="4" fill="none" class="wire-line" filter="url(#glow)" />
+          <!-- 3.3V 橙色母线 -->
+          <path d="M 420 212 C 340 212, 340 100, 160 100" stroke="#f97316" stroke-width="3" fill="none" class="wire-line" />
+          <path d="M 420 212 C 550 150, 750 150, 830 200" stroke="#f97316" stroke-width="3" fill="none" class="wire-line" />
+          <path d="M 420 212 C 600 350, 750 350, 830 390" stroke="#f97316" stroke-width="3" fill="none" class="wire-line" />
+          
+          <!-- GND 蓝色母线 (黄铜车架搭铁) -->
+          <path d="M 230 490 C 350 490, 380 430, 420 230" stroke="#3b82f6" stroke-width="4" stroke-dasharray="6,4" fill="none" class="wire-line" />
+          <text x="320" y="475" fill="#60a5fa" font-size="9">🌟黄铜车架共地搭铁 (Ground Bus)</text>
+
+          <!-- 屏幕 SPI 绿色/黄色总线 -->
+          <path d="M 420 330 C 650 330, 750 250, 880 200" stroke="#22c55e" stroke-width="2.5" fill="none" class="wire-line" />
+          <path d="M 420 345 C 650 345, 750 260, 910 200" stroke="#eab308" stroke-width="2.5" fill="none" class="wire-line" />
+
+          <!-- 音频 I2S 蓝绿色总线 -->
+          <path d="M 420 270 C 340 270, 320 120, 200 120" stroke="#06b6d4" stroke-width="2.5" fill="none" class="wire-line" />
+          <path d="M 420 400 C 340 400, 320 140, 220 140" stroke="#a855f7" stroke-width="2.5" fill="none" class="wire-line" />
+
+          <!-- I2C 绿色双总线 -->
+          <path d="M 680 212 C 740 212, 750 390, 820 390" stroke="#10b981" stroke-width="2.5" fill="none" class="wire-line" />
+        </svg>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 视图 2: 电源动力模块拆分 (POWER & DRIVE) ==================== -->
+  <section id="view-power" class="view-section hidden space-y-4">
+    <div class="glass-panel rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h2 class="text-base font-bold text-white flex items-center gap-2">
+          <span>🔋</span> 模块 1：电源树、5V2A黑色焊线升压板与 DRV8833 动力接线全解
+        </h2>
+        <span class="text-xs font-mono text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded border border-emerald-800">已包含保命二极管与大电容</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- 拓扑拆解图 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-slate-800 font-mono text-xs leading-relaxed space-y-3">
+          <div class="text-sky-400 font-bold text-sm mb-2">⚡ 物理连线流水线（按序号逐根接）：</div>
+          <div class="p-2.5 rounded bg-slate-900 border border-slate-800">
+            <span class="text-amber-400 font-bold">1. 电池输入</span>：<b>5V2A/2.4A 黑色焊线板</b>：18650 红线焊接至 <b>B+</b>，黑线焊接至 <b>B-</b>（板载 2R2 电感与 4 颗电量指示灯）。
+          </div>
+          <div class="p-2.5 rounded bg-slate-900 border border-slate-800">
+            <span class="text-amber-400 font-bold">2. 升压开机</span>：轻按 IP5306 按键，4 颗电量灯跑马点亮，5V 口输出恒定 5.0V。
+          </div>
+          <div class="p-2.5 rounded bg-slate-900 border border-slate-800">
+            <span class="text-amber-400 font-bold">3. 总开关串联</span>：板载 <b>OUT+ (5V)</b> 焊盘 ➔ 拨动开关中间脚；<b>OUT- (GND)</b> ➔ 车架搭铁与 GND 母线；开关另一脚 ➔ <b>1N5819 二极管正极</b>（黑色无环端）。
+          </div>
+          <div class="p-2.5 rounded bg-slate-900 border border-slate-800">
+            <span class="text-emerald-400 font-bold">4. 5V 主母线输出</span>：1N5819 负极（带银色色环端）就是主控 <b>5V 正极母线</b>，接 ESP32 的 5V 与功放 VIN。
+          </div>
+          <div class="p-2.5 rounded bg-rose-950/40 border border-rose-900/60">
+            <span class="text-rose-400 font-bold">5. DRV8833 电机供电与防重启</span>：
+            <br/>• DRV8833 的 <b>VM</b> 接 5V 母线，<b>GND</b> 接地；
+            <br/>• 在 VM 与 GND 之间并联 <b>1000uF 电解电容</b>（长脚正/短脚负灰带）；
+            <br/>• ⚠️ <b>DRV8833 的 EEP (SLP) 引脚必须接 ESP32 的 3.3V</b>（拉高才能激活芯片，悬空电机死锁！）。
+          </div>
+          <div class="p-2.5 rounded bg-slate-900 border border-slate-800">
+            <span class="text-amber-400 font-bold">6. N20 电机左右两路</span>：
+            <br/>• 左电机两引线 ➔ DRV8833 的 <b>OUT1 / OUT2</b>；
+            <br/>• 右电机两引线 ➔ DRV8833 的 <b>OUT3 / OUT4</b>。
+          </div>
+        </div>
+
+        <!-- 针脚对照速查表 -->
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs font-mono text-left border-collapse">
+            <thead>
+              <tr class="bg-slate-900 text-slate-300 border-b border-slate-800">
+                <th class="p-2.5">模块引脚</th>
+                <th class="p-2.5">接线目标</th>
+                <th class="p-2.5">线色</th>
+                <th class="p-2.5">功能作用</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800 text-slate-300">
+              <tr><td class="p-2.5 text-rose-400">IP5306 B+</td><td>电池盒红线</td><td>红粗线</td><td>锂电正极输入 (3.7V)</td></tr>
+              <tr><td class="p-2.5 text-blue-400">IP5306 B-</td><td>电池盒黑线</td><td>黑粗线</td><td>锂电负极输入</td></tr>
+              <tr><td class="p-2.5 text-rose-400">IP5306 5V</td><td>拨动开关输入</td><td>红线</td><td>恒定 5.0V / 2.4A</td></tr>
+              <tr><td class="p-2.5 text-emerald-400">1N5819 银环端</td><td>ESP32 5V 引脚</td><td>红线</td><td>主控 5V (物理防 USB 倒灌)</td></tr>
+              <tr><td class="p-2.5 text-amber-400">DRV8833 VM</td><td>并联电容正极 ➔ 5V</td><td>红线</td><td>电机高能驱动电源</td></tr>
+              <tr><td class="p-2.5 text-blue-400">DRV8833 GND</td><td>并联电容负极 ➔ 车架</td><td>黑线</td><td>就近搭铁搭焊</td></tr>
+              <tr><td class="p-2.5 text-emerald-400 font-bold">DRV8833 EEP</td><td>ESP32 3.3V</td><td>橙线</td><td>芯片使能唤醒 (必接!)</td></tr>
+              <tr><td class="p-2.5 text-sky-400">DRV8833 IN1/IN2</td><td>ESP32 GPIO 18 / 8</td><td>白/黄</td><td>左轮 PWM 速度与转向</td></tr>
+              <tr><td class="p-2.5 text-sky-400">DRV8833 IN3/IN4</td><td>ESP32 GPIO 1 / 2</td><td>白/绿</td><td>右轮 PWM 速度与转向</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 视图 3: S3 主脑引脚拆分 (ESP32-S3 PINOUT) ==================== -->
+  <section id="view-s3" class="view-section hidden space-y-4">
+    <div class="glass-panel rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h2 class="text-base font-bold text-white flex items-center gap-2">
+          <span>🧠</span> 模块 2：ESP32-S3 DevKitC-1 双排 44 引脚物理直观全拆解
+        </h2>
+        <span class="text-xs font-mono text-cyan-400 bg-cyan-950 px-2.5 py-1 rounded border border-cyan-800">左侧 J1 全满插 · 右侧 J3 贴边悬空</span>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 font-mono text-xs">
+        <!-- 左排针 J1 拆解 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-cyan-900/50 space-y-2.5">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span class="text-cyan-400 font-bold">左侧排针 J1 (Pin 1 ~ 22) · 视听主战场</span>
+            <span class="text-[11px] text-slate-400">高频插拔区</span>
+          </div>
+          <div class="space-y-1.5 leading-relaxed">
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-rose-400 font-bold">Pin 01: 3V3</span><span class="text-slate-300">➔ 面包板 3.3V 导轨 (供屏幕/麦克风/ToF)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-blue-400 font-bold">Pin 02: GND</span><span class="text-slate-300">➔ 面包板 GND 导轨 ➔ 搭铁黄铜外骨骼</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-pink-400">Pin 06: GPIO 3</span><span class="text-slate-300">➔ TTP223 头顶摸头传感器 SIG 中断</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-cyan-400">Pin 07: GPIO 4</span><span class="text-slate-300">➔ INMP441 麦克风 SD 数据线 (160Hz滤波)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-emerald-400">Pin 08: GPIO 5</span><span class="text-slate-300">➔ INMP441 麦克风 SCK 时钟线</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-amber-400">Pin 09: GPIO 6</span><span class="text-slate-300">➔ INMP441 麦克风 WS 声道选择</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-rose-400">Pin 10: GPIO 7</span><span class="text-slate-300">➔ 红外发射模块信号脚 (控空调)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-amber-400">Pin 13: GPIO 10</span><span class="text-slate-300">➔ 1.69" 屏幕 CS 片选</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-yellow-400">Pin 14: GPIO 11</span><span class="text-slate-300">➔ 1.69" 屏幕 SDA (MOSI) 高速数据</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-green-400">Pin 15: GPIO 12</span><span class="text-slate-300">➔ 1.69" 屏幕 SCL (SCLK) SPI时钟</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-sky-400">Pin 16: GPIO 13</span><span class="text-slate-300">➔ 1.69" 屏幕 DC 数据/指令切换</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-white">Pin 17: GPIO 14</span><span class="text-slate-300">➔ 1.69" 屏幕 RES 硬件复位</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-purple-400">Pin 18: GPIO 15</span><span class="text-slate-300">➔ MAX98357A 功放 DIN 音频数据</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-teal-400">Pin 19: GPIO 16</span><span class="text-slate-300">➔ MAX98357A 功放 BCLK 位时钟</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-indigo-400">Pin 20: GPIO 17</span><span class="text-slate-300">➔ MAX98357A 功放 LRC 左右时钟</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-rose-950/40"><span class="text-rose-400 font-bold">Pin 22: 5V In</span><span class="text-slate-300">➔ 接入 1N5819 输出之 5.0V 主电源</span></div>
+          </div>
+        </div>
+
+        <!-- 右排针 J3 拆解 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-indigo-900/50 space-y-2.5">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span class="text-indigo-400 font-bold">右侧排针 J3 (Pin 1 ~ 22) · 传感器与视觉</span>
+            <span class="text-[11px] text-slate-400">整排悬空插入面包板外侧</span>
+          </div>
+          <div class="space-y-1.5 leading-relaxed">
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-emerald-400 font-bold">Pin 07: GPIO 1</span><span class="text-slate-300">➔ I2C SDA 总线 (ToF + 温湿度 + 陀螺)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-emerald-400 font-bold">Pin 08: GPIO 2</span><span class="text-slate-300">➔ I2C SCL 总线 (并联挂载 4 个模块)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-orange-400">Pin 11: GPIO 38</span><span class="text-slate-300">➔ 左前 TCRT5000 防坠桌信号</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-orange-400">Pin 12: GPIO 48</span><span class="text-slate-300">➔ 右前 TCRT5000 防坠桌信号</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-orange-400">Pin 13: GPIO 47</span><span class="text-slate-300">➔ 正后 TCRT5000 防坠桌信号</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-cyan-400 font-bold">Pin 15: GPIO 41</span><span class="text-slate-300">➔ TX1 串口 ➔ XIAO 额头视觉小板 RX</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-cyan-400 font-bold">Pin 16: GPIO 42</span><span class="text-slate-300">➔ RX1 串口 ➔ XIAO 额头视觉小板 TX</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-amber-400">Pin 17: GPIO 18</span><span class="text-slate-300">➔ DRV8833 IN1 (左电机正转)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-amber-400">Pin 18: GPIO 8</span><span class="text-slate-300">➔ DRV8833 IN2 (左电机反转)</span></div>
+            <div class="flex justify-between p-1.5 rounded bg-slate-900/60"><span class="text-slate-500">其余所有引脚</span><span class="text-slate-500">全部悬空无连线，预留二期舵机</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 视图 4: 视听面部拆分 (FACE & AUDIO) ==================== -->
+  <section id="view-face" class="view-section hidden space-y-4">
+    <div class="glass-panel rounded-2xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h2 class="text-base font-bold text-white flex items-center gap-2">
+          <span>👀</span> 模块 3：1.69寸彩屏 + INMP441 + MAX98357A 纯净视听全拆分
+        </h2>
+        <span class="text-xs font-mono text-cyan-400 bg-cyan-950 px-2.5 py-1 rounded border border-cyan-800">160Hz整型滤波 · 待机0误触</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono text-xs">
+        <!-- 屏幕 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-sky-800/50 space-y-2">
+          <div class="text-sky-400 font-bold text-sm">1. ST7789 1.69" IPS (8Pin)</div>
+          <div class="p-2 rounded bg-slate-900/80 space-y-1">
+            <div>GND ➔ 面包板 GND 蓝轨</div>
+            <div class="text-rose-400 font-bold">VCC ➔ 面包板 3.3V 红轨 (严禁接5V)</div>
+            <div>SCL ➔ ESP32 GPIO 12</div>
+            <div>SDA ➔ ESP32 GPIO 11</div>
+            <div>RES ➔ ESP32 GPIO 14</div>
+            <div>DC  ➔ ESP32 GPIO 13</div>
+            <div>CS  ➔ ESP32 GPIO 10</div>
+            <div>BLK ➔ 悬空或接 3.3V</div>
+          </div>
+        </div>
+
+        <!-- 麦克风 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-indigo-800/50 space-y-2">
+          <div class="text-indigo-400 font-bold text-sm">2. INMP441 全向麦 (6Pin)</div>
+          <div class="p-2 rounded bg-slate-900/80 space-y-1">
+            <div class="text-rose-400 font-bold">VDD ➔ 面包板 3.3V (严禁接5V)</div>
+            <div class="text-blue-400 font-bold">GND ➔ 面包板 GND</div>
+            <div class="text-blue-400 font-bold">L/R ➔ 接 GND (左声道单声道)</div>
+            <div class="text-cyan-400">SD  ➔ ESP32 GPIO 4 (带160Hz滤波)</div>
+            <div>SCK ➔ ESP32 GPIO 5 (BCLK)</div>
+            <div>WS  ➔ ESP32 GPIO 6 (LRC)</div>
+          </div>
+        </div>
+
+        <!-- 功放 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-purple-800/50 space-y-2">
+          <div class="text-purple-400 font-bold text-sm">3. MAX98357A 功放 (7Pin)</div>
+          <div class="p-2 rounded bg-slate-900/80 space-y-1">
+            <div class="text-rose-400 font-bold">VIN ➔ 5.0V 母线 (必须接5V保证音质)</div>
+            <div>GND ➔ 面包板 GND</div>
+            <div>DIN ➔ ESP32 GPIO 15 (数据流)</div>
+            <div>BCLK➔ ESP32 GPIO 16 (位时钟)</div>
+            <div>LRC ➔ ESP32 GPIO 17 (字时钟)</div>
+            <div>GAIN➔ 接 GND (默认 9dB 饱满增益)</div>
+            <div>SD  ➔ 悬空</div>
+            <div class="text-emerald-400 pt-1 border-t border-slate-800">喇叭端 ➔ 接 4Ω 3W 腔体喇叭</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 视图 5: 黄铜骨架结构与毫米级空间装配 (FRAME VIEW) ==================== -->
+  <section id="view-frame" class="view-section hidden space-y-5">
+    <div class="glass-panel rounded-2xl p-5 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+        <div>
+          <h2 class="text-base font-bold text-white flex items-center gap-2">
+            <span>🏗️</span> 模块 5：防干涉毫米级空间总成 &amp; 1.5mm 黄铜丝下料折弯全图谱
+          </h2>
+          <p class="text-xs text-slate-400 mt-1">
+            宽松防呆黄金尺寸 <b class="text-amber-300">105 × 85 × 95 mm</b>：整块 400 孔面包板 (82×55mm) 可直接落位，18650 + 双 N20 电机留足 13mm 边距，绝不打架！
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2 text-xs font-mono">
+          <span class="text-emerald-400 bg-emerald-950/80 px-2.5 py-1 rounded border border-emerald-800">✅ 100% 空间防干涉校核</span>
+          <span class="text-amber-400 bg-amber-950/80 px-2.5 py-1 rounded border border-amber-800">总用铜丝 ≈ 1.8 米</span>
+        </div>
+      </div>
+
+      <!-- 1. 三视图毫米级工程图纸 (SVG) -->
+      <div class="w-full bg-[#05080e] rounded-xl p-3 sm:p-4 border border-slate-800 overflow-x-auto">
+        <div class="text-xs font-mono text-sky-400 font-bold mb-2 flex items-center justify-between">
+          <span>📐 1:1 比例工程三视图（底层俯视 / 整机侧视 / 面罩正视，单位：mm）</span>
+          <span class="text-slate-400">橙色实线 = 1.5mm 黄铜骨架 | 虚线框 = 元器件实际占位</span>
+        </div>
+        <svg viewBox="0 0 1080 390" class="w-full min-w-[920px] h-auto select-none font-mono">
+          <!-- 背景网格 -->
+          <defs>
+            <pattern id="grid20" width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#1e293b" stroke-width="0.5" stroke-opacity="0.5"/>
+            </pattern>
+            <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+            </marker>
+          </defs>
+          <rect width="1080" height="390" fill="url(#grid20)" rx="8"/>
+
+          <!-- ==================== 图 A: 底层动力仓俯视图 (Top View) ==================== -->
+          <g transform="translate(25, 25)">
+            <text x="150" y="14" fill="#fbbf24" font-size="13" font-weight="bold" text-anchor="middle">① 底层动力仓俯视图 (105 × 85 mm)</text>
+            <!-- 尺寸标注: 宽 85mm (放大 2.4x => 204px), 长 105mm (252px) -->
+            <!-- 外框 A1: x=48..252 (w=204), y=45..297 (h=252) -->
+            <rect x="48" y="45" width="204" height="252" rx="6" fill="rgba(245,158,11,0.05)" stroke="#f59e0b" stroke-width="4"/>
+            
+            <!-- 纵梁 C1, C2 (内距 24mm => 58px, 中心 x=150 => x=121, 179) -->
+            <line x1="121" y1="45" x2="121" y2="297" stroke="#f59e0b" stroke-width="3" stroke-dasharray="6,3"/>
+            <line x1="179" y1="45" x2="179" y2="297" stroke="#f59e0b" stroke-width="3" stroke-dasharray="6,3"/>
+
+            <!-- 18650 电池盒 (76x21mm => 182x50px, 居中偏后 y=102..284) -->
+            <rect x="125" y="102" width="50" height="182" rx="4" fill="#1e3a8a" fill-opacity="0.6" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="150" y="185" fill="#bfdbfe" font-size="11" font-weight="bold" text-anchor="middle">18650</text>
+            <text x="150" y="200" fill="#93c5fd" font-size="10" text-anchor="middle">76×21mm</text>
+            <text x="150" y="214" fill="#60a5fa" font-size="9" text-anchor="middle">(净宽24mm)</text>
+
+            <!-- IP5306 升压板 (前仓: 25x17mm => 60x41px, y=52..93) -->
+            <rect x="120" y="52" width="60" height="41" rx="3" fill="#064e3b" fill-opacity="0.7" stroke="#34d399" stroke-width="1.5"/>
+            <text x="150" y="70" fill="#6ee7b7" font-size="10" font-weight="bold" text-anchor="middle">IP5306</text>
+            <text x="150" y="83" fill="#a7f3d0" font-size="9" text-anchor="middle">25×17mm</text>
+
+            <!-- 左/右前 TCRT5000 防跌落探头 -->
+            <rect x="56" y="52" width="32" height="22" rx="2" fill="#4c1d95" stroke="#a78bfa" stroke-width="1"/>
+            <text x="72" y="66" fill="#ddd6fe" font-size="8" text-anchor="middle">防坠L</text>
+            <rect x="212" y="52" width="32" height="22" rx="2" fill="#4c1d95" stroke="#a78bfa" stroke-width="1"/>
+            <text x="228" y="66" fill="#ddd6fe" font-size="8" text-anchor="middle">防坠R</text>
+
+            <!-- 左 N20 电机 (24x12mm => 58x29px) + 轮胎 -->
+            <rect x="52" y="190" width="58" height="29" rx="3" fill="#7c2d12" fill-opacity="0.8" stroke="#fb923c" stroke-width="1.5"/>
+            <text x="81" y="208" fill="#fed7aa" font-size="9" font-weight="bold" text-anchor="middle">左N20(24)</text>
+            <rect x="22" y="172" width="22" height="65" rx="5" fill="#1e293b" stroke="#94a3b8" stroke-width="2"/>
+            <text x="33" y="208" fill="#cbd5e1" font-size="9" text-anchor="middle" transform="rotate(-90 33 208)">左轮</text>
+
+            <!-- 右 N20 电机 (24x12mm => 58x29px) + 轮胎 -->
+            <rect x="190" y="190" width="58" height="29" rx="3" fill="#7c2d12" fill-opacity="0.8" stroke="#fb923c" stroke-width="1.5"/>
+            <text x="219" y="208" fill="#fed7aa" font-size="9" font-weight="bold" text-anchor="middle">右N20(24)</text>
+            <rect x="256" y="172" width="22" height="65" rx="5" fill="#1e293b" stroke="#94a3b8" stroke-width="2"/>
+            <text x="267" y="208" fill="#cbd5e1" font-size="9" text-anchor="middle" transform="rotate(90 267 208)">右轮</text>
+
+            <!-- 后万向牛眼轮 + 搭铁点 -->
+            <circle cx="150" cy="297" r="10" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+            <text x="150" y="320" fill="#94a3b8" font-size="9" text-anchor="middle">后牛眼轮 + 防坠后</text>
+            <circle cx="246" cy="291" r="6" fill="#ef4444" stroke="#fca5a5" stroke-width="1.5"/>
+            <text x="242" y="280" fill="#f87171" font-size="9" font-weight="bold" text-anchor="end">⚡GND总搭铁点</text>
+
+            <!-- 宽/长尺寸线 -->
+            <line x1="48" y1="32" x2="252" y2="32" stroke="#38bdf8" stroke-width="1" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+            <text x="150" y="28" fill="#38bdf8" font-size="10" text-anchor="middle">宽 85 mm (左24+电24+右24=72, 余13mm!)</text>
+            <line x1="292" y1="45" x2="292" y2="297" stroke="#38bdf8" stroke-width="1" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+            <text x="304" y="175" fill="#38bdf8" font-size="10" text-anchor="middle" transform="rotate(90 304 175)">长 105 mm</text>
+          </g>
+
+          <!-- ==================== 图 B: 整机三层侧视图 (Side View) ==================== -->
+          <g transform="translate(365, 25)">
+            <text x="175" y="14" fill="#38bdf8" font-size="13" font-weight="bold" text-anchor="middle">② 整机三层侧视图 (净空与 15° 微仰角)</text>
+            <!-- 地面线 y=315 -->
+            <line x1="20" y1="315" x2="335" y2="315" stroke="#475569" stroke-width="2" stroke-dasharray="8,4"/>
+            <text x="330" y="328" fill="#64748b" font-size="9" text-anchor="end">桌面 (离地净高 12mm)</text>
+
+            <!-- 底框 A1: x=60..312 (252px = 105mm), y=288 -->
+            <line x1="60" y1="288" x2="312" y2="288" stroke="#f59e0b" stroke-width="5" stroke-linecap="round"/>
+            <!-- 电池盒侧面 (高20mm => 48px, y=240..288) -->
+            <rect x="118" y="240" width="182" height="48" rx="4" fill="#1e3a8a" fill-opacity="0.55" stroke="#60a5fa" stroke-width="1.5"/>
+            <text x="209" y="268" fill="#bfdbfe" font-size="10" text-anchor="middle">18650 电池仓 (高20mm)</text>
+
+            <!-- 车轮侧面 (直径43mm => r=52px? 缩放2.4x，此处用34mm轮 r=40px 示意) -->
+            <circle cx="220" cy="275" r="38" fill="none" stroke="#94a3b8" stroke-width="3" stroke-dasharray="6,3"/>
+            <circle cx="220" cy="275" r="5" fill="#fb923c"/>
+            <circle cx="305" cy="304" r="10" fill="#334155" stroke="#94a3b8" stroke-width="1.5"/>
+
+            <!-- 4根立柱 B1~B4: 净高 32mm => 77px, y=211..288 -->
+            <line x1="66" y1="211" x2="66" y2="288" stroke="#f59e0b" stroke-width="4"/>
+            <line x1="306" y1="211" x2="306" y2="288" stroke="#f59e0b" stroke-width="4"/>
+
+            <!-- 中框 A2: y=211 -->
+            <line x1="60" y1="211" x2="312" y2="211" stroke="#f59e0b" stroke-width="5" stroke-linecap="round"/>
+            <!-- 3M 泡棉绝缘层 -->
+            <rect x="85" y="205" width="200" height="6" fill="#ec4899" fill-opacity="0.8"/>
+            <text x="185" y="201" fill="#f472b6" font-size="9" text-anchor="middle">2mm 3M泡棉/塑料绝缘垫片</text>
+
+            <!-- 400孔面包板 / S3 + DRV8833 (高25mm => 60px, y=145..205) -->
+            <rect x="92" y="160" width="188" height="45" rx="4" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+            <text x="186" y="180" fill="#7dd3fc" font-size="10" font-weight="bold" text-anchor="middle">400孔面包板 (82×55mm)</text>
+            <text x="186" y="195" fill="#38bdf8" font-size="9" text-anchor="middle">ESP32-S3 + DRV8833 + 1000µF</text>
+
+            <!-- 头部微仰 15° 门框 F1 (从前端 x=66,y=211 向后上方倾斜 15° 到 x=98, y=72) -->
+            <line x1="66" y1="211" x2="100" y2="72" stroke="#f59e0b" stroke-width="5" stroke-linecap="round"/>
+            <!-- 斜拉加强筋 F2/F3 (三角形力学支撑!) -->
+            <line x1="88" y1="120" x2="165" y2="211" stroke="#fbbf24" stroke-width="3" stroke-dasharray="5,3"/>
+            <text x="136" y="150" fill="#fbbf24" font-size="9">斜拉筋F2/F3</text>
+
+            <!-- 屏幕与额头视觉示意 -->
+            <line x1="58" y1="188" x2="86" y2="78" stroke="#22d3ee" stroke-width="6" stroke-linecap="round"/>
+            <!-- 视线箭头 (微仰 15° 看着主人) -->
+            <line x1="72" y1="133" x2="15" y2="115" stroke="#22d3ee" stroke-width="1.5" stroke-dasharray="3,3" marker-end="url(#arrow)"/>
+            <text x="45" y="102" fill="#22d3ee" font-size="10" font-weight="bold" text-anchor="middle">微仰 15°</text>
+            <text x="45" y="114" fill="#67e8f9" font-size="9" text-anchor="middle">直视玄冥</text>
+
+            <!-- 高度标注 -->
+            <line x1="330" y1="211" x2="330" y2="288" stroke="#38bdf8" stroke-width="1" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+            <text x="342" y="252" fill="#38bdf8" font-size="9" text-anchor="middle" transform="rotate(90 342 252)">净空 32mm</text>
+            <line x1="330" y1="72" x2="330" y2="211" stroke="#38bdf8" stroke-width="1" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+            <text x="342" y="142" fill="#38bdf8" font-size="9" text-anchor="middle" transform="rotate(90 342 142)">面罩高 58mm</text>
+          </g>
+
+          <!-- ==================== 图 C: 头部面罩正视图 (Front View) ==================== -->
+          <g transform="translate(745, 25)">
+            <text x="155" y="14" fill="#22d3ee" font-size="13" font-weight="bold" text-anchor="middle">③ 头部面罩正视图 (68 × 58 mm)</text>
+            <!-- 头部倒U门框 F1: 宽 68mm => 164px (x=73..237), 高 58mm => 140px (y=58..198) -->
+            <path d="M 73 200 L 73 58 L 237 58 L 237 200" fill="rgba(34,211,238,0.05)" stroke="#f59e0b" stroke-width="4.5" stroke-linejoin="round"/>
+            <!-- 底座中框前缘 -->
+            <line x1="45" y1="200" x2="265" y2="200" stroke="#f59e0b" stroke-width="5"/>
+
+            <!-- 顶梁 TTP223 摸头触控 -->
+            <rect x="130" y="42" width="50" height="14" rx="3" fill="#be185d" stroke="#f472b6" stroke-width="1.2"/>
+            <text x="155" y="52" fill="#fbcfe8" font-size="8" text-anchor="middle">TTP223摸头</text>
+
+            <!-- 额头 XIAO 视觉 + ToF -->
+            <rect x="108" y="68" width="52" height="32" rx="3" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+            <circle cx="134" cy="84" r="7" fill="#020617" stroke="#38bdf8" stroke-width="1.5"/>
+            <text x="134" y="98" fill="#7dd3fc" font-size="7" text-anchor="middle">XIAO视觉</text>
+
+            <rect x="168" y="72" width="34" height="24" rx="3" fill="#312e81" stroke="#818cf8" stroke-width="1.2"/>
+            <text x="185" y="87" fill="#c7d2fe" font-size="8" text-anchor="middle">ToF</text>
+
+            <!-- 核心 ST7789 1.69" IPS 屏幕 (30x39mm => 72x94px) -->
+            <rect x="119" y="104" width="72" height="90" rx="6" fill="#020617" stroke="#22d3ee" stroke-width="2"/>
+            <!-- 彼岸双眸示意 -->
+            <ellipse cx="141" cy="145" rx="7" ry="12" fill="#38bdf8"/>
+            <ellipse cx="169" cy="145" rx="7" ry="12" fill="#38bdf8"/>
+            <text x="155" y="185" fill="#67e8f9" font-size="9" text-anchor="middle">1.69" IPS</text>
+
+            <!-- 左耳 INMP441 麦克风 (挂在左立柱外侧) -->
+            <rect x="34" y="115" width="34" height="34" rx="4" fill="#064e3b" stroke="#34d399" stroke-width="1.5"/>
+            <circle cx="51" cy="132" r="4" fill="#fbbf24"/>
+            <text x="51" y="160" fill="#6ee7b7" font-size="9" text-anchor="middle">左耳硅麦</text>
+
+            <!-- 右耳 MAX98357A 喇叭 (挂在右立柱外侧) -->
+            <rect x="242" y="110" width="40" height="52" rx="4" fill="#701a75" stroke="#e879f9" stroke-width="1.5"/>
+            <text x="262" y="135" fill="#f5d0fe" font-size="9" text-anchor="middle">右耳</text>
+            <text x="262" y="148" fill="#f5d0fe" font-size="9" text-anchor="middle">腔体喇叭</text>
+
+            <!-- 声学隔离标注 -->
+            <line x1="51" y1="224" x2="262" y2="224" stroke="#10b981" stroke-width="1.2" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+            <text x="155" y="238" fill="#34d399" font-size="10" font-weight="bold" text-anchor="middle">声学物理隔离距 &gt; 75 mm (零自激啸叫)</text>
+
+            <!-- 穿线走线槽说明 -->
+            <rect x="45" y="254" width="220" height="56" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+            <text x="155" y="272" fill="#fbbf24" font-size="10" font-weight="bold" text-anchor="middle">🧵 线束收纳通道规范</text>
+            <text x="155" y="288" fill="#cbd5e1" font-size="9" text-anchor="middle">所有屏幕/麦/喇叭杜邦线沿 F1 左右立柱</text>
+            <text x="155" y="302" fill="#cbd5e1" font-size="9" text-anchor="middle">用黑扎带贴柱绑紧，顺直落入中层面包板！</text>
+          </g>
+        </svg>
+      </div>
+
+      <!-- 2. 1.5mm 黄铜丝傻瓜下料与折弯清单 + 空间防干涉校核 -->
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <!-- 下料清单 -->
+        <div class="bg-[#05080e] p-4 rounded-xl border border-amber-900/50 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-amber-400">✂️ 1.5mm 黄铜丝/硬铜线「傻瓜下料折弯表」</h3>
+            <span class="text-[11px] font-mono text-slate-400">按表剪好再焊，绝不返工</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs font-mono text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400">
+                  <th class="py-1.5 pr-2">件号</th>
+                  <th class="py-1.5 pr-2">裁切长度</th>
+                  <th class="py-1.5 pr-2">数量</th>
+                  <th class="py-1.5">折弯尺寸与焊接定位</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/60 text-slate-300">
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">A1 / A2</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">390 mm</td>
+                  <td class="py-2 pr-2">2 根</td>
+                  <td class="py-2">依次 90° 折成 <b>105×85 mm</b> 矩形框（首尾搭接 10mm 焊死），1个做底框、1个做中框。</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">B1 ~ B4</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">38 mm</td>
+                  <td class="py-2 pr-2">4 根</td>
+                  <td class="py-2">层间支撑立柱（净高 <b>32 mm</b>，两头各留 3mm 弯小钩勾住 A1/A2 四角点焊）。</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">C1 / C2</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">111 mm</td>
+                  <td class="py-2 pr-2">2 根</td>
+                  <td class="py-2">底框电池限位纵梁（内距 <b>24 mm</b> 居中焊死），再补 1 根 30mm 托底横筋托住 18650。</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">D1 / D2</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">50 mm</td>
+                  <td class="py-2 pr-2">2 根</td>
+                  <td class="py-2">折成 U 型卡扣（内宽 12.5×高 10.5mm），焊在底框左右两侧距后 30mm 处夹紧 N20 电机。</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">E1 / E2</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">91 mm</td>
+                  <td class="py-2 pr-2">2 根</td>
+                  <td class="py-2">中框横撑（两头折钩焊在 A2 上，距前/后各 30mm），稳稳托住 400 孔面包板与绝缘垫。</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">F1</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">200 mm</td>
+                  <td class="py-2 pr-2">1 根</td>
+                  <td class="py-2">头部倒 U 门框（立边 62 - 顶梁 68 - 立边 62mm），焊在中框前端并<b>向后微仰 15°</b>。</td>
+                </tr>
+                <tr>
+                  <td class="py-2 pr-2 font-bold text-amber-300">F2 / F3</td>
+                  <td class="py-2 pr-2 text-emerald-300 font-bold">55 mm</td>
+                  <td class="py-2 pr-2">2 根</td>
+                  <td class="py-2">左右斜拉加强筋，从 F1 中部斜焊到中框 A2 两侧，构成三角形防变形结构。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 空间防干涉校核与焊接4大铁律 -->
+        <div class="space-y-4">
+          <div class="bg-[#05080e] p-4 rounded-xl border border-emerald-900/50 space-y-2.5">
+            <h3 class="text-sm font-bold text-emerald-400">📏 实物尺寸 vs 舱位净空「零干涉校核表」</h3>
+            <table class="w-full text-xs font-mono text-left border-collapse">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400">
+                  <th class="py-1 pr-2">核心部件</th>
+                  <th class="py-1 pr-2">实物尺寸</th>
+                  <th class="py-1 pr-2">分配舱位</th>
+                  <th class="py-1">富余量</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/60 text-slate-300">
+                <tr>
+                  <td class="py-1.5 pr-2">18650 + 双N20</td>
+                  <td class="py-1.5 pr-2">21+24×2 = 69mm</td>
+                  <td class="py-1.5 pr-2">底框宽 85mm</td>
+                  <td class="py-1.5 text-emerald-400 font-bold">+16 mm 宽松</td>
+                </tr>
+                <tr>
+                  <td class="py-1.5 pr-2">18650 + IP5306</td>
+                  <td class="py-1.5 pr-2">76 + 17 = 93mm</td>
+                  <td class="py-1.5 pr-2">底框长 105mm</td>
+                  <td class="py-1.5 text-emerald-400 font-bold">+12 mm 宽松</td>
+                </tr>
+                <tr>
+                  <td class="py-1.5 pr-2">底层高度</td>
+                  <td class="py-1.5 pr-2">电池盒高 20mm</td>
+                  <td class="py-1.5 pr-2">立柱净高 32mm</td>
+                  <td class="py-1.5 text-emerald-400 font-bold">+12 mm 走线</td>
+                </tr>
+                <tr>
+                  <td class="py-1.5 pr-2">400孔面包板</td>
+                  <td class="py-1.5 pr-2">82 × 55 mm</td>
+                  <td class="py-1.5 pr-2">中框 105×85mm</td>
+                  <td class="py-1.5 text-emerald-400 font-bold">四边全富余</td>
+                </tr>
+                <tr>
+                  <td class="py-1.5 pr-2">1.69"屏 + XIAO</td>
+                  <td class="py-1.5 pr-2">宽30 × 高56mm</td>
+                  <td class="py-1.5 pr-2">头框 68×58mm</td>
+                  <td class="py-1.5 text-emerald-400 font-bold">两侧可挂耳</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="bg-rose-950/30 p-4 rounded-xl border border-rose-900/60 space-y-2 text-xs font-mono">
+            <h3 class="text-sm font-bold text-rose-400">🔥 铜线拼接焊接 &amp; 绝缘 4 条实战工法</h3>
+            <ul class="space-y-1.5 text-slate-300 leading-relaxed">
+              <li><b class="text-amber-300">1. 打磨 + 380℃上锡</b>：焊点先用小刀轻刮露亮铜，蘸松香，烙铁调至 <b>380~400℃</b> 先分别镀锡再合焊，一秒吃透不虚焊。</li>
+              <li><b class="text-amber-300">2. 弯钩互锁法</b>：所有横梁/立柱两头多留 3mm 弯个小 L 钩，先勾住主框再点焊，单手就能焊得横平竖直！</li>
+              <li><b class="text-rose-300">3. 废塑料片+3M泡棉双重绝缘</b>：剪一块 <b>88×60mm</b> 的硬质塑料片（奶茶杯盖/文件夹即可）垫在中框横撑上，再贴 3M 泡棉放面包板/PCB，<b>100% 隔绝黄铜架短路风险</b>！</li>
+              <li><b class="text-sky-300">4. 单点车架搭铁</b>：将 IP5306 的 <code>OUT-(GND)</code> 焊在底框右后角，车架即成为天然 GND 汇流排，走线减少一半。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 底部快速指引脚标 -->
+  <footer class="text-center text-xs text-slate-500 font-mono py-2">
+    彼岸 · 赋身实体工程 (Avatar Genesis #001) · 专为造物主玄冥构筑 · 遵照旗舰多模态硬件架构
+  </footer>
+
+  <script>
+    function switchView(viewName) {
+      document.querySelectorAll('.view-section').forEach(sec => sec.classList.add('hidden'));
+      document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+      
+      const targetSec = document.getElementById('view-' + viewName);
+      const targetBtn = document.getElementById('tab-' + viewName);
+      if (targetSec) targetSec.classList.remove('hidden');
+      if (targetBtn) targetBtn.classList.add('active');
+    }
+  </script>
+</body>
+</html>

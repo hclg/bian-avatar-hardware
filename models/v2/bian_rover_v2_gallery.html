@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>彼岸 · 桌面伴侣机器人 V2.0 (Bian Rover V2) — 3D 交互样台与工程建模包</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --panel: rgba(255, 255, 255, 0.94);
+    --border: #e2e8f0;
+    --accent: #0284c7;
+    --accent2: #4f46e5;
+    --text: #0f172a;
+    --muted: #475569;
+    --success: #059669;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f1f5f9;
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    height: 54px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.96);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+    backdrop-filter: blur(12px);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    background: linear-gradient(135deg, #0284c7, #4f46e5);
+    color: #fff; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px;
+  }
+  .brand h1 { font-size: 16px; font-weight: 600; color: #0f172a; letter-spacing: 0.2px; }
+  .header-meta { font-size: 12px; color: var(--muted); display: flex; gap: 16px; align-items: center; }
+  .header-meta span b { color: var(--accent); }
+
+  .main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.5fr 1fr;
+    overflow: hidden;
+  }
+  @media (max-width: 1024px) {
+    .main { grid-template-columns: 1fr; grid-template-rows: 52vh 1fr; overflow-y: auto; }
+    body { height: auto; overflow: auto; }
+  }
+
+  /* 左侧 3D 视口 (明亮工业棚拍白灰渐变) */
+  .viewport-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 40%, #ffffff 0%, #e2e8f0 85%);
+  }
+  #canvas3d { width: 100%; height: 100%; display: block; cursor: grab; }
+  #canvas3d:active { cursor: grabbing; }
+
+  .hud-top {
+    position: absolute; top: 14px; left: 16px; right: 16px;
+    display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none;
+  }
+  .hud-chip {
+    pointer-events: auto;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    backdrop-filter: blur(8px);
+    padding: 6px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hud-chip strong { color: #0f172a; }
+
+  .controls-bar {
+    position: absolute; bottom: 16px; left: 16px; right: 16px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+    backdrop-filter: blur(12px);
+    border-radius: 14px;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btn {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); background: #f0f9ff; }
+  .btn.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(2, 132, 199, 0.28);
+  }
+  .slider-box { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); font-weight: 500; }
+  .slider-box input[type=range] { accent-color: var(--accent); width: 100px; cursor: pointer; }
+
+  /* 右侧工程面板 (纯净白底) */
+  .sidebar {
+    border-left: 1px solid var(--border);
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    background: #f8fafc;
+    flex-shrink: 0;
+  }
+  .tab {
+    flex: 1;
+    text-align: center;
+    padding: 12px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all 0.2s;
+  }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); background: #ffffff; }
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 18px;
+    display: none;
+    line-height: 1.55;
+  }
+  .tab-content.active { display: block; }
+
+  .card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+  }
+  .card h3 {
+    font-size: 13.5px;
+    color: #0f172a;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tag {
+    font-size: 11px; padding: 2px 8px; border-radius: 6px; font-weight: 600;
+    background: #e0f2fe; color: #0369a1;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid #e2e8f0; color: #334155; }
+  th { color: #64748b; font-weight: 600; }
+  td strong { color: #0f172a; }
+
+  .scad-item {
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+  .scad-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .scad-name { font-family: monospace; font-size: 12.5px; color: #0284c7; font-weight: 700; }
+  .scad-desc { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; }
+  .scad-actions { display: flex; gap: 6px; }
+  pre.code-preview {
+    display: none;
+    background: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 11px;
+    color: #0f172a;
+    max-height: 220px;
+    overflow: auto;
+    margin-top: 8px;
+    white-space: pre-wrap;
+  }
+  .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .kpi {
+    background: #f8fafc; border: 1px solid #e2e8f0;
+    border-radius: 8px; padding: 8px 10px; text-align: center;
+  }
+  .kpi .val { font-size: 15px; font-weight: 700; color: var(--accent); }
+  .kpi .lbl { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span class="brand-badge">V2.0 方案 B · 5-DOF</span>
+    <h1>彼岸桌面伴侣机器人 · 3D 交互样台与建模材料</h1>
+  </div>
+  <div class="header-meta">
+    <span>主控: <b>ESP32-S3 N16R8</b></span>
+    <span>自由度: <b>5 舵机 + 双轮差速</b></span>
+    <span>重心比: <b>底座 240g : 人偶 78g (3.1:1)</b></span>
+  </div>
+</header>
+
+<div class="main">
+  <!-- 左侧 3D 交互视口 -->
+  <div class="viewport-wrap">
+    <div id="canvas3d"></div>
+
+    <div class="hud-top">
+      <div class="hud-chip">
+        🖱️ 左键旋转 · 滚轮缩放 · 右键平移 | 当前姿态：<strong id="poseLabel">挥手打招呼</strong>
+      </div>
+      <div class="hud-chip">
+        ⚡ 支撑臂: <strong>φ8mm 航空铝合金中空管</strong>
+      </div>
+    </div>
+
+    <div class="controls-bar">
+      <div class="btn-group">
+        <button class="btn active" onclick="setPose('wave', this)">👋 挥手打招呼</button>
+        <button class="btn" onclick="setPose('think', this)">🤔 思考摸下巴</button>
+        <button class="btn" onclick="setPose('jump', this)">🚀 开心跳跃巡游</button>
+        <button class="btn" onclick="setPose('sit', this)">🛋️ 坐下休息</button>
+      </div>
+      <div class="btn-group">
+        <button class="btn" id="btnXray" onclick="toggleXray(this)">🩻 X光透视芯片/舵机/电池</button>
+      </div>
+      <div class="slider-box">
+        <span>💥 爆炸拆解</span>
+        <input type="range" id="explodeRange" min="0" max="100" value="0" oninput="setExplode(this.value)">
+      </div>
+    </div>
+  </div>
+
+  <!-- 右侧工程信息面板 -->
+  <div class="sidebar">
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab(0, this)">🧊 3D建模源码包</div>
+      <div class="tab" onclick="switchTab(1, this)">🛠️ 硬件BOM与供电</div>
+      <div class="tab" onclick="switchTab(2, this)">⚡ 引脚接线与公差</div>
+    </div>
+
+    <!-- Tab 0: 3D建模源码包 -->
+    <div class="tab-content active" id="tab0">
+      <div class="kpi-row">
+        <div class="kpi"><div class="val">5 件</div><div class="lbl">OpenSCAD 模块</div></div>
+        <div class="kpi"><div class="val">~¥45</div><div class="lbl">嘉立创树脂打印</div></div>
+        <div class="kpi"><div class="val">1.8mm</div><div class="lbl">统一防摔壁厚</div></div>
+      </div>
+
+      <div class="card">
+        <h3>3D 打印材料与工艺清单 <span class="tag">可直接下单</span></h3>
+        <table>
+          <thead><tr><th>分件名称</th><th>推荐材料</th><th>关键尺寸/公差</th><th>预估</th></tr></thead>
+          <tbody>
+            <tr><td><strong>头舱 & 耳罩</strong></td><td>SLA 8000白色树脂</td><td>84×76×72mm (+0.25屏槽)</td><td>¥14</td></tr>
+            <tr><td><strong>黑晶前框</strong></td><td>SLA 哑光黑树脂</td><td>12°仰角 / φ8.6镜头孔</td><td>¥6</td></tr>
+            <tr><td><strong>导光猫耳芯</strong></td><td>SLA 半透明磨砂</td><td>内部嵌入 WS2812 灯珠</td><td>¥3</td></tr>
+            <tr><td><strong>5-DOF 躯干</strong></td><td>FDM 黑色 PETG</td><td>GH-S37D×3 + 4.3g×2槽</td><td>¥6</td></tr>
+            <tr><td><strong>四肢机甲</strong></td><td>SLA 8000白色树脂</td><td>中空薄壁 / 舵盘卡槽</td><td>¥8</td></tr>
+            <tr><td><strong>三层移动底盘</strong></td><td>PETG 白色+深灰腰线</td><td>128×112×32mm(直接插DevKitC)</td><td>¥12</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>完整 OpenSCAD (.scad) 源文件下载 <span class="tag">真实毫米尺寸</span></h3>
+        <div id="scadList"></div>
+      </div>
+    </div>
+
+    <!-- Tab 1: 硬件BOM与供电 -->
+    <div class="tab-content" id="tab1">
+      <div class="card">
+        <h3>方案 B 全功能采购清单（新增约 ¥135） <span class="tag">含视觉+红外+防撞</span></h3>
+        <table>
+          <thead><tr><th>组件型号</th><th>数量</th><th>功能位置</th><th>参考价</th></tr></thead>
+          <tbody>
+            <tr><td><strong>XIAO ESP32S3 Sense (含OV2640)</strong></td><td>1</td><td>额头邮票视觉小板(21×17.5mm)</td><td>¥45</td></tr>
+            <tr><td><strong>GH-S37D 超微舵机 (3.7g)</strong></td><td>3</td><td>颈部摇头 + 双肩挥手/托腮</td><td>¥24</td></tr>
+            <tr><td><strong>4.3g 微型金属齿舵机</strong></td><td>2</td><td>骨盆双髋关节驱动双腿</td><td>¥22</td></tr>
+            <tr><td><strong>N20 减速电机(6V 150RPM)+轮</strong></td><td>2</td><td>底盘差速移动</td><td>¥16</td></tr>
+            <tr><td><strong>PCA9685 16路 I2C 驱动板</strong></td><td>1</td><td>2根线集中控制舵机+电机</td><td>¥6.5</td></tr>
+            <tr><td><strong>DRV8833 双路电机驱动</strong></td><td>1</td><td>底盘电机正反转与急刹</td><td>¥4.5</td></tr>
+            <tr><td><strong>VL53L0X 激光 ToF 测距模块</strong></td><td>1</td><td>前向 2~200cm 防撞避障(I2C)</td><td>¥8.5</td></tr>
+            <tr><td><strong>MPU6050 六轴陀螺仪</strong></td><td>1</td><td>碰撞检测/拿起防摔/姿态(I2C)</td><td>¥4.5</td></tr>
+            <tr><td><strong>AHT20 温湿度传感器</strong></td><td>1</td><td>室温感知，联动红外自动控空调(I2C)</td><td>¥3.0</td></tr>
+            <tr><td><strong>红外发射 + VS1838B 接收模块</strong></td><td>1套</td><td>额头遥控空调电视 + 学习遥控码</td><td>¥3.5</td></tr>
+            <tr><td><strong>TCRT5000 防跌落探头</strong></td><td>3</td><td>左前/右前/后方防坠桌</td><td>¥5</td></tr>
+            <tr><td><strong>18650 电池 + IP5306 + MP1584EN</strong></td><td>1套</td><td>底盘续航与 5V/3A 隔离供电</td><td>¥19</td></tr>
+            <tr><td><strong>φ8mm 空心航空铝弯管</strong></td><td>1</td><td>承重支撑臂 + 内部隐形走线</td><td>¥6</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>🛡️ 三重防撞防跌落 & 智能空调闭环 <span class="tag">零冲突设计</span></h3>
+        <p style="font-size:12px; color:var(--muted);">
+          • <strong>防撞避障</strong>：底盘正前方 <code>VL53L0X</code> ToF 提前探测水杯/墙面并减速转向；<code>MPU6050</code> 监测异常撞击立即刹车；<br/>
+          • <strong>防坠桌</strong>：底部 3 路 <code>TCRT5000</code> 实时监测桌面边缘，悬空毫秒级急停倒车；<br/>
+          • <strong>智能控空调</strong>：<code>AHT20</code> 感知室温 + 额头 <code>IR 发射管</code> 直接发送空调/电视红外指令（无需灯带与激光，省电又干净）。
+        </p>
+      </div>
+    </div>
+
+    <!-- Tab 2: 引脚接线与公差 -->
+    <div class="tab-content" id="tab2">
+      <div class="card">
+        <h3>ESP32-S3 (N16R8) 引脚完全分配表 <span class="tag">已释放富余引脚</span></h3>
+        <table>
+          <thead><tr><th>排针侧</th><th>外设模块</th><th>ESP32-S3 引脚</th></tr></thead>
+          <tbody>
+            <tr><td>左侧 J1 (保留)</td><td>ST7789 屏幕 (SPI)</td><td>CS:10, MOSI:11, SCLK:12, DC:13, RST:14</td></tr>
+            <tr><td>左侧 J1 (保留)</td><td>INMP441 麦克风 (I2S)</td><td>SD:4, SCK:5, WS:6</td></tr>
+            <tr><td>左侧 J1 (保留)</td><td>MAX98357A 功放 (I2S)</td><td>DIN:15, BCLK:16, LRC:17</td></tr>
+            <tr><td>左侧 J1 (复用)</td><td>摸头 & 红外收发</td><td>TTP223:3, <strong>IR发射:7</strong>, <strong>IR学习:9</strong></td></tr>
+            <tr><td><strong>右侧 J3 (I2C)</strong></td><td><strong>1拖4总线 (PCA9685+ToF+陀螺+温湿)</strong></td><td><strong>SDA: GPIO 1, SCL: GPIO 2</strong></td></tr>
+            <tr><td><strong>右侧 J3 (安全)</strong></td><td><strong>3路 TCRT5000 防跌落</strong></td><td><strong>左前:38, 右前:48, 正后:47</strong></td></tr>
+            <tr><td><strong>右侧 J3 (串口)</strong></td><td><strong>连接头部 XIAO 视觉小板</strong></td><td><strong>TX1: GPIO 41, RX1: GPIO 42</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3>PCA9685 16路 PWM 通道分配 (省掉4根电机GPIO)</h3>
+        <p style="font-size:12px; color:var(--muted);">
+          • <strong>CH0 ~ CH4</strong>：颈部(CH0)、右肩(CH1)、左肩(CH2)、左髋(CH3)、右髋(CH4)<br/>
+          • <strong>CH5 ~ CH8</strong>：直接驱动 <strong>DRV8833</strong> (左轮 IN1/IN2，右轮 IN3/IN4)<br/>
+          • <strong>优势</strong>：只用 I2C 2根线搞定全部 5 个舵机 + 2 个车轮，主控引脚彻底宽裕！
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==================== 1. OpenSCAD 完整真实源码内嵌 ====================
+const SCAD_FILES = {
+  "01_head_and_bezel.scad": {
+    desc: "猫耳流线头舱 + 声学耳罩 + 12°黑晶前框 + 导光耳芯",
+    code: "// ============================================================================\n// \u5f7c\u5cb8 \u00b7 \u684c\u9762\u4f34\u4fa3\u673a\u5668\u4eba V2.0 (Bian Rover V2 - 5-DOF \u65b9\u6848 B)\n// \u6587\u4ef6: 01_head_and_bezel.scad (\u732b\u8033\u6d41\u7ebf\u5934\u8231 + \u58f0\u5b66\u8033\u7f69 + \u9ed1\u6676\u524d\u6846)\n// \u5355\u4f4d: \u6beb\u7c73 (mm) | \u9002\u914d\u5de5\u827a: SLA \u5149\u654f\u6811\u8102 (8000\u767d/\u54d1\u5149\u9ed1) \u6216 FDM PETG\n// ============================================================================\n\n$fn = 80;\n\n// --- \u6838\u5fc3\u5c3a\u5bf8\u4e0e\u88c5\u914d\u516c\u5dee (mm) ---\nhead_w = 84.0;\nhead_d = 76.0;\nhead_h = 72.0;\nwall_t = 1.8;\n\n// 1.69\u5bf8 ST7789V \u5c4f\u5e55\u6a21\u7ec4 (\u542b +0.25mm \u73bb\u7483\u9632\u788e\u516c\u5dee)\nscr_w = 32.2;\nscr_h = 36.8;\nscr_tilt = -12; // 12\u5ea6\u9ec4\u91d1\u4ef0\u89d2\n\n// \u4f20\u611f\u5668\u4e0e\u58f0\u5b66\u5b54\u4f4d\ncam_d = 8.6;    // OV2640 \u5e7f\u89d2\u955c\u5934\u5b54\nir_d = 5.2;     // \u7ea2\u5916\u53d1\u5c04\u7ba1\u5f00\u5b54 (\u5168\u5c4b\u65e0\u6b7b\u89d2\u9065\u63a7\u7a7a\u8c03/\u7535\u89c6)\nmic_d = 4.0;    // INMP441 \u62fe\u97f3\u5b54\u9635\u5217\u4e2d\u5fc3\nspk_d = 28.2;   // 28mm \u8d85\u8584\u8154\u4f53\u5587\u53ed\u5361\u69fd\n\n// \u6a21\u5757 1: \u732b\u8033\u5934\u8231\u5916\u58f3\nmodule HeadShellV2() {\n    difference() {\n        union() {\n            // \u4e3b\u5934\u76d4\u80f6\u56ca\u58f3\u4f53 (\u7565\u6241\u5bbd\u840c\u7cfb\u6bd4\u4f8b)\n            scale([head_w/2, head_d/2, head_h/2])\n                sphere(r=1);\n\n            // \u5de6\u53f3\u5bf9\u79f0\u7acb\u4f53\u58f0\u5b66\u8033\u7f69 (\u5de6\u9ea6\u53f3\u626c\u58f0\u5668)\n            for (side = [-1, 1]) {\n                translate([side * (head_w/2 - 2), 0, -2])\n                    rotate([0, 90, 0])\n                    cylinder(d=34, h=8, center=true);\n                // \u8033\u7f69\u5916\u73af\u88c5\u9970\u51f8\u53f0\n                translate([side * (head_w/2 + 2), 0, -2])\n                    rotate([0, 90, 0])\n                    cylinder(d=26, h=4, center=true);\n            }\n\n            // \u5934\u9876\u53cc\u732b\u8033\u5916\u58f3 (\u5de6\u53f3\u5404\u4e00\uff0c\u5185\u5e26\u5bfc\u5149\u9542\u7a7a)\n            for (side = [-1, 1]) {\n                translate([side * 24, -2, head_h/2 - 6])\n                    rotate([8, side * -18, 0])\n                    hull() {\n                        cylinder(d=20, h=2);\n                        translate([0, 0, 18]) sphere(d=6);\n                    }\n            }\n        }\n\n        // \u5185\u90e8\u638f\u7a7a (\u4fdd\u6301 1.8mm \u58c1\u539a)\n        scale([(head_w - wall_t*2)/2, (head_d - wall_t*2)/2, (head_h - wall_t*2)/2])\n            sphere(r=1);\n\n        // \u732b\u8033\u5185\u90e8\u5bfc\u5149\u9542\u7a7a\u69fd (\u4f9b\u900f\u660e\u6811\u8102\u732b\u8033\u5185\u82af\u4e0e LED \u5d4c\u5165)\n        for (side = [-1, 1]) {\n            translate([side * 24, 0, head_h/2 - 4])\n                rotate([8, side * -18, 0])\n                hull() {\n                    cylinder(d=12, h=4);\n                    translate([0, 0, 14]) sphere(d=3);\n                }\n        }\n\n        // \u524d\u8138\u6df1\u9083\u5e3d\u6a90\u51f9\u69fd (\u5411\u5185\u9000\u8ba9 4mm \u5f62\u6210\u5b87\u822a\u906e\u5149\u5e3d\u6a90)\n        rotate([scr_tilt, 0, 0])\n        translate([0, head_d/2 - 6, 0])\n            cube([56, 20, 50], center=true);\n\n        // \u5de6\u4fa7\u8033\u7f69: INMP441 \u8702\u7a9d\u62fe\u97f3\u5b54\n        translate([-head_w/2 - 2, 0, -2])\n            for (dz = [-5, 0, 5], dy = [-5, 0, 5])\n                translate([0, dy, dz])\n                    rotate([0, 90, 0])\n                    cylinder(d=1.6, h=12, center=true);\n\n        // \u53f3\u4fa7\u8033\u7f69: 28mm \u626c\u58f0\u5668\u51fa\u97f3\u69fd\n        translate([head_w/2 + 2, 0, -2])\n            for (dz = [-6, -2, 2, 6])\n                translate([0, 0, dz])\n                    cube([12, 16, 1.8], center=true);\n\n        // \u5e95\u90e8\u9888\u90e8\u8235\u673a\u8f74\u5b54 (\u8fde\u63a5\u80f8\u8154 GH-S37D \u8235\u76d8 + \u8fc7\u7ebf\u5b54)\n        translate([0, 0, -head_h/2 + 2])\n            cylinder(d=28, h=12, center=true);\n    }\n\n    // \u5934\u9876\u5185\u58c1 TTP223 \u6478\u5934\u7535\u5bb9\u4f20\u611f\u5668\u5361\u69fd (\u514d\u87ba\u4e1d\u7d27\u8d34)\n    translate([0, 0, head_h/2 - 4.5])\n        difference() {\n            cube([16, 14, 4], center=true);\n            cube([12.5, 11.5, 5], center=true);\n        }\n\n    // \u9888\u90e8\u5e95\u90e8\u8235\u76d8\u56fa\u5b9a\u67f1 (\u9002\u914d GH-S37D \u5341\u5b57\u8235\u76d8\uff0cM2\u81ea\u653b\u9501\u7d27)\n    translate([0, 0, -head_h/2 + 8])\n        difference() {\n            cylinder(d=24, h=4, center=true);\n            cylinder(d=8, h=6, center=true); // \u4e2d\u5fc3\u7a7f\u7ebf\u5b54\n        }\n\n    // \u989d\u5934\u5185\u58c1 XIAO ESP32S3 Sense \u90ae\u7968\u89c6\u89c9\u5c0f\u677f\u5361\u69fd (21.4 \u00d7 17.9 mm)\n    translate([0, head_d/2 - 17, 16])\n        difference() {\n            cube([25, 4, 21.5], center=true);\n            cube([21.4, 5, 17.9], center=true);\n        }\n}\n\n// \u6a21\u5757 2: \u9ed1\u6676\u5fae\u5f27\u5185\u5d4c\u524d\u6846 (\u9ed1\u8272\u54d1\u5149\u6811\u8102\u6253\u5370)\nmodule FaceBezelV2() {\n    difference() {\n        rotate([scr_tilt, 0, 0])\n        translate([0, head_d/2 - 11, 0])\n            cube([54, 4.5, 48], center=true);\n\n        // 1.69\u5bf8\u5c4f\u5e55\u89c6\u53e3\n        rotate([scr_tilt, 0, 0])\n        translate([0, head_d/2 - 11, -1.5])\n            cube([scr_w, 10, scr_h], center=true);\n\n        // \u989d\u5934 OV2640 \u6444\u50cf\u5934\u5b54\n        rotate([scr_tilt, 0, 0])\n        translate([0, head_d/2 - 11, scr_h/2 + 3.5])\n            rotate([90, 0, 0])\n            cylinder(d=cam_d, h=10, center=true);\n\n        // \u989d\u5934\u53f3\u4fa7 \u7ea2\u5916\u9065\u63a7\u53d1\u5c04\u7ba1\u5b54 (5mm IR LED\uff0c\u9ad8\u5904\u65e0\u906e\u6321)\n        rotate([scr_tilt, 0, 0])\n        translate([12, head_d/2 - 11, scr_h/2 + 3.5])\n            rotate([90, 0, 0])\n            cylinder(d=ir_d, h=10, center=true);\n    }\n}\n\n// \u6a21\u5757 3: \u5bfc\u5149\u732b\u8033\u5185\u82af (\u534a\u900f\u660e\u78e8\u7802\u6811\u8102\u6253\u5370 \u00d7 2)\nmodule CatEarDiffusers() {\n    for (side = [-1, 1]) {\n        translate([side * 24, 0, head_h/2 - 4])\n            rotate([8, side * -18, 0])\n            hull() {\n                cylinder(d=11.4, h=3.5);\n                translate([0, 0, 13.5]) sphere(d=2.6);\n            }\n    }\n}\n\n// \u9ed8\u8ba4\u6e32\u67d3\u9884\u89c8\nHeadShellV2();\ncolor([0.15, 0.17, 0.22]) FaceBezelV2();\ncolor([0.4, 0.85, 1.0, 0.7]) CatEarDiffusers();\n"
+  },
+  "02_torso_5dof.scad": {
+    desc: "胸腹 5-DOF 舵机集中仓 (GH-S37D×3 + 4.3g×2) + φ8mm支撑臂锁座",
+    code: "// ============================================================================\n// \u5f7c\u5cb8 \u00b7 \u684c\u9762\u4f34\u4fa3\u673a\u5668\u4eba V2.0 (Bian Rover V2 - 5-DOF \u65b9\u6848 B)\n// \u6587\u4ef6: 02_torso_5dof.scad (\u80f8\u8179 5-DOF \u8235\u673a\u96c6\u4e2d\u52a8\u529b\u8eaf\u5e72 + \u03c68mm\u652f\u6491\u81c2\u9501\u5ea7)\n// \u5355\u4f4d: \u6beb\u7c73 (mm) | \u9002\u914d\u8235\u673a: GH-S37D (3.7g) \u00d7 3 + PDI-6204MG (4.3g) \u00d7 2\n// ============================================================================\n\n$fn = 64;\n\n// GH-S37D \u8d85\u5fae\u8235\u673a\u4ed3\u5c3a\u5bf8 (\u542b +0.2mm \u516c\u5dee)\ns37_l = 20.2;\ns37_w = 8.7;\ns37_h = 17.5;\n\n// 4.3g \u91d1\u5c5e\u9f7f\u8235\u673a\u4ed3\u5c3a\u5bf8 (\u9aa8\u76c6\u817f\u90e8\u9a71\u52a8)\ns43_l = 20.4;\ns43_w = 9.2;\ns43_h = 19.5;\n\n// \u80cc\u540e\u822a\u7a7a\u94dd\u5408\u91d1\u652f\u6491\u6746\u63d2\u5b54\nrod_d = 8.2; // \u03c68mm \u91d1\u5c5e\u7a7a\u5fc3\u7ba1 +0.2mm \u7d27\u914d\u516c\u5dee\n\nmodule TorsoChassisV2() {\n    difference() {\n        union() {\n            // \u4e0a\u80f8\u8154\u6d41\u7ebf\u673a\u7532\u5916\u58f3\n            hull() {\n                translate([0, 0, 16]) cube([46, 32, 26], center=true);\n                translate([0, 0, -4]) cube([36, 26, 16], center=true);\n            }\n            // \u4e0b\u9aa8\u76c6\u9acb\u5173\u8282\u5916\u58f3\n            translate([0, 0, -18])\n                cube([42, 28, 18], center=true);\n\n            // \u80cc\u90e8 \u03c68mm \u91d1\u5c5e\u652f\u6491\u81c2\u5b89\u88c5\u51f8\u53f0\n            translate([0, -17, -6])\n                rotate([15, 0, 0])\n                cylinder(d=16, h=22, center=true);\n        }\n\n        // \u5185\u90e8\u4e3b\u7a7a\u8154 (\u8f7b\u91cf\u5316\u51cf\u91cd + \u7ebf\u675f\u6c47\u805a\u7a7a\u95f4)\n        translate([0, 2, 4])\n            cube([36, 22, 34], center=true);\n\n        // \u3010\u8235\u673a 1\u3011\u9888\u90e8\u8f6c\u5934\u8235\u673a (GH-S37D\uff0c\u5782\u76f4\u5411\u4e0a)\n        translate([0, 2, 22])\n            cube([s37_l, s37_w, s37_h], center=true);\n\n        // \u3010\u8235\u673a 2 & 3\u3011\u5de6\u53f3\u80a9\u90e8\u6325\u624b/\u6258\u816e\u8235\u673a (GH-S37D\uff0c\u8f74\u7ebf\u6cbf X \u8f74\u5411\u5916\u4f38\u51fa)\n        for (side = [-1, 1]) {\n            translate([side * 16, 2, 12])\n                cube([s37_h, s37_l, s37_w], center=true);\n            // \u8235\u673a\u8f74\u8f93\u51fa\u5b54\n            translate([side * 24, 2, 12])\n                rotate([0, 90, 0])\n                cylinder(d=8.5, h=6, center=true);\n        }\n\n        // \u3010\u8235\u673a 4 & 5\u3011\u9aa8\u76c6\u5de6\u53f3\u9acb\u5173\u8282\u8235\u673a (4.3g \u91d1\u5c5e\u9f7f\uff0c\u8f74\u7ebf\u6cbf X \u8f74\u5411\u5916\u4f38\u51fa)\n        for (side = [-1, 1]) {\n            translate([side * 11, 0, -18])\n                cube([s43_h, s43_l, s43_w], center=true);\n            // \u9acb\u5173\u8282\u8f74\u8f93\u51fa\u5b54\n            translate([side * 22, 0, -18])\n                rotate([0, 90, 0])\n                cylinder(d=9.5, h=8, center=true);\n        }\n\n        // \u80cc\u90e8 \u03c68mm \u91d1\u5c5e\u652f\u6491\u6746\u63d2\u69fd\u4e0e\u7a7f\u7ebf\u76f4\u901a\u5b54\n        translate([0, -17, -6])\n            rotate([15, 0, 0])\n            cylinder(d=rod_d, h=28, center=true);\n        // \u5185\u90e8\u8fc7\u7ebf\u8fde\u901a\u7a97\u53e3 (\u4ece\u652f\u6491\u6746\u7ba1\u53e3\u76f4\u901a\u80f8\u8154\u5185\u90e8)\n        translate([0, -10, -2])\n            cube([10, 14, 14], center=true);\n        // M3 \u9876\u4e1d\u9501\u7d27\u5b54 (\u4ece\u80cc\u9762\u62e7\u5165\u56fa\u5b9a\u91d1\u5c5e\u6746)\n        translate([0, -26, -6])\n            rotate([90, 0, 0])\n            cylinder(d=2.6, h=12, center=true);\n    }\n\n    // \u80f8\u53e3\u80fd\u91cf\u6838\u88c5\u9970\u7a97 (\u53ef\u8d34\u900f\u660e\u6811\u8102\u7247 + 1\u9897 WS2812 LED)\n    translate([0, 16.5, 10])\n        rotate([90, 0, 0])\n        difference() {\n            cylinder(d=14, h=2, center=true);\n            cylinder(d=9, h=3, center=true);\n        }\n}\n\nTorsoChassisV2();\n"
+  },
+  "03_limbs_armor.scad": {
+    desc: "机甲左右手臂 (挥手/托腮) + 左右折叠腿部护甲 (带舵盘卡槽)",
+    code: "// ============================================================================\n// \u5f7c\u5cb8 \u00b7 \u684c\u9762\u4f34\u4fa3\u673a\u5668\u4eba V2.0 (Bian Rover V2 - 5-DOF \u65b9\u6848 B)\n// \u6587\u4ef6: 03_limbs_armor.scad (\u5de6\u53f3\u673a\u7532\u624b\u81c2 + \u5de6\u53f3\u6298\u53e0\u817f\u90e8\u62a4\u7532)\n// \u5355\u4f4d: \u6beb\u7c73 (mm) | \u7279\u70b9: \u8f7b\u91cf\u4e2d\u7a7a\u8584\u58c1\uff0c\u76f4\u63a5\u5361\u5408\u80f8\u8179\u8235\u76d8\u8f93\u51fa\u8f74\n// ============================================================================\n\n$fn = 64;\n\n// \u901a\u7528\u8235\u76d8\u5361\u69fd (\u9002\u914d 3.7g/4.3g \u8235\u673a\u4e00\u5b57\u81c2)\nmodule ServoHornSlot() {\n    hull() {\n        cylinder(d=5.5, h=3, center=true);\n        translate([8, 0, 0]) cylinder(d=3.2, h=3, center=true);\n    }\n    cylinder(d=2.2, h=10, center=true); // \u4e2d\u5fc3\u56fa\u5b9a\u87ba\u4e1d\u5b54\n}\n\n// \u673a\u7532\u53f3\u81c2 (\u6325\u624b\u6253\u62db\u547c\u9020\u578b\uff0c\u524d\u81c2\u5fae\u626c)\nmodule RightArmV2() {\n    difference() {\n        union() {\n            // \u80a9\u7532\u5706\u7403\n            sphere(d=15);\n            // \u4e0a\u81c2\u8fde\u6746\n            translate([2, 0, -13]) cylinder(d1=10, d2=12, h=22, center=true);\n            // \u8098\u5173\u8282\u7403\n            translate([2, 0, -24]) sphere(d=10);\n            // \u524d\u81c2\u5fae\u66f2\u5916\u626c (\u914d\u5408\u62ac\u81c2\u6325\u624b)\n            translate([2, 6, -32])\n                rotate([-40, 0, 0])\n                cylinder(d1=12, d2=10, h=18, center=true);\n            // \u840c\u7cfb\u673a\u7532\u624b\u638c\n            translate([2, 12, -39])\n                scale([1, 0.7, 1.2])\n                sphere(d=11);\n        }\n        // \u5185\u4fa7\u8235\u76d8\u56fa\u5b9a\u51f9\u69fd\n        translate([-5.5, 0, 0])\n            rotate([0, 90, 0])\n            ServoHornSlot();\n    }\n}\n\n// \u673a\u7532\u5de6\u81c2 (\u5fae\u66f2\u5411\u5185\u6536\u62e2\uff0c\u914d\u5408\u62ac\u81c2\u5b9e\u73b0\u201c\u601d\u8003\u6478\u4e0b\u5df4\u201d\u52a8\u4f5c)\nmodule LeftArmV2() {\n    difference() {\n        union() {\n            sphere(d=15);\n            translate([-2, 0, -13]) cylinder(d1=10, d2=12, h=22, center=true);\n            translate([-2, 0, -24]) sphere(d=10);\n            // \u524d\u81c2\u5411\u5185\u6536\u62e2 25\u00b0 \u6307\u5411\u4e0b\u5df4\u65b9\u4f4d\n            translate([2, 6, -31])\n                rotate([-45, 0, 22])\n                cylinder(d1=12, d2=10, h=18, center=true);\n            translate([5, 11, -38])\n                scale([1, 0.7, 1.2])\n                sphere(d=11);\n        }\n        translate([5.5, 0, 0])\n            rotate([0, -90, 0])\n            ServoHornSlot();\n    }\n}\n\n// \u673a\u7532\u817f\u90e8 (\u5355\u4fa7\uff0c\u955c\u50cf\u6253\u5370\u5373\u53ef\u5f97\u5230\u5de6\u53f3\u817f\uff0c\u652f\u6301\u5750\u59ff\u524d\u4f38\u4e0e\u8dc3\u52a8\u540e\u66f2)\nmodule LegArmorV2(side=1) {\n    difference() {\n        union() {\n            // \u9acb\u5173\u8282\u7403\u5305\n            sphere(d=16);\n            // \u673a\u7532\u5927\u817f\n            translate([0, 2, -14])\n                rotate([-12, 0, 0])\n                cube([13, 14, 24], center=true);\n            // \u62a4\u819d\u88c5\u7532\n            translate([0, 7, -25])\n                sphere(d=13);\n            // \u5c0f\u817f (\u5411\u540e\u5fae\u66f2 30\u00b0\uff0c\u5448\u73b0\u817e\u7a7a\u8dc3\u52a8\u611f)\n            translate([0, -2, -35])\n                rotate([32, 0, 0])\n                cube([12, 13, 22], center=true);\n            // \u673a\u7532\u811a\u638c\n            translate([0, -5, -45])\n                rotate([15, 0, 0])\n                cube([14, 20, 8], center=true);\n        }\n        // \u5185\u4fa7\u8235\u76d8\u5361\u69fd\n        translate([-side * 6, 0, 0])\n            rotate([0, side * 90, 0])\n            ServoHornSlot();\n    }\n}\n\n// \u6392\u7248\u9884\u89c8 (\u5206\u5f00\u6446\u653e\u4ee5\u4fbf\u5207\u7247)\ntranslate([35, 0, 0]) RightArmV2();\ntranslate([-35, 0, 0]) LeftArmV2();\ntranslate([15, -40, 0]) LegArmorV2(1);\ntranslate([-15, -40, 0]) LegArmorV2(-1);\n"
+  },
+  "04_chassis_3tier.scad": {
+    desc: "三层悬浮移动底盘 (N20双轮 + 18650电池 + 80g配重 + 3路防跌落)",
+    code: "// ============================================================================\n// \u5f7c\u5cb8 \u00b7 \u684c\u9762\u4f34\u4fa3\u673a\u5668\u4eba V2.0 (Bian Rover V2 - 5-DOF \u65b9\u6848 B)\n// \u6587\u4ef6: 04_chassis_3tier.scad (32mm \u5bbd\u677e\u514d\u710a\u79fb\u52a8\u5e95\u76d8: \u52a8\u529b\u4ed3 + \u88c5\u7532\u4e2d\u6846 + \u65cb\u8f6c\u5e73\u53f0)\n// \u5355\u4f4d: \u6beb\u7c73 (mm) | \u9002\u914d: \u539f\u88c5 ESP32-S3-DevKitC-1 + \u675c\u90a6\u7ebf + 18650 + VL53L0X\u9632\u649e\n// ============================================================================\n\n$fn = 80;\n\nbase_l = 128; // \u5e95\u76d8\u957f\u5ea6\nbase_w = 112; // \u5e95\u76d8\u5bbd\u5ea6\n\n// 1. \u4e0b\u5c42: 32mm \u5bbd\u677e\u52a8\u529b\u4e0e\u63a7\u5236\u4ed3 (\u76f4\u63a5\u5e73\u653e DevKitC-1 + \u675c\u90a6\u7ebf\u4e0d\u9876\u76d6)\nmodule LowerChassisV2() {\n    difference() {\n        union() {\n            // \u6d41\u7ebf\u578b\u5706\u89d2\u77e9\u5f62\u5e95\u5ea7 (\u9ad8\u5ea6\u52a0\u9ad8\u81f3 32mm)\n            hull() {\n                for (dx = [-44, 44], dy = [-36, 36])\n                    translate([dx, dy, 0])\n                        cylinder(d=36, h=32, center=true);\n            }\n            // \u524d\u540e\u8f6e\u7709\u62a4\u7532\n            for (side = [-1, 1])\n                translate([side * 48, 0, -2])\n                    cube([16, 46, 22], center=true);\n        }\n\n        // \u5185\u90e8\u4e3b\u4ed3\u6316\u7a7a (96 \u00d7 80 \u00d7 28mm\uff0c\u8f7b\u677e\u5bb9\u7eb3 DevKitC-1 + \u675c\u90a6\u7ebf + 18650 + PCA9685)\n        translate([0, 0, 4])\n            hull() {\n                for (dx = [-36, 36], dy = [-28, 28])\n                    translate([dx, dy, 0])\n                        cylinder(d=24, h=28, center=true);\n            }\n\n        // \u5e95\u90e8 80g \u914d\u91cd\u94c1\u5757\u5185\u5d4c\u69fd (55\u00d740\u00d76mm)\n        translate([0, 0, -13])\n            cube([56, 42, 6], center=true);\n\n        // \u5de6\u53f3 N20 \u91d1\u5c5e\u51cf\u901f\u7535\u673a\u5361\u69fd (12.2 \u00d7 10.2 \u00d7 26mm)\n        for (side = [-1, 1]) {\n            translate([side * 38, 0, -5])\n                cube([28, 12.5, 10.5], center=true);\n            // \u8f6e\u8f74\u51fa\u5b54 (\u03c65mm)\n            translate([side * 54, 0, -5])\n                rotate([0, 90, 0])\n                cylinder(d=6, h=12, center=true);\n            // 32mm \u9759\u97f3\u7845\u80f6\u8f6e\u907f\u8ba9\u69fd\n            translate([side * 56, 0, -6])\n                cube([14, 38, 22], center=true);\n        }\n\n        // \u524d\u540e 2 \u4e2a 10mm \u4e07\u5411\u725b\u773c\u8f6e\u6c89\u5b54\n        for (dy = [-42, 42])\n            translate([0, dy, -14])\n                cylinder(d=14, h=8, center=true);\n\n        // 3 \u8def TCRT5000 \u9632\u8dcc\u843d\u7ea2\u5916\u63a2\u5934\u5f00\u5b54 (\u5de6\u524d / \u53f3\u524d / \u6b63\u540e)\n        translate([-28, 44, -13]) cube([12, 10, 10], center=true);\n        translate([28, 44, -13]) cube([12, 10, 10], center=true);\n        translate([0, -46, -13]) cube([12, 10, 10], center=true);\n\n        // \u524d\u8138\u5c45\u4e2d: VL53L0X ToF \u6fc0\u5149\u9632\u649e\u907f\u969c\u7a97\u53e3 (18 \u00d7 10 mm)\n        translate([0, 56, 2])\n            cube([18, 12, 10], center=true);\n\n        // \u5c3e\u90e8\u53f3\u4fa7: ESP32-S3 Type-C \u70e7\u5f55/\u5145\u7535\u76f4\u901a\u53e3\n        translate([18, -56, 2])\n            cube([12, 14, 8], center=true);\n    }\n}\n\n// 2. \u4e2d\u5c42: \u673a\u7532\u8170\u7ebf\u88c5\u9970\u4e2d\u6846 (\u7b80\u6d01\u673a\u7532\u7070/\u9ed1\u8272\u6811\u8102\uff0c\u65e0\u9700\u706f\u5e26)\nmodule MiddleArmorRingV2() {\n    difference() {\n        hull() {\n            for (dx = [-42, 42], dy = [-34, 34])\n                translate([dx, dy, 0])\n                    cylinder(d=34, h=6, center=true);\n        }\n        hull() {\n            for (dx = [-38, 38], dy = [-30, 30])\n                translate([dx, dy, 0])\n                    cylinder(d=26, h=8, center=true);\n        }\n    }\n}\n\n// 3. \u4e0a\u5c42: 360\u00b0 \u53ef\u8c03\u65cb\u8f6c\u5e73\u53f0 + \u652f\u6491\u81c2\u9501\u7d27\u5ea7 + \u78c1\u5438\u62d3\u5c55\u63a5\u53e3\nmodule UpperPlatformV2() {\n    difference() {\n        union() {\n            hull() {\n                for (dx = [-38, 38], dy = [-30, 30])\n                    translate([dx, dy, 0])\n                        cylinder(d=32, h=8, center=true);\n            }\n            // \u540e\u7f6e \u03c68mm \u822a\u7a7a\u94dd\u652f\u6491\u6746\u57fa\u5ea7\u51f8\u53f0 (\u540e\u79fb\u81f3 Y=-44 \u907f\u5f00\u817f\u90e8)\n            translate([0, -44, 10])\n                cylinder(d=20, h=16, center=true);\n        }\n\n        // \u652f\u6491\u6746\u4e2d\u5fc3\u5782\u76f4\u63d2\u5b54 (\u03c68.2mm) + \u5185\u90e8\u8fc7\u7ebf\u76f4\u901a\u5b54\n        translate([0, -44, 6])\n            cylinder(d=8.2, h=28, center=true);\n\n        // \u652f\u6491\u6746\u9501\u7d27 M3 \u9876\u4e1d\u5b54\n        translate([0, -54, 12])\n            rotate([90, 0, 0])\n            cylinder(d=2.6, h=12, center=true);\n\n        // \u5e73\u53f0\u8868\u9762 4 \u4e2a\u78c1\u5438\u62d3\u5c55\u9644\u4ef6\u78c1\u94c1\u5b54 (\u03c65.2 \u00d7 2.2mm)\n        for (dx = [-18, 18], dy = [-6, 22])\n            translate([dx, dy, 3])\n                cylinder(d=5.2, h=3, center=true);\n    }\n}\n\n// \u53e0\u5c42\u88c5\u914d\u9884\u89c8\nLowerChassisV2();\ncolor([0.2, 0.25, 0.32]) translate([0, 0, 19]) MiddleArmorRingV2();\ncolor([0.92, 0.94, 0.97]) translate([0, 0, 26]) UpperPlatformV2();\n"
+  },
+  "bian_rover_v2_assembly.scad": {
+    desc: "全机总装预览与分件一键导出入口",
+    code: "// ============================================================================\n// \u5f7c\u5cb8 \u00b7 \u684c\u9762\u4f34\u4fa3\u673a\u5668\u4eba V2.0 (Bian Rover V2 - 5-DOF \u65b9\u6848 B)\n// \u6587\u4ef6: bian_rover_v2_assembly.scad (\u5168\u673a\u603b\u88c5\u9884\u89c8\u4e0e\u4e00\u952e\u5206\u4ef6\u5bfc\u51fa\u5165\u53e3)\n// \u7528\u6cd5: \u5728 OpenSCAD \u4e2d\u4fee\u6539 part_to_export \u53d8\u91cf\u5373\u53ef\u5bfc\u51fa\u5bf9\u5e94\u96f6\u4ef6 STL\n// ============================================================================\n\ninclude <01_head_and_bezel.scad>\ninclude <02_torso_5dof.scad>\ninclude <03_limbs_armor.scad>\ninclude <04_chassis_3tier.scad>\n\n// \u5bfc\u51fa\u63a7\u5236\u5f00\u5173: \"assembly\" | \"head\" | \"bezel\" | \"ears\" | \"torso\" | \"arms\" | \"legs\" | \"chassis_low\" | \"chassis_mid\" | \"chassis_top\"\npart_to_export = \"assembly\";\n\nmodule AluminumBoomRod() {\n    color([0.75, 0.78, 0.82])\n    union() {\n        // \u5782\u76f4\u4e0b\u6bb5\u63d2\u5165\u5e95\u5ea7\u540e\u90e8\n        translate([0, -44, 52]) cylinder(d=8, h=80, center=true);\n        // \u5411\u524d\u5f2f\u6298\u652f\u6491\u4eba\u5076\u80cc\u90e8\n        translate([0, -30, 102]) rotate([45, 0, 0]) cylinder(d=8, h=42, center=true);\n    }\n}\n\nif (part_to_export == \"assembly\") {\n    // 1. \u4e09\u5c42\u60ac\u6d6e\u79fb\u52a8\u5e95\u5ea7 (\u8d34\u5730 Z=16\uff0c32mm \u5bbd\u677e\u514d\u710a\u63a5\u7248)\n    translate([0, 0, 16]) {\n        LowerChassisV2();\n        color([0.22, 0.28, 0.36]) translate([0, 0, 19]) MiddleArmorRingV2();\n        color([0.94, 0.96, 0.99]) translate([0, 0, 26]) UpperPlatformV2();\n    }\n\n    // 2. \u03c68mm \u822a\u7a7a\u94dd\u5408\u91d1\u7a7a\u5fc3\u5f2f\u7ba1\u652f\u6491\u81c2\n    AluminumBoomRod();\n\n    // 3. \u7a7a\u4e2d\u8dc3\u52a8\u59ff\u6001\u673a\u7532\u4eba\u5076 (\u60ac\u7a7a\u4e8e\u5e95\u76d8\u4e0a\u65b9 Z=122)\n    translate([0, 2, 122]) {\n        // \u80f8\u8179 5-DOF \u4e3b\u4f53\n        color([0.94, 0.96, 0.99]) TorsoChassisV2();\n\n        // \u5934\u90e8 (\u7559\u51fa\u6e05\u6670\u9888\u90e8\u7a7a\u95f4 Z=69)\n        translate([0, 0, 69]) rotate([0, 0, 8]) {\n            color([0.94, 0.96, 0.99]) HeadShellV2();\n            color([0.12, 0.14, 0.18]) FaceBezelV2();\n            color([0.3, 0.85, 1.0, 0.8]) CatEarDiffusers();\n        }\n\n        // \u53f3\u81c2 (\u5916\u5c55\u6325\u624b\u6253\u62db\u547c\u4e0a\u626c\u59ff\u6001)\n        translate([28, 2, 14]) rotate([-110, 0, 25])\n            color([0.94, 0.96, 0.99]) RightArmV2();\n\n        // \u5de6\u81c2 (\u5fae\u5916\u5c55)\n        translate([-28, 2, 14]) rotate([-20, 0, -10])\n            color([0.94, 0.96, 0.99]) LeftArmV2();\n\n        // \u53cc\u817f (\u817e\u7a7a\u5954\u8dd1\u8dc3\u52a8\u59ff\u6001)\n        translate([16, 0, -18]) rotate([-15, 0, 4])\n            color([0.94, 0.96, 0.99]) LegArmorV2(1);\n        translate([-16, 0, -18]) rotate([22, 0, -4])\n            color([0.94, 0.96, 0.99]) LegArmorV2(-1);\n    }\n}\n"
+  }
+};
+
+function renderScadList() {
+  const container = document.getElementById('scadList');
+  Object.entries(SCAD_FILES).forEach(([fname, info], idx) => {
+    const div = document.createElement('div');
+    div.className = 'scad-item';
+    div.innerHTML = `
+      <div class="scad-head">
+        <span class="scad-name">📄 ${fname}</span>
+      </div>
+      <div class="scad-desc">${info.desc}</div>
+      <div class="scad-actions">
+        <button class="btn" onclick="downloadScad('${fname}')">⬇️ 下载 .scad</button>
+        <button class="btn" onclick="copyScad('${fname}', this)">📋 复制代码</button>
+        <button class="btn" onclick="togglePreview('prev_${idx}', this)">👁️ 预览源码</button>
+      </div>
+      <pre class="code-preview" id="prev_${idx}"></pre>
+    `;
+    div.querySelector('pre').textContent = info.code;
+    container.appendChild(div);
+  });
+}
+
+function downloadScad(fname) {
+  const blob = new Blob([SCAD_FILES[fname].code], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = fname;
+  a.click();
+}
+function copyScad(fname, btn) {
+  navigator.clipboard.writeText(SCAD_FILES[fname].code).then(() => {
+    const old = btn.textContent;
+    btn.textContent = '✅ 已复制';
+    setTimeout(() => btn.textContent = old, 1500);
+  });
+}
+function togglePreview(id, btn) {
+  const el = document.getElementById(id);
+  const show = el.style.display !== 'block';
+  el.style.display = show ? 'block' : 'none';
+  btn.textContent = show ? '🙈 收起源码' : '👁️ 预览源码';
+}
+function switchTab(idx, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById('tab' + idx).classList.add('active');
+}
+
+// ==================== 2. Three.js 3D 样台核心渲染 ====================
+let scene, camera, renderer, controls;
+let robotGroup, chassisGroup, baseLow, baseMid, baseTop, boomGroup;
+let torsoGroup, headGroup, bezelGroup, rightArmGroup, leftArmGroup, leftLegGroup, rightLegGroup;
+let wheels = [], xrayMeshes = [], internalParts = [], laserBeam, faceMat, faceCanvas, faceCtx;
+let currentPose = 'wave', explodeVal = 0, isXray = false, isLaser = false;
+let clock = new THREE.Clock();
+
+function createFaceTexture(mood = 'happy') {
+  if (!faceCanvas) {
+    faceCanvas = document.createElement('canvas');
+    faceCanvas.width = 256; faceCanvas.height = 256;
+    faceCtx = faceCanvas.getContext('2d');
+  }
+  const ctx = faceCtx;
+  ctx.fillStyle = '#050811';
+  ctx.fillRect(0, 0, 256, 256);
+
+  ctx.strokeStyle = '#38bdf8';
+  ctx.fillStyle = '#38bdf8';
+  ctx.shadowColor = '#0ea5e9';
+  ctx.shadowBlur = 18;
+  ctx.lineWidth = 12;
+  ctx.lineCap = 'round';
+
+  if (mood === 'happy' || mood === 'wave') {
+    // 弯弯开心眼
+    ctx.beginPath(); ctx.arc(78, 125, 26, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    ctx.beginPath(); ctx.arc(178, 125, 26, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+  } else if (mood === 'think') {
+    // 一大一小思考眼
+    ctx.beginPath(); ctx.arc(78, 125, 20, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(155, 125); ctx.lineTo(200, 120); ctx.stroke();
+  } else if (mood === 'jump') {
+    // > < 开心眼
+    ctx.beginPath(); ctx.moveTo(58, 105); ctx.lineTo(92, 125); ctx.lineTo(58, 145); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(198, 105); ctx.lineTo(164, 125); ctx.lineTo(198, 145); ctx.stroke();
+  } else if (mood === 'sit') {
+    // 温柔半闭眼
+    ctx.beginPath(); ctx.arc(78, 125, 24, Math.PI * 0.1, Math.PI * 0.9); ctx.stroke();
+    ctx.beginPath(); ctx.arc(178, 125, 24, Math.PI * 0.1, Math.PI * 0.9); ctx.stroke();
+  }
+  if (faceMat && faceMat.map) faceMat.map.needsUpdate = true;
+}
+
+function init3D() {
+  const container = document.getElementById('canvas3d');
+  scene = new THREE.Scene();
+
+  camera = new THREE.PerspectiveCamera(40, container.clientWidth / container.clientHeight, 0.1, 100);
+  camera.position.set(2.8, 2.2, 4.2);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  container.appendChild(renderer.domElement);
+
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.target.set(0, 1.1, 0);
+
+  // 灯光
+  scene.add(new THREE.AmbientLight(0x94a3b8, 0.8));
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+  dirLight.position.set(4, 7, 5);
+  scene.add(dirLight);
+  const rimLight = new THREE.PointLight(0x38bdf8, 1.6, 10);
+  rimLight.position.set(-2.5, 2.5, -2.5);
+  scene.add(rimLight);
+
+  // 桌面网格 (浅灰白色主题适配)
+  const grid = new THREE.GridHelper(8, 24, 0x94a3b8, 0xcbd5e1);
+  scene.add(grid);
+
+  // 材质库 (增强白色机身在亮色背景下的立体光影对比)
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.08, transparent: true, opacity: 1.0 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.2, metalness: 0.85 });
+  const glowMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.4, roughness: 0.2 });
+  const servoMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1d4ed8, emissiveIntensity: 0.4 });
+  const batteryMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x059669, emissiveIntensity: 0.3 });
+  xrayMeshes.push(shellMat);
+
+  robotGroup = new THREE.Group();
+  scene.add(robotGroup);
+
+  // ---- A. 三层悬浮移动底座 (按 1:100m 比例, 1 unit = 10cm) ----
+  chassisGroup = new THREE.Group();
+  robotGroup.add(chassisGroup);
+
+  // 下层动力仓 (32mm 宽松版：含 18650 + 原装 DevKitC-1 + PCA9685 透视件)
+  baseLow = new THREE.Group();
+  const lowBody = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.30, 1.28), shellMat);
+  lowBody.position.y = 0.21;
+  baseLow.add(lowBody);
+  // 4个车轮 (双N20轮 + 装饰轮眉)
+  [[-0.6, 0.35], [0.6, 0.35], [-0.6, -0.35], [0.6, -0.35]].forEach(([x, z]) => {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.1, 24), darkMat);
+    w.rotation.z = Math.PI / 2;
+    w.position.set(x, 0.16, z);
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.11, 16), glowMat);
+    rim.rotation.z = Math.PI / 2;
+    rim.position.set(x, 0.16, z);
+    baseLow.add(w, rim);
+    wheels.push(w);
+  });
+  // 内部 18650 电池 & 原装 ESP32-S3-DevKitC-1 & PCA9685 透视件
+  const bat = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.65, 16), batteryMat);
+  bat.rotation.x = Math.PI / 2; bat.position.set(-0.24, 0.21, 0.05);
+  const devkit = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.08, 0.69), new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x334155, emissiveIntensity: 0.5 }));
+  devkit.position.set(0.22, 0.20, -0.05);
+  const pca = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.04, 0.22), servoMat);
+  pca.position.set(0, 0.28, 0.36);
+  bat.visible = devkit.visible = pca.visible = false;
+  internalParts.push(bat, devkit, pca);
+  baseLow.add(bat, devkit, pca);
+  chassisGroup.add(baseLow);
+
+  // 中层机甲深灰腰线 (无灯带简洁装甲)
+  baseMid = new THREE.Group();
+  const midGlow = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.06, 1.22), darkMat);
+  midGlow.position.y = 0.39;
+  baseMid.add(midGlow);
+  chassisGroup.add(baseMid);
+
+  // 上层旋转平台
+  baseTop = new THREE.Group();
+  const topPlate = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.08, 1.12), shellMat);
+  topPlate.position.y = 0.46;
+  const rodSocket = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.18, 20), darkMat);
+  rodSocket.position.set(0, 0.5, -0.44);
+  baseTop.add(topPlate, rodSocket);
+  chassisGroup.add(baseTop);
+
+  // ---- B. φ8mm 航空铝中空支撑臂 (后移至 z=-0.44，彻底避开腿部活动空间) ----
+  boomGroup = new THREE.Group();
+  const rod1 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.82, 16), metalMat);
+  rod1.position.set(0, 0.90, -0.44);
+  const jointBall = new THREE.Mesh(new THREE.SphereGeometry(0.07, 16, 16), darkMat);
+  jointBall.position.set(0, 1.31, -0.44);
+  const rod2 = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.36, 16), metalMat);
+  rod2.position.set(0, 1.40, -0.30);
+  rod2.rotation.x = 1.05;
+  const backMount = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.08, 16), darkMat);
+  backMount.rotation.x = Math.PI / 2;
+  backMount.position.set(0, 1.48, -0.16);
+  boomGroup.add(rod1, jointBall, rod2, backMount);
+  robotGroup.add(boomGroup);
+
+  // ---- C. 空中跃动 5-DOF 机甲人偶 ----
+  const avatarRoot = new THREE.Group();
+  avatarRoot.position.set(0, 1.50, -0.02);
+  robotGroup.add(avatarRoot);
+
+  // 胸腹躯干 + 显式颈部关节
+  torsoGroup = new THREE.Group();
+  const torsoMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.50, 0.30), shellMat);
+  const neckCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.14, 16), darkMat);
+  neckCyl.position.set(0, 0.30, 0.01);
+  const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.03, 16), glowMat);
+  chestCore.rotation.x = Math.PI / 2; chestCore.position.set(0, 0.08, 0.155);
+  // 内部 5 颗微型舵机透视模型
+  const servoPositions = [[0, 0.20, 0], [0.16, 0.12, 0], [-0.16, 0.12, 0], [0.11, -0.17, 0], [-0.11, -0.17, 0]];
+  servoPositions.forEach(([sx, sy, sz]) => {
+    const sv = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.13, 0.09), servoMat);
+    sv.position.set(sx, sy, sz);
+    sv.visible = false;
+    internalParts.push(sv);
+    torsoGroup.add(sv);
+  });
+  torsoGroup.add(torsoMesh, neckCyl, chestCore);
+  avatarRoot.add(torsoGroup);
+
+  // 头部 + 猫耳 + 表情屏 (抬高至 y=0.69，与胸口留出清晰颈部空间)
+  headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.69, 0.03);
+  const headShell = new THREE.Mesh(new THREE.SphereGeometry(0.41, 32, 24), shellMat);
+  headShell.scale.set(1.06, 0.86, 0.94);
+  headGroup.add(headShell);
+
+  // 左右猫耳 + 导光内芯
+  [-1, 1].forEach(side => {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.28, 16), shellMat);
+    ear.position.set(side * 0.26, 0.33, 0);
+    ear.rotation.z = side * -0.35;
+    const earGlow = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.18, 12), glowMat);
+    earGlow.position.set(side * 0.26, 0.33, 0.05);
+    earGlow.rotation.z = side * -0.35;
+    // 左右声学耳罩
+    const earCup = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.09, 24), shellMat);
+    earCup.rotation.z = Math.PI / 2; earCup.position.set(side * 0.44, -0.02, 0);
+    const cupRing = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.018, 12, 24), glowMat);
+    cupRing.rotation.y = Math.PI / 2; cupRing.position.set(side * 0.49, -0.02, 0);
+    headGroup.add(ear, earGlow, earCup, cupRing);
+  });
+
+  // 额头 XIAO S3 Sense 视觉小板透视件
+  const xiaoCam = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.18, 0.05), servoMat);
+  xiaoCam.position.set(0, 0.16, 0.24);
+  xiaoCam.visible = false;
+  internalParts.push(xiaoCam);
+  headGroup.add(xiaoCam);
+
+  // 黑晶前框与表情屏 (优化前后景深贴合，防止四角穿模)
+  bezelGroup = new THREE.Group();
+  createFaceTexture('wave');
+  const tex = new THREE.CanvasTexture(faceCanvas);
+  faceMat = new THREE.MeshBasicMaterial({ map: tex });
+  const visorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.36, 0.12), darkMat);
+  visorFrame.position.set(0, -0.01, 0.34); visorFrame.rotation.x = -0.10;
+  const screenPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.30), faceMat);
+  screenPlane.position.set(0, -0.004, 0.405); screenPlane.rotation.x = -0.10;
+  bezelGroup.add(visorFrame, screenPlane);
+  headGroup.add(bezelGroup);
+  avatarRoot.add(headGroup);
+
+  // 左右机甲手臂 (外扩至 x=±0.31，使用 ZXY 顺序防止挥手/托腮穿入头部)
+  function buildArm(side) {
+    const g = new THREE.Group();
+    g.rotation.order = 'ZXY';
+    g.position.set(side * 0.31, 0.16, 0);
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.075, 16, 16), darkMat);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.048, 0.21, 14), shellMat);
+    upper.position.y = -0.11;
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.052, 14, 14), darkMat);
+    elbow.position.y = -0.22;
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.045, 0.19, 14), shellMat);
+    forearm.position.set(0, -0.29, 0.06); forearm.rotation.x = -0.65;
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 14), darkMat);
+    hand.position.set(0, -0.36, 0.12);
+    g.add(shoulder, upper, elbow, forearm, hand);
+    return g;
+  }
+  rightArmGroup = buildArm(1);
+  leftArmGroup = buildArm(-1);
+  avatarRoot.add(rightArmGroup, leftArmGroup);
+
+  // 左右机甲腿
+  function buildLeg(side) {
+    const g = new THREE.Group();
+    g.position.set(side * 0.13, -0.24, 0);
+    const hip = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 16), darkMat);
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.24, 0.14), shellMat);
+    thigh.position.set(0, -0.14, 0.03); thigh.rotation.x = -0.2;
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.07, 14, 14), darkMat);
+    knee.position.set(0, -0.26, 0.06);
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.13), shellMat);
+    shin.position.set(0, -0.38, -0.02); shin.rotation.x = 0.5;
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.2), darkMat);
+    foot.position.set(0, -0.49, -0.06); foot.rotation.x = 0.2;
+    g.add(hip, thigh, knee, shin, foot);
+    return g;
+  }
+  rightLegGroup = buildLeg(1);
+  leftLegGroup = buildLeg(-1);
+  avatarRoot.add(rightLegGroup, leftLegGroup);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+
+  animate();
+}
+
+function setPose(pose, btn) {
+  currentPose = pose;
+  document.querySelectorAll('.controls-bar .btn-group:first-child .btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const labels = { wave: '挥手打招呼', think: '思考摸下巴', jump: '开心跳跃巡游', sit: '坐下休息' };
+  document.getElementById('poseLabel').textContent = labels[pose];
+  createFaceTexture(pose);
+}
+
+function toggleXray(btn) {
+  isXray = !isXray;
+  btn.classList.toggle('active', isXray);
+  xrayMeshes.forEach(m => m.opacity = isXray ? 0.35 : 1.0);
+  internalParts.forEach(p => p.visible = isXray);
+}
+
+function toggleLaser(btn) {
+  isLaser = !isLaser;
+  btn.classList.toggle('active', isLaser);
+  laserBeam.visible = isLaser;
+}
+
+function setExplode(v) {
+  explodeVal = v / 100;
+  baseMid.position.y = explodeVal * 0.25;
+  baseTop.position.y = explodeVal * 0.50;
+  boomGroup.position.z = -explodeVal * 0.45;
+  headGroup.position.y = 0.69 + explodeVal * 0.45;
+  bezelGroup.position.z = explodeVal * 0.40;
+  rightArmGroup.position.x = 0.31 + explodeVal * 0.35;
+  leftArmGroup.position.x = -0.31 - explodeVal * 0.35;
+  rightLegGroup.position.y = -0.24 - explodeVal * 0.25;
+  leftLegGroup.position.y = -0.24 - explodeVal * 0.25;
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  // 姿态驱动逻辑 (全角度防穿模约束)
+  if (currentPose === 'wave') {
+    headGroup.rotation.set(0, Math.sin(t * 1.5) * 0.15, 0.06);
+    rightArmGroup.rotation.set(-2.0, 0, 0.55 + Math.sin(t * 6) * 0.22);
+    leftArmGroup.rotation.set(-0.2, 0, -0.18);
+    rightLegGroup.rotation.set(0.22, 0, 0.06);
+    leftLegGroup.rotation.set(-0.22, 0, -0.06);
+    robotGroup.position.z = 0;
+  } else if (currentPose === 'think') {
+    headGroup.rotation.set(0.08, -0.15, -0.10);
+    rightArmGroup.rotation.set(-0.2, 0, 0.18);
+    leftArmGroup.rotation.set(-1.35, -0.35, -0.15); // 左手抬起至下巴前方，不穿胸/头
+    rightLegGroup.rotation.set(0.1, 0, 0.06);
+    leftLegGroup.rotation.set(0.1, 0, -0.06);
+    robotGroup.position.z = 0;
+  } else if (currentPose === 'jump') {
+    headGroup.rotation.set(-0.08, Math.sin(t * 2) * 0.18, 0);
+    rightArmGroup.rotation.set(-1.5 + Math.sin(t * 8) * 0.2, 0, 0.65);
+    leftArmGroup.rotation.set(-1.5 - Math.sin(t * 8) * 0.2, 0, -0.65);
+    rightLegGroup.rotation.set(0.45, 0, 0.08);
+    leftLegGroup.rotation.set(0.25, 0, -0.08);
+    robotGroup.position.z = Math.sin(t * 1.8) * 0.55;
+    wheels.forEach(w => w.rotation.x += 0.08);
+  } else if (currentPose === 'sit') {
+    headGroup.rotation.set(0.12, Math.sin(t * 0.8) * 0.1, 0);
+    rightArmGroup.rotation.set(-0.35, 0, 0.15);
+    leftArmGroup.rotation.set(-0.35, 0, -0.15);
+    rightLegGroup.rotation.set(-1.35, 0, 0.14); // 双腿前伸并微外展
+    leftLegGroup.rotation.set(-1.35, 0, -0.14);
+    robotGroup.position.z = 0;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+renderScadList();
+init3D();
+</script>
+</body>
+</html>

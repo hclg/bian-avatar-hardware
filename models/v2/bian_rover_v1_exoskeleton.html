@@ -1,0 +1,2195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>第一期 · 彼岸钢丝外骨骼原型 (Bian Exoskeleton V1.5) — 裸机联调方案</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --panel: #ffffff;
+    --border: #e2e8f0;
+    --accent: #0284c7;
+    --brass: #b45309;
+    --text: #0f172a;
+    --muted: #475569;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #f1f5f9;
+    color: var(--text);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    height: 54px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border);
+    background: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .badge {
+    background: linear-gradient(135deg, #d97706, #b45309);
+    color: #fff; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 99px;
+  }
+  .brand h1 { font-size: 16px; font-weight: 600; color: #0f172a; }
+  .header-meta { font-size: 12px; color: var(--muted); display: flex; gap: 14px; align-items: center; }
+  .header-meta a { color: var(--accent); text-decoration: none; font-weight: 600; }
+
+  .main {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    overflow: hidden;
+  }
+  .main.sidebar-collapsed {
+    grid-template-columns: 1fr 0px;
+  }
+  .main.sidebar-collapsed .sidebar {
+    display: none;
+  }
+  .sidebar-toggle-btn {
+    pointer-events: auto;
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+    color: #ffffff;
+    border: 1px solid #38bdf8;
+    box-shadow: 0 2px 10px rgba(2, 132, 199, 0.35);
+    padding: 6px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .sidebar-toggle-btn:hover {
+    background: linear-gradient(135deg, #0ea5e9, #0284c7);
+    transform: translateY(-1px);
+  }
+  @media (max-width: 1024px) {
+    .main { grid-template-columns: 1fr; grid-template-rows: 50vh 1fr; overflow-y: auto; }
+    .main.sidebar-collapsed { grid-template-columns: 1fr; grid-template-rows: calc(100vh - 54px) 0px; overflow: hidden; }
+    body { height: auto; overflow: auto; }
+  }
+
+  .viewport-wrap {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 50% 38%, #283548 0%, #141c28 58%, #0b1018 100%);
+  }
+  #canvas3d { width: 100%; height: 100%; display: block; cursor: grab; }
+  #canvas3d:active { cursor: grabbing; }
+
+  .hud-top {
+    position: absolute; top: 14px; left: 16px; right: 16px;
+    display: flex; justify-content: space-between; pointer-events: none;
+  }
+  .hud-chip {
+    pointer-events: auto;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    padding: 6px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hud-chip strong { color: #0f172a; }
+
+  .controls-bar {
+    position: absolute; bottom: 16px; left: 16px; right: 16px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+    border-radius: 14px;
+    padding: 12px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btn {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.18s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); background: #f0f9ff; }
+  .btn.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+  }
+
+  .sidebar {
+    border-left: 1px solid var(--border);
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+    background: #f8fafc;
+    flex-shrink: 0;
+  }
+  .tab {
+    flex: 1;
+    text-align: center;
+    padding: 12px 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #64748b;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+  }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); background: #ffffff; }
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 16px 18px;
+    display: none;
+    line-height: 1.6;
+  }
+  .tab-content.active { display: block; }
+
+  .card {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+  }
+  .card h3 {
+    font-size: 13.5px;
+    color: #0f172a;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tag {
+    font-size: 11px; padding: 2px 8px; border-radius: 6px; font-weight: 600;
+    background: #fef3c7; color: #b45309;
+  }
+  .tag.blue { background: #e0f2fe; color: #0369a1; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+  th, td { text-align: left; padding: 6px; border-bottom: 1px solid #e2e8f0; color: #334155; }
+  th { color: #64748b; font-weight: 600; }
+  td strong { color: #0f172a; }
+  .warn-box {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 12px;
+    color: #92400e;
+    margin-bottom: 12px;
+  }
+  .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+  .kpi {
+    background: #f8fafc; border: 1px solid #e2e8f0;
+    border-radius: 8px; padding: 8px 10px; text-align: center;
+  }
+  .kpi .val { font-size: 15px; font-weight: 700; color: var(--brass); }
+  .kpi .lbl { font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span class="badge">第一期 · V1.5 钢丝外骨骼原型</span>
+    <h1>彼岸桌面机器人 · 裸机联调与黄铜丝外骨骼方案</h1>
+  </div>
+  <div class="header-meta">
+    <span>路线：<b>一期测试功能</b> ➔ <a href="/view/bian-rover-v2/" target="_blank">二期穿机甲壳 (V2.0) ↗</a></span>
+  </div>
+</header>
+
+<div class="main" id="mainLayout">
+  <!-- 左侧 3D 钢丝外骨骼原型预览 -->
+  <div class="viewport-wrap">
+    <div id="canvas3d"></div>
+    <div class="hud-top">
+      <div class="hud-chip">
+        🖱️ 左键360°自由翻转(可看车底) · 右键平移 · 滚轮缩放 | 状态：<strong id="modeLabel">待机呼吸</strong>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; pointer-events:auto;">
+        <div class="hud-chip">
+          点击任意 3D 芯片可查<strong>针脚明细</strong>
+        </div>
+        <button class="sidebar-toggle-btn" id="btnToggleSidebar" onclick="toggleSidebar()">◧ 收起右侧（全屏看图）</button>
+      </div>
+    </div>
+
+    <!-- 3D 芯片接口明细悬浮卡 (点击任意 3D 芯片弹出) -->
+    <div id="chipInspector" style="display:none; position:absolute; top:56px; left:16px; width:258px; max-width:calc(100% - 32px); background:rgba(15,23,42,0.92); color:#f1f5f9; border:1px solid #38bdf8; border-radius:10px; padding:9px 11px; box-shadow:0 8px 28px rgba(0,0,0,0.35); z-index:20; font-size:12px; backdrop-filter:blur(8px);">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:6px; margin-bottom:8px;">
+        <strong id="ciTitle" style="color:#38bdf8; font-size:13px;">🔌 芯片接口明细</strong>
+        <button onclick="clearChipSelection()" style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:14px; padding:0 4px;">✕</button>
+      </div>
+      <div id="ciBody" style="line-height:1.65; font-family:monospace; font-size:11px;"></div>
+      <div id="ciWireList" style="margin-top:8px; padding-top:6px; border-top:1px dashed #334155; display:flex; flex-direction:column; gap:4px; max-height:190px; overflow-y:auto;"></div>
+      <div style="margin-top:8px; padding-top:6px; border-top:1px solid #334155; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+        <button id="btnIsolateToggle" onclick="toggleIsolateDistractions()" style="background:#059669; color:#fff; border:none; border-radius:6px; padding:3px 7px; font-size:10.5px; cursor:pointer; font-weight:600;">🙈 屏蔽干扰:开</button>
+        <button id="btnWireTags" onclick="toggleWireTags()" style="background:#334155; color:#f1f5f9; border:1px solid #475569; border-radius:6px; padding:3px 7px; font-size:10.5px; cursor:pointer;">🏷️ 线字:开</button>
+        <button onclick="clearChipSelection()" style="background:#0284c7; color:#fff; border:none; border-radius:6px; padding:3px 8px; font-size:10.5px; cursor:pointer; font-weight:600;">🔄 恢复</button>
+      </div>
+    </div>
+
+    <div class="controls-bar" style="flex-direction:column; align-items:stretch; gap:8px;">
+      <!-- 第一排：3D 可拆分爆炸控制与纯铜骨架/尺寸开关 -->
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid #e2e8f0; padding-bottom:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:210px;">
+          <button class="btn" id="btnExplode" onclick="toggleExplode()" style="background:#fffbeb; border-color:#f59e0b; color:#b45309; font-weight:700;">💥 一键爆炸拆分</button>
+          <input type="range" id="explodeSlider" min="0" max="100" value="0" oninput="setExplode(this.value)" style="flex:1; accent-color:#d97706; cursor:pointer;" title="拖动无级拆分7层结构"/>
+          <span id="explodePct" style="font-size:11px; font-family:monospace; color:#b45309; font-weight:700; min-width:34px;">0%</span>
+        </div>
+        <div class="btn-group">
+          <button class="btn active" id="btnWires" onclick="toggleWires()">⚡ 3D连线</button>
+          <button class="btn" id="btnWireOnly" onclick="toggleWireOnly()">🏗️ 仅看纯铜骨架</button>
+          <button class="btn active" id="btnDims" onclick="toggleDims()">📐 3D尺寸标注</button>
+        </div>
+      </div>
+      <!-- 第二排：铜丝件号隔离 + 动作模拟 -->
+      <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;">
+        <div class="btn-group" id="partFocusGroup">
+          <button class="btn active" onclick="focusPart('all', this)">全部件</button>
+          <button class="btn" onclick="focusPart('bottom', this)">底框 A1/C/D</button>
+          <button class="btn" onclick="focusPart('pillars', this)">立柱 B1~B4</button>
+          <button class="btn" onclick="focusPart('mid', this)">中框 A2/E</button>
+          <button class="btn" onclick="focusPart('head', this)">头框 F1~F3</button>
+        </div>
+        <div class="btn-group" id="modeBtnGroup">
+          <button class="btn active" onclick="setMode('idle', this)">😊 待机</button>
+          <button class="btn" onclick="setMode('patrol', this)">🚗 巡检</button>
+          <button class="btn" onclick="setMode('avoid', this)">🛡️ 急刹</button>
+          <button class="btn" onclick="setMode('ir', this)">❄️ 空调</button>
+        </div>
+      </div>
+      <!-- 第三排：3D 连线色标图例 -->
+      <div id="wireLegend" style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:11px; color:#475569; border-top:1px dashed #e2e8f0; padding-top:6px;">
+        <span style="font-weight:700; color:#0f172a;">⚡ 3D连线色标：</span>
+        <span><b style="color:#ef4444;">●</b> 5V主动力(经开关/1N5819)</span>
+        <span><b style="color:#f97316;">●</b> 3.3V安全电平/EEP</span>
+        <span><b style="color:#2563eb;">●</b> GND共地搭铁</span>
+        <span><b style="color:#06b6d4;">●</b> 屏SPI/蓝板PCA9685</span>
+        <span><b style="color:#a855f7;">●</b> I2S黑圆麦&amp;紫功放</span>
+        <span><b style="color:#eab308;">●</b> 红板AO/BO➔双N20</span><span style="margin-left:6px; color:#0f172a; font-weight:600;">| 接头：<b style="color:#0284c7;">■蓝环=杜邦母头</b> · <b style="color:#d97706;">■金环+银针=杜邦公头</b> · ⚪银点=焊线</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右侧一期实操指南 -->
+  <div class="sidebar">
+    <div class="tabs">
+      <div class="tab active" onclick="switchTab(0, this)">🔧 骨架图纸</div>
+      <div class="tab" onclick="switchTab(1, this)">🛒 完整物料清单</div>
+      <div class="tab" onclick="switchTab(2, this)">⚡ 完整电路接线</div>
+      <div class="tab" onclick="switchTab(3, this)">🚀 转二期路线</div>
+    </div>
+
+    <div class="tab-content active" id="tab0">
+      <div class="kpi-row">
+        <div class="kpi"><div class="val">105×85 mm</div><div class="lbl">底/中框防干涉黄金尺寸</div></div>
+        <div class="kpi"><div class="val">1.5 mm</div><div class="lbl">硬质黄铜丝 (共≈1.8m)</div></div>
+        <div class="kpi"><div class="val">后仰 15°</div><div class="lbl">桌面温柔仰视视角</div></div>
+      </div>
+
+      <div class="warn-box" style="background:#f0f9ff; border-color:#7dd3fc; color:#0369a1;">
+        <strong>💡 左侧 3D 交互提示</strong>：点击 <strong>「💥 一键爆炸拆分」</strong> 或拖动滑块，可将 7 层骨架与电路板上下拆开；点击 <strong>「🏗️ 仅看纯铜骨架」</strong> 可隐藏所有电路板，直接对照 3D 尺寸线折铜丝、看焊点！
+      </div>
+
+      <div class="card">
+        <h3>骨架三段式黄金尺寸规范 (1:1 防干涉校核) <span class="tag">直接照着弯</span></h3>
+        <table>
+          <thead><tr><th>层级部位</th><th>精准尺寸 (长×宽×高)</th><th>固定方式与安装元件（零打架）</th></tr></thead>
+          <tbody>
+            <tr><td><strong>1. 底层动力框 (A1/C/D)</strong></td><td><strong>105 × 85 × 32 mm</strong></td><td>居中 C1/C2 纵梁（内距 <strong>24mm</strong>）卡 18650 电池盒；左右 D1/D2 卡双 N20 电机（余 16mm）；前端放 5V2A 黑色升压板</td></tr>
+            <tr><td><strong>2. 中层主控框 (A2/E)</strong></td><td><strong>105 × 85 mm</strong> (4柱净高32mm)</td><td>E1/E2 横撑 + <strong>88×60mm 绝缘塑料片</strong>，可直接整块落位 <strong>400孔面包板 (82×55mm)</strong>、S3 主脑、DRV8833 与 1000µF 电容</td></tr>
+            <tr><td><strong>3. 头部面罩框 (F1~F3)</strong></td><td><strong>68 × 58 mm</strong> (后仰 15°)</td><td>F2/F3 三角斜拉筋加固；框住 1.69" IPS 屏、XIAO 视觉与 ToF；左挂硅麦、右挂腔体喇叭（隔离距 > 75mm 零自激）</td></tr>
+            <tr><td><strong>4. 防跌落探头 ×3</strong></td><td>底框前左/前右/正后</td><td>距桌面 5~10mm，全部严格接 <strong>3.3V</strong>（绝不可接 5V）</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>💡 为什么先做第一期黄铜骨架版？ <span class="tag blue">极客最佳实践</span></h3>
+        <p style="font-size:12px; color:var(--muted);">
+          1. <strong>零返工成本</strong>：全部传感器（红外、防撞、防跌落、视觉、音频）直接挂在外骨骼上联调，不用反复改 STL 重新打印壳子；<br/>
+          2. <strong>排错一眼看穿</strong>：哪根杜邦线松了、芯片发不发热、轮子转得直不直，裸机一目了然；<br/>
+          3. <strong>颜值极高</strong>：1.5mm 黄铜丝配黑色 PCB 与蓝光表情屏，自带纯粹的赛博机械蒸汽朋克感，摆桌上本身就是一件硬核艺术品！
+        </p>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab1">
+      <div class="warn-box">
+        <strong>⚠️ 重大焊接避坑提醒：千万别买纯不锈钢丝！</strong><br/>
+        普通电烙铁 + 松香焊锡丝<strong>绝对焊不上不锈钢丝</strong>！请务必购买 <strong>1.5mm 硬质裸黄铜丝（或 1.5mm 镀锡铜硬线）</strong>，用普通电烙铁+焊锡丝 2 秒就能焊得像钢筋一样结实，而且黄铜色极有质感！
+      </div>
+
+      <div class="card" style="border-left: 4px solid #0284c7; background: #f0f9ff;">
+        <h3 style="color: #0369a1;">💎 架构定稿：坚守 S3 + 1.69" IPS 旗舰多模态架构，坚决不降级为 C3 <span class="tag blue">玄冥指令固化</span></h3>
+        <p style="font-size:12px; color:#334155; margin-bottom:8px;">
+          经深度比对网络「ESP32-C3 SuperMini + 0.96寸单色 OLED」小车方案，<strong>我们坚定保持一期原样方案，不作任何元器件降级</strong>：
+        </p>
+        <ul style="font-size:12px; color:#475569; padding-left:18px; margin-bottom:8px; line-height:1.7;">
+          <li><strong>算力与内存鸿沟</strong>：彼岸需要承载 8 种视网膜级情绪微表情与额头 OV2640 视觉回传，必须依赖 <strong>ESP32-S3 (双核 240MHz + 8MB PSRAM)</strong>。C3 单核且仅有 400KB SRAM，渲染全彩表情即告内存溢出，更无法支撑实时双向音视频流；</li>
+          <li><strong>引脚耗尽瓶颈</strong>：C3 仅 11 个可用 GPIO，网络小车在插满语音、小屏与电机后无任何空闲，彻底丧失防坠桌（TCRT5000×3）、红外空调遥控、陀螺仪姿态等扩展；而 S3 拥有 45 个 GPIO，扩展裕度极其充裕；</li>
+          <li><strong>生命感与灵性</strong>：1.69寸 240×280 视网膜级 IPS 全彩屏是「彼岸」灵动眼神的灵魂载体，0.96寸单色屏极其单调，不具备桌面数字生命体的陪伴属性。</li>
+        </ul>
+      </div>
+
+      <div class="card" style="border-left: 4px solid #d97706; background: #fffbeb;">
+        <h3 style="color: #b45309;">🌟 吸收网络优秀小车的三大工程巧思 <span class="tag">硬核极客技巧</span></h3>
+        <ul style="font-size:12px; color:#92400e; padding-left:18px; line-height:1.7;">
+          <li><strong>1. 金属车架共地母线 (Ground Bus)</strong>：将升压板/电池地线焊接至黄铜外骨骼，各个传感器与驱动板的 GND 均可直接就近搭铁焊在铜架上，<strong>直接省去 6~8 根散乱的地线杜邦线</strong>，整洁度提升 80%！（⚠️ 注意：所有 PCB 正极端与引脚排针必须用 3M 泡棉胶做好电气绝缘，严禁短路触碰铜架）；</li>
+          <li><strong>2. 803040 扁平聚合物锂电池（可选替换 18650）</strong>：规格为 3.7V 1000mAh，厚度仅 8mm，重量轻且重心极低，贴合于底盘动力框下层，能让车体更低趴稳健；</li>
+          <li><strong>3. 1:1 CAD 打印打孔定位底板</strong>：可将 1:1 CAD 框架图纸打印在 A4 纸上贴于覆铜板或亚克力板，精准开孔安装 N20 电机与万向轮，大幅提升装配精度。</li>
+        </ul>
+      </div>
+
+      <div class="card" style="border-left: 4px solid #059669; background: #ecfdf5;">
+        <h3 style="color: #065f46;">✂️ 1.5mm 黄铜丝「傻瓜下料折弯表」&amp; 零干涉空间校核 (105×85×95mm) <span class="tag" style="background:#d1fae5; color:#065f46;">实测防打架</span></h3>
+        <p style="font-size:12px; color:#047857; margin-bottom:8px;">
+          针对旧尺寸较窄易顶撞的问题，全面放宽为 <strong>105×85×95mm</strong> 黄金空间：底层 18650 (21mm) + 双 N20 (24×2mm) = 69mm，留足 <strong>16mm</strong> 手工折弯余量；中层可直接整块落位 <strong>400孔面包板 (82×55mm)</strong>！总计用铜丝约 1.8 米：
+        </p>
+        <table>
+          <thead><tr><th>件号</th><th>裁切长</th><th>数量</th><th>折弯尺寸与焊接位置</th></tr></thead>
+          <tbody>
+            <tr><td><strong>A1/A2</strong></td><td><strong>390mm</strong></td><td>2根</td><td>折成 <strong>105×85mm</strong> 矩形框（留10mm搭接焊死），作底框与中框</td></tr>
+            <tr><td><strong>B1~B4</strong></td><td><strong>42mm</strong></td><td>4根</td><td>层间立柱（净高 <strong>36mm</strong>，两头留3mm折小L钩勾住四角焊死）</td></tr>
+            <tr><td><strong>C1/C2</strong></td><td><strong>111mm</strong></td><td>2根</td><td>底框电池限位纵梁（内距 <strong>24mm</strong>），底部再横焊 30mm 托底筋×3</td></tr>
+            <tr><td><strong>E1~E3</strong></td><td><strong>91mm</strong></td><td>3根</td><td>E1/E2 间距44mm 托中层绝缘板；<strong>E3 焊在距前缘 10.5mm 处做脸框底座</strong></td></tr>
+            <tr><td><strong>F1</strong></td><td><strong>192mm</strong></td><td>1根</td><td>头部倒U门框（58-68-58mm，留脚焊在 E3 上），<strong>向后微仰 15°</strong></td></tr>
+            <tr><td><strong>F2/F3</strong></td><td><strong>54mm</strong></td><td>2根</td><td>左右斜拉加强筋，从 F1 中部斜焊至中框 A2 两侧，形成三角形支撑</td></tr>
+            <tr><td><strong>F4/F5</strong></td><td><strong>14mm</strong></td><td>2根</td><td>脸框底脚前伸加强杆，从 F1 底脚向前焊死到 A2 前缘（距前 10.5mm）</td></tr>
+            <tr><td><strong>H1/H2</strong></td><td><strong>72mm</strong></td><td>2根</td><td>脸部横梁（距底 <strong>8mm / 36mm</strong>），再补 2 根 38mm 竖筋 H3/H4 托住屏幕背部</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>✅ 你手里已有的初版物料（无需重复购买） <span class="tag blue">直接复用</span></h3>
+        <p style="font-size:12px; color:var(--muted);">
+          <code>ESP32-S3-DevKitC-1 (N16R8)</code> · <code>1.69寸 ST7789 屏幕</code> · <code>INMP441 麦克风</code> · <code>MAX98357A 功放+喇叭</code> · <code>杜邦线</code>
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>🔋 一期必买：电池、电源与移动底盘套件（约 ¥76） <span class="tag">原版没有</span></h3>
+        <table>
+          <thead><tr><th>物料名称</th><th>规格推荐</th><th>参考价</th></tr></thead>
+          <tbody>
+            <tr><td><strong>18650 电池 + 单节电池盒</strong></td><td>正品 3.7V 2600~3400mAh 动力锂电 + 带线盒</td><td>¥12</td></tr>
+            <tr><td><strong>IP5306 Type-C 充放一体板</strong></td><td>5V/2.4A 升压输出，支持边充边用</td><td>¥5</td></tr>
+            <tr><td><strong>1000uF 6.3V 电解/固态电容</strong></td><td>并联在电机供电端，防电机启停拉低电压重启</td><td>¥1</td></tr>
+            <tr><td><strong>N20 减速电机 + 44mm 大轮</strong></td><td>6V 150RPM D型轴 × 2 + 橡胶胎轮 × 2</td><td>¥21</td></tr>
+            <tr><td><strong>DRV8833 + PCA9685 驱动组合</strong></td><td>双路电机驱动(¥4.5) + 16路I2C PWM板(¥6.5)</td><td>¥11</td></tr>
+            <tr><td><strong>VL53L0X + 3路 TCRT5000</strong></td><td>前向 ToF 防撞(¥8.5) + 底部防坠桌×3(¥5)</td><td>¥13.5</td></tr>
+            <tr><td><strong>1.5mm 黄铜焊丝 + 万向牛眼轮</strong></td><td>50cm×5根(¥8) + 10mm滚珠轮(¥2) + 泡棉胶</td><td>¥13</td></tr>
+            <tr><td><strong>电源总开关 + SS34二极管 + 洞洞板排针</strong></td><td>拨动开关×2 + 1N5819防倒灌 + 5×7cm分线排母</td><td>¥7</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>👁️ 一期同测：视觉、红外控空调与环境感知（约 ¥56） <span class="tag blue">二期复用</span></h3>
+        <table>
+          <thead><tr><th>物料名称</th><th>用途</th><th>参考价</th></tr></thead>
+          <tbody>
+            <tr><td><strong>XIAO ESP32S3 Sense (含镜头)</strong></td><td>额头 21×17.5mm 邮票视觉小板</td><td>¥45</td></tr>
+            <tr><td><strong>红外发射模块 + VS1838B 接收头</strong></td><td>带三极管放大发射(控空调) + 学习遥控器</td><td>¥3.5</td></tr>
+            <tr><td><strong>AHT20 温湿度 + MPU6050 陀螺</strong></td><td>I2C 并联：室温联动空调 + 撞击/拿起感知</td><td>¥7.5</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>⚡ 绝缘防短路铁律（必看）</h3>
+        <p style="font-size:12px; color:var(--muted);">
+          金属黄铜骨架是<strong>导电的</strong>！所有电路板（ESP32、DRV8833、PCA9685）背面接触钢丝的地方，必须贴一层 <strong>3M 泡棉双面胶或电工胶布</strong> 做好绝缘隔离，再扎带或卡槽固定！
+        </p>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab2">
+      <!-- 全屏查看器直达入口 -->
+      <div style="background: linear-gradient(135deg, #070b12, #0f172a); border: 1px solid #38bdf8; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; box-shadow: 0 4px 20px rgba(14, 165, 233, 0.18); display: flex; flex-direction: column; gap: 10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:11px; font-weight:700; color:#38bdf8; background:rgba(56,189,248,0.15); padding:2px 8px; border-radius:6px; border:1px solid rgba(56,189,248,0.3);">✨ 2026 全链路拆分接线全视图</span>
+          <span style="font-size:11px; color:#10b981; font-weight:600;">● DRC 零冲突硬件级闭环</span>
+        </div>
+        <div style="font-size:13.5px; font-weight:700; color:#ffffff;">
+          ⚡ 彼岸漫游体：整机拓扑 + 5大物理模块独立拆解全视图
+        </div>
+        <p style="font-size:11.5px; color:#94a3b8; margin:0; line-height:1.5;">
+          专门针对实物选购的 <strong style="color:#38bdf8;">5V 2A/2.4A 黑色焊线款升压板（2R2电感/4电量灯）</strong>、DRV8833保命电容、S3单侧引脚优先、视听面容、避障防坠与黄铜骨架搭铁做全面拆解。
+        </p>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
+          <a href="https://demo.hclogo.cn/wiring_master.html" target="_blank" style="display:inline-flex; align-items:center; gap:6px; background:linear-gradient(135deg, #0ea5e9, #0284c7); color:#ffffff; font-size:12px; font-weight:700; padding:8px 14px; border-radius:8px; text-decoration:none; box-shadow:0 2px 8px rgba(14,165,233,0.3); transition:all 0.2s;">
+            <span>🔍</span> 在新标签页全屏打开独立查看器 ↗
+          </a>
+          <button onclick="toggleWiringIframe()" id="btnToggleIframe" style="background:#1e293b; color:#f1f5f9; font-size:12px; font-weight:600; padding:8px 12px; border-radius:8px; border:1px solid #334155; cursor:pointer;">
+            📺 折叠/展开下方嵌入式画布
+          </button>
+        </div>
+      </div>
+
+      <!-- 嵌入式交互查看器容器 -->
+      <div id="wiringIframeWrap" style="display:block; margin-bottom:18px; border-radius:12px; overflow:hidden; border:1px solid #cbd5e1; box-shadow:0 4px 16px rgba(0,0,0,0.06); height:520px; background:#070b12;">
+        <iframe src="https://demo.hclogo.cn/wiring_master.html" style="width:100%; height:100%; border:none;" title="接线全视图交互查看器"></iframe>
+      </div>
+
+      <div class="warn-box">
+        <strong>🔍 硬件 DRC 严格校验：5 条保命电路铁律（必照接）</strong><br/>
+        1. <strong>防倒灌（保命）</strong>：IP5306 输出 5V 必须经过总开关与 <code>1N5819</code> 肖特基二极管再接 DevKitC 的 <code>5V</code> 口，烧录代码时务必关闭电池总开关；<br/>
+        2. <strong>3.3V 安全电平</strong>：<code>PCA9685(VCC)</code>、<code>TCRT5000×3</code>、<code>VS1838B</code>、<code>VL53L0X ToF</code>、<code>MPU6050</code>、<code>AHT20</code> <strong>必须接 3.3V</strong>（绝不可接 5V 否则瞬间烧毁 GPIO）；<br/>
+        3. <strong>DRV8833 唤醒（必接）</strong>：板载 <code>EEP/SLP</code> 引脚必须接 <strong>3.3V</strong>（拉高唤醒），悬空芯片休眠，电机锁死不转！VM 与 GND 之间必须并联 <strong>1000µF 电解电容</strong>（防电机瞬态重启）；<br/>
+        4. <strong>串口避坑</strong>：专用 <code>GPIO 41/42</code> (UART1) 连 XIAO 视觉小板，严禁占用 <code>GPIO 43/44</code> (UART0 系统日志与下载口)；<br/>
+        5. <strong>分线汇流排</strong>：利用一小块洞洞板焊 <code>3.3V / 5V / GND / SDA / SCL</code> 排针做中继汇流站，避免飞线打架。
+      </div>
+
+      <div class="card" style="border-left: 4px solid #059669; background: #ecfdf5;">
+        <h3 style="color: #065f46;">🎙️ 声学降噪与防自激调优突破 (COM15 实测闭环) <span class="tag" style="background:#d1fae5; color:#065f46;">已固化 v4.4 固件</span></h3>
+        <p style="font-size:12px; color:#047857; margin-bottom:6px;">
+          针对小车紧凑布局中容易出现的 50Hz 工频感应与电机地线共模杂音（导致唤醒自激死循环），已在固件与电路上彻底闭环：
+        </p>
+        <ul style="font-size:12px; color:#065f46; padding-left:18px; line-height:1.7;">
+          <li><strong>3阶 160Hz 整型高通级联滤波 (filterHum)</strong>：纯定点整数位移实现，零浮点开销，将 50Hz 工频电磁底噪从 1500+ 直降至 100~300；</li>
+          <li><strong>SPI 屏幕切换 DMA 缓冲排空</strong>：在每次切换微表情刷屏动作后清空 I2S DMA 残留脉冲，避免瞬态杂音误触发 VAD；</li>
+          <li><strong>静默与唤醒实测</strong>：VAD 停顿容忍度优化为 600ms（150 chunks），能量门限设为 1200。在 COM15 串口实测长达数十分钟持续 100% 宁静待机，零误触发，呼叫即灵敏响应！</li>
+        </ul>
+      </div>
+
+      <!-- ==================== 模块 1: 电源与动力驱动 ==================== -->
+      <div class="card">
+        <h3>🔋 模块 1：电源树、5V2A黑色焊线板与 DRV8833 动力回路 <span class="tag blue">实物选型匹配</span></h3>
+        <div style="background:#0f172a; color:#e2e8f0; padding:12px; border-radius:8px; font-family:monospace; font-size:12px; line-height:1.7; margin-bottom:10px;">
+          <div style="color:#38bdf8; font-weight:bold; margin-bottom:4px;">▼ 5V2A/2.4A 黑色焊线款充放电一体板焊盘接线：</div>
+          • <strong>B+ 焊盘</strong>：焊接 18650 电池盒 <span style="color:#f87171;">红线 (正极)</span><br/>
+          • <strong>B- 焊盘</strong>：焊接 18650 电池盒 <span style="color:#94a3b8;">黑线 (负极)</span><br/>
+          • <strong>OUT+ (5V) 焊盘</strong>：接摇臂总开关中间脚 ➔ 开关出线焊 <strong>1N5819 二极管阳极</strong>（无环黑端） ➔ 阴极（银环端）输出为 <span style="color:#f87171; font-weight:bold;">5V 主母线</span><br/>
+          • <strong>OUT- (GND) 焊盘</strong>：接黄铜车架搭铁点，引出 <span style="color:#60a5fa; font-weight:bold;">全局共地 GND 母线</span><br/>
+          • <strong>按键与电量灯</strong>：带 4 颗电量指示灯与 2R2 电感。插负载自动输出 5V，轻按唤醒，双击休眠关机。
+        </div>
+
+        <div style="background:#fffbeb; border:1px solid #fde68a; padding:10px; border-radius:8px; font-size:12px; color:#92400e; margin-bottom:10px;">
+          <strong>⚡ DRV8833 双电机驱动接线与防重启保护：</strong><br/>
+          • <strong>VM</strong> ➔ 接 5V 母线 | <strong>GND</strong> ➔ 接车架搭铁 GND<br/>
+          • <strong>1000µF 电容</strong>：直接并联在 DRV8833 的 VM 与 GND 焊盘间（长脚接VM，带负极灰条短脚接GND），消除电机瞬态反电动势！<br/>
+          • ⚠️ <strong>EEP (SLP)</strong> ➔ <strong>必须接 3.3V</strong>（高电平唤醒，未接会导致电机锁死不转）<br/>
+          • <strong>OUT1 / OUT2</strong> ➔ 左轮 N20 电机两根引线<br/>
+          • <strong>OUT3 / OUT4</strong> ➔ 右轮 N20 电机两根引线<br/>
+          • <strong>IN1~IN4</strong> ➔ 接 PCA9685 CH5~CH8（或由 ESP32 GPIO 输出 PWM 控制速度与正反转）
+        </div>
+      </div>
+
+      <!-- ==================== 模块 2: S3 主脑引脚总表 ==================== -->
+      <div class="card">
+        <h3>🧠 模块 2：ESP32-S3-DevKitC-1 N16R8 引脚防呆直连表 <span class="tag">单侧优先布局</span></h3>
+        <p style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+          针对 400 孔面包板左右仅留单侧插孔的实际情况，所有核心外设优先使用左侧 J1 排针，右侧 J3 仅连传感器中断与视觉串口。
+        </p>
+        <table>
+          <thead><tr><th>排针</th><th>引脚标号</th><th>连接模块及针脚</th><th>信号说明与电平</th></tr></thead>
+          <tbody>
+            <tr style="background:#f1f5f9;"><td><strong>J1 左侧</strong></td><td><strong>3.3V</strong></td><td>3.3V 分线母线（供屏幕、麦克风、传感器）</td><td><span style="color:#d97706; font-weight:600;">3.3V 安全电平</span></td></tr>
+            <tr style="background:#f1f5f9;"><td><strong>J1 左侧</strong></td><td><strong>GND</strong></td><td>黄铜骨架搭铁点 / 全局共地</td><td>共地基准</td></tr>
+            <tr style="background:#f1f5f9;"><td><strong>J1 左侧</strong></td><td><strong>5V</strong></td><td>1N5819 二极管阴极（经总开关由IP5306供电）</td><td><span style="color:#dc2626; font-weight:600;">5V 主供电 (烧录断开)</span></td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 1</strong></td><td>I2C 总线 <strong>SDA</strong> (PCA9685+ToF+MPU+AHT)</td><td>I2C 数据线 (3.3V)</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 2</strong></td><td>I2C 总线 <strong>SCL</strong> (PCA9685+ToF+MPU+AHT)</td><td>I2C 时钟线 (3.3V)</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 3</strong></td><td>TTP223 触控传感器 <strong>SIG</strong></td><td>头顶摸头检测 (数字输入)</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 4</strong></td><td>INMP441 麦克风 <strong>SD</strong> (串行数据)</td><td>I2S 录音数据</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 5</strong></td><td>INMP441 麦克风 <strong>SCK</strong> (时钟)</td><td>I2S 录音时钟</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 6</strong></td><td>INMP441 麦克风 <strong>WS</strong> (字选择)</td><td>I2S 录音声道选择</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 7</strong></td><td>红外发射管 IR TX</td><td>红外遥控发射 (5V驱动)</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 9</strong></td><td>VS1838B 红外接收 IR RX</td><td>红外遥控接收 (3.3V)</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 10</strong></td><td>ST7789 1.69" 屏 <strong>CS</strong> (片选)</td><td>SPI 片选信号</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 11</strong></td><td>ST7789 1.69" 屏 <strong>SDA (MOSI)</strong></td><td>SPI 主出从入</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 12</strong></td><td>ST7789 1.69" 屏 <strong>SCL (SCLK)</strong></td><td>SPI 像素时钟</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 13</strong></td><td>ST7789 1.69" 屏 <strong>DC</strong> (数据/命令)</td><td>SPI 指令控制</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 14</strong></td><td>ST7789 1.69" 屏 <strong>RES</strong> (复位)</td><td>屏幕硬件复位</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 15</strong></td><td>MAX98357A 功放 <strong>DIN</strong></td><td>I2S 音频播放数据</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 16</strong></td><td>MAX98357A 功放 <strong>BCLK</strong></td><td>I2S 位时钟</td></tr>
+            <tr><td>J1 左侧</td><td><strong>GPIO 17</strong></td><td>MAX98357A 功放 <strong>LRC</strong></td><td>I2S 左右声道时钟</td></tr>
+            <tr style="border-top:2px solid #cbd5e1;"><td>J3 右侧</td><td><strong>GPIO 38</strong></td><td>TCRT5000 防跌落 <strong>左前 DOUT</strong></td><td>悬空低电平中断 (3.3V)</td></tr>
+            <tr><td>J3 右侧</td><td><strong>GPIO 48</strong></td><td>TCRT5000 防跌落 <strong>右前 DOUT</strong></td><td>悬空低电平中断 (3.3V)</td></tr>
+            <tr><td>J3 右侧</td><td><strong>GPIO 47</strong></td><td>TCRT5000 防跌落 <strong>正后 DOUT</strong></td><td>悬空低电平中断 (3.3V)</td></tr>
+            <tr><td>J3 右侧</td><td><strong>GPIO 41</strong></td><td>XIAO 视觉小板 <strong>RX</strong> (ESP32 TX1)</td><td>UART1 视觉数据通信</td></tr>
+            <tr><td>J3 右侧</td><td><strong>GPIO 42</strong></td><td>XIAO 视觉小板 <strong>TX</strong> (ESP32 RX1)</td><td>UART1 视觉指令接收</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- ==================== 模块 3: 视听面部总成 ==================== -->
+      <div class="card">
+        <h3>👀 模块 3：视听面部总成（ST7789 1.69" IPS + 麦克风 + 功放） <span class="tag">声学物理隔离</span></h3>
+        <p style="font-size:12px; color:var(--muted); margin-bottom:8px;">
+          面部采用 1.69 寸 IPS 高清真彩屏显示彼岸灵动微表情，左耳配置 INMP441 全向硅麦，右耳配置 MAX98357A + 腔体喇叭。
+        </p>
+        <ul style="font-size:12px; color:#334155; padding-left:18px; line-height:1.7;">
+          <li><strong>ST7789 1.69" 屏幕（8 Pin）</strong>：VCC 接 <strong>3.3V</strong>，GND 接 GND，CS ➔ GPIO 10，SDA ➔ GPIO 11，SCL ➔ GPIO 12，DC ➔ GPIO 13，RES ➔ GPIO 14，BLK 背光 ➔ 接 3.3V（常亮）或 GPIO 控制。</li>
+          <li><strong>INMP441 硅麦（6 Pin）</strong>：VDD 接 <strong>3.3V</strong>，GND 接 GND，SD ➔ GPIO 4，SCK ➔ GPIO 5，WS ➔ GPIO 6，<strong>L/R 必须接 GND</strong>（选择左声道）。</li>
+          <li><strong>MAX98357A 功放（6 Pin）</strong>：VIN 接 <strong>5V 高能母线</strong>（提供充沛动态功率），GND 接 GND，DIN ➔ GPIO 15，BCLK ➔ GPIO 16，LRC ➔ GPIO 17，<strong>GAIN 接 GND</strong>（默认 12dB 增益，防爆音）。</li>
+          <li>⚠️ <strong>物理避振原则</strong>：音腔喇叭必须垫泡棉固定于右侧，硅麦安装于左侧，两者用黄铜隔板阻断直达声，防止声音内循环自激！</li>
+        </ul>
+      </div>
+
+      <!-- ==================== 模块 4: 传感器阵列 ==================== -->
+      <div class="card">
+        <h3>🛡️ 模块 4：避障防坠传感器阵列（VL53L0X ToF + TCRT5000 ×3） <span class="tag blue">严禁 5V</span></h3>
+        <ul style="font-size:12px; color:#334155; padding-left:18px; line-height:1.7;">
+          <li><strong>VL53L0X 激光测距 (ToF)</strong>：前向 2 米高精度避障。VCC 必须接 <strong>3.3V</strong>，GND 接地，SDA 接 GPIO 1，SCL 接 GPIO 2。</li>
+          <li><strong>TCRT5000 红外光电寻迹/防跌落 ×3</strong>：
+            <br/>• 分布于：左前轮前方、右前轮前方、底盘后桥正中；
+            <br/>• <strong>VCC 必须全部接 3.3V</strong>（接 5V 会烧坏 ESP32 IO 引脚）；
+            <br/>• 探头距离地面 5~10mm，调节板载蓝色电位器，使探头对准桌面时指示灯亮（高电平），探出桌面悬空时指示灯灭（低电平）；
+            <br/>• DOUT 分别接 <strong>GPIO 38 (左前)</strong>、<strong>GPIO 48 (右前)</strong>、<strong>GPIO 47 (正后)</strong>。
+          </li>
+          <li><strong>MPU6050 陀螺仪 + AHT20 温湿度</strong>：并联挂载在 GPIO 1(SDA) 和 GPIO 2(SCL) 的 I2C 总线上，VCC 均接 3.3V。</li>
+        </ul>
+      </div>
+
+      <!-- ==================== 模块 5: 额头视觉与扩展串口 ==================== -->
+      <div class="card">
+        <h3>📷 模块 5：额头高阶视觉总成（XIAO ESP32S3 Sense OV2640） <span class="tag">UART1 独立通信</span></h3>
+        <ul style="font-size:12px; color:#334155; padding-left:18px; line-height:1.7;">
+          <li><strong>供电</strong>：5V 引脚接 <strong>5V 主母线</strong>，GND 接全局地线。</li>
+          <li><strong>数据链路 (UART1)</strong>：
+            <br/>• XIAO TX ➔ <strong>ESP32-S3 GPIO 42 (RX1)</strong>
+            <br/>• XIAO RX ➔ <strong>ESP32-S3 GPIO 41 (TX1)</strong>
+            <br/>• 传输协议：115200 波特率，JSON 格式输出人脸坐标、手势、追踪框或离线边缘视觉特征。
+          </li>
+          <li>⚠️ <strong>避开系统口</strong>：ESP32 的 GPIO 43/44 为默认烧录与下载日志口，已被保护，视觉串口严禁占用！</li>
+        </ul>
+      </div>
+
+      <!-- ==================== 模块 6: 黄铜骨架绝缘与装配 ==================== -->
+      <div class="card">
+        <h3>🏗️ 模块 6：黄铜骨架搭铁规范与三层空间装配规范 <span class="tag">物理安全</span></h3>
+        <ul style="font-size:12px; color:#334155; padding-left:18px; line-height:1.7;">
+          <li><strong>1. 全金属骨架搭铁单点接地</strong>：IP5306 的 GND 焊盘引一根粗铜线直接焊在底盘黄铜主梁上，整个骨架作为 Ground Bus。所有模块的地线可近距离就近搭铁，省去 6~8 根冗余跳线！</li>
+          <li><strong>2. PCB 背面绝缘隔离（强制要求）</strong>：黄铜骨架导电！ESP32-S3、DRV8833、IP5306、PCA9685 背面接触钢丝的位置，<strong>必须粘贴 1~2 层 3M 泡棉双面胶或绝缘高温胶带</strong>，绝不允许裸焊点触碰黄铜金属梁！</li>
+          <li><strong>3. 三层空间配重布局</strong>：
+            <br/>• <strong>下层（底盘动力）</strong>：18650 电池居中配重，两侧 N20 减速电机与 DRV8833 驱动板；
+            <br/>• <strong>中层（电气主脑）</strong>：ESP32-S3-DevKitC-1 + 面包板分线中继站 + IP5306 升压板；
+            <br/>• <strong>上层（视听交互）</strong>：ST7789 彩屏（面部）、INMP441（左耳）、MAX98357A+音腔（右耳）、XIAO OV2640（额头）。
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab3">
+      <div class="card">
+        <h3>阶段 1 ➔ 阶段 2 平滑演进路线 <span class="tag blue">硬件 100% 复用</span></h3>
+        <table>
+          <thead><tr><th>阶段</th><th>核心目标</th><th>验收里程碑</th></tr></thead>
+          <tbody>
+            <tr><td><strong>第一期<br/>(当前)</strong></td><td>黄铜丝外骨骼 + 核心功能全联调</td><td>• 小智语音对话正常<br/>• N20 车轮移动+防坠桌/防撞灵敏<br/>• 红外成功开关空调<br/>• 额头摄像头正常回传画面</td></tr>
+            <tr><td><strong>第二期<br/>(终极体)</strong></td><td>拆下电子件，装入 V2.0 机甲外壳 + 5-DOF 舵机</td><td>• 嘉立创打印 V2.0 全套外壳<br/>• 接入 5 颗微型舵机实现挥手/摸下巴/跳跃/坐下<br/>• 点击顶部链接切换查看 V2.0 方案</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let scene, camera, renderer, controls;
+let robotGroup, wheels = [], faceMat, faceCanvas, faceCtx, irWave;
+let currentMode = 'idle', clock = new THREE.Clock();
+
+// 可拆分 7 大独立层级与 3D 尺寸标注组
+let grpBottomFrame, grpBottomParts, grpPillars, grpMidFrame, grpMidParts, grpHeadFrame, grpHeadParts, grpDims, grpWires;
+let explodeFactor = 0, targetExplode = 0, lastWireExplode = -1;
+let wireOnly = false, showDims = true, showWires = true, showWireTags = true, currentFocus = 'all', selectedChipKey = null, selectedWireIdx = -1, isolateDistractions = true;
+const taggedObjects = []; // { obj, key } 用于点击时精准屏蔽无关周边部件
+const dynamicWires = [];
+
+// 记录每个独立件的初始位置用于平滑爆炸插值
+const layerConfigs = [];
+
+function createFaceTexture(mode = 'idle') {
+  if (!faceCanvas) {
+    faceCanvas = document.createElement('canvas');
+    faceCanvas.width = 256; faceCanvas.height = 300;
+    faceCtx = faceCanvas.getContext('2d');
+  }
+  const ctx = faceCtx;
+  if (mode === 'idle' || mode === 'patrol') {
+    // 复刻实拍图 5：纯白温润底色 + 顶部 16:47 + 彼岸蓝紫长发 Q 版立绘与红彼岸花发饰
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 256, 300);
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('16:47', 128, 36);
+    // 蓝紫长发外轮廓
+    ctx.fillStyle = '#475580';
+    ctx.beginPath(); ctx.ellipse(128, 152, 46, 56, 0, 0, Math.PI * 2); ctx.fill();
+    // 脸颊
+    ctx.fillStyle = '#fde2d2';
+    ctx.beginPath(); ctx.arc(128, 134, 30, 0, Math.PI * 2); ctx.fill();
+    // 齐刘海
+    ctx.fillStyle = '#5c6b9c';
+    ctx.beginPath(); ctx.arc(128, 122, 32, Math.PI, Math.PI * 2); ctx.fill();
+    // 大眼睛
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath(); ctx.ellipse(115, 138, 6, 8, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(141, 138, 6, 8, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(113, 135, 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(139, 135, 2.2, 0, Math.PI * 2); ctx.fill();
+    // 右侧标志性红色彼岸花发饰
+    ctx.fillStyle = '#dc2626';
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.ellipse(160 + Math.cos(a) * 8, 108 + Math.sin(a) * 8, 7, 3, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // 白色水手服上衣 + 深蓝百褶裙
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(106, 168); ctx.lineTo(150, 168); ctx.lineTo(156, 206); ctx.lineTo(100, 206); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#334155';
+    ctx.beginPath(); ctx.moveTo(102, 204); ctx.lineTo(154, 204); ctx.lineTo(160, 232); ctx.lineTo(96, 232); ctx.closePath(); ctx.fill();
+    // 小脚
+    ctx.fillStyle = '#fde2d2';
+    ctx.fillRect(114, 232, 9, 18); ctx.fillRect(133, 232, 9, 18);
+  } else if (mode === 'avoid') {
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, 256, 300);
+    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 14; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(60, 130); ctx.lineTo(98, 155); ctx.lineTo(60, 180); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(196, 130); ctx.lineTo(158, 155); ctx.lineTo(196, 180); ctx.stroke();
+  } else if (mode === 'ir') {
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, 256, 300);
+    ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 34px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('❄️ 26°C', 128, 165);
+  }
+  if (faceMat && faceMat.map) faceMat.map.needsUpdate = true;
+}
+
+function addWireSegment(parent, p1, p2, mat, r = 0.0085) {
+  const v1 = new THREE.Vector3(...p1);
+  const v2 = new THREE.Vector3(...p2);
+  const dist = v1.distanceTo(v2);
+  if (dist < 0.0001) return;
+  const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r, dist, 10), mat);
+  cyl.position.copy(v1).add(v2).multiplyScalar(0.5);
+  cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v2.clone().sub(v1).normalize());
+  parent.add(cyl);
+}
+
+function addSolderJoint(parent, pos, color = 0xcbd5e1, r = 0.014) {
+  const s = new THREE.Mesh(
+    new THREE.SphereGeometry(r, 10, 10),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.2, metalness: 0.9 })
+  );
+  s.position.set(...pos);
+  parent.add(s);
+}
+
+// 可点击芯片注册表与详细针脚数据
+const clickableMeshes = [];
+const CHIP_PORT_DATA = {
+  s3: {
+    title: '🧠 ESP32-S3-N16R8 实拍逐针明细 (已核对 firmware.ino)',
+    html: `<div style="color:#fbbf24;margin-bottom:4px;">【左排 22 针 — 天线端➔Type-C端】</div>
+      • <b style="color:#f97316;">左1针 3V3</b> ➔ 右条 3.3V 轨<br/>
+      • <b style="color:#c084fc;">左4/5/6针 G4/G5/G6</b> ➔ 黑圆麦 SD/SCK/WS<br/>
+      • <b style="color:#e879f9;">左8/9/10针 G15/G16/G17</b> ➔ 紫功放 DIN/BCLK/LRC<br/>
+      • <b style="color:#22d3ee;">左16~20针 G10~G14</b> ➔ 屏 CS/SDA/SCL/DC/RES<br/>
+      • <b style="color:#ef4444;">左21针 5V</b> ➔ 经 1N5819 接左条 5V 轨<br/>
+      • <b style="color:#60a5fa;">左22针 GND</b> ➔ 左条 GND 蓝轨<br/>
+      <div style="color:#fbbf24;margin:6px 0 4px;">【右排 22 针 — 独立平放全部敞开】</div>
+      • <b style="color:#10b981;">右4针 G1</b> ➔ 蓝板 PCA9685 短边 <b>SDA</b> (左3针)<br/>
+      • <b style="color:#059669;">右5针 G2</b> ➔ 蓝板 PCA9685 短边 <b>SCL</b> (左4针)`
+  },
+  ip5306: {
+    title: '🔋 5V2A/2.4A 黑色焊线升压板 (同口双焊盘)',
+    html: `• <b style="color:#ef4444;">B+</b> ➔ 18650 电池盒红线 (+3.7V)<br/>
+      • <b style="color:#94a3b8;">B-</b> ➔ 18650 电池盒黑线 (负极)<br/>
+      • <b style="color:#ef4444;">5V+ (组1)</b> ➔ 外接 5V 充电口红线<br/>
+      • <b style="color:#60a5fa;">- (组1)</b> ➔ 外接 5V 充电口黑线<br/>
+      • <b style="color:#ef4444;">5V+ (组2)</b> ➔ 总开关 ➔ 分给 DRV8833(VM) 与 1N5819➔S3(5V)<br/>
+      • <b style="color:#60a5fa;">- (组2)</b> ➔ 底框右后角红色 GND 总搭铁点<br/>
+      <div style="color:#34d399;margin-top:4px;">💡 充电时请把总开关拨到 OFF！</div>`
+  },
+  drv8833: {
+    title: '⚙️ 实拍红板 V318 电机驱动 + 1000µF 电容',
+    html: `• <b style="color:#ef4444;">VM</b> ➔ 接升压 5V+（经总开关，并联 <b>1000µF 电容</b>）<br/>
+      • <b style="color:#60a5fa;">GND</b> ➔ 接 GND 母线（电容白灰条负极接 GND）<br/>
+      • <b style="color:#f97316;">STBY</b> ➔ <b>必须接 3.3V！</b>(实拍印STBY，悬空不转)<br/>
+      • <b style="color:#facc15;">AO1 / AO2</b> ➔ 左 N20 电机两根焊线<br/>
+      • <b style="color:#facc15;">BO1 / BO2</b> ➔ 右 N20 电机两根焊线<br/>
+      • <b style="color:#22c55e;">AIN1 (左3针)</b> ➔ 蓝板黄针 <b>CH0</b><br/>      • <b style="color:#10b981;">AIN2 (左2针)</b> ➔ 蓝板黄针 <b>CH1</b><br/>      • <b style="color:#14b8a6;">BIN1 (左5针)</b> ➔ 蓝板黄针 <b>CH2</b><br/>      • <b style="color:#06b6d4;">BIN2 (左6针)</b> ➔ 蓝板黄针 <b>CH3</b>`
+  },
+  pca9685: {
+    title: '🟦 实拍蓝板 PCA9685 (16路 I2C PWM 驱动)',
+    html: `• <b style="color:#60a5fa;">GND</b> ➔ 面包板蓝轨 GND<br/>
+      • <b style="color:#f97316;">VCC</b> ➔ 面包板右红轨 <b>3.3V</b>（安全逻辑电平）<br/>
+      • <b style="color:#10b981;">SDA (短边左3针)</b> ➔ ESP32-S3 右4针 <b>GPIO 1</b><br/>
+      • <b style="color:#059669;">SCL (短边左4针)</b> ➔ ESP32-S3 右5针 <b>GPIO 2</b><br/>
+      • <b>OE / V+</b> ➔ 一期悬空不接（二期插舵机再接 5V 到绿色端子）<br/>
+      • <b style="color:#22c55e;">黄针 CH0</b> ➔ 红板 AIN1(左3) | <b style="color:#10b981;">CH1</b> ➔ AIN2(左2)<br/>      • <b style="color:#14b8a6;">黄针 CH2</b> ➔ 红板 BIN1(左5) | <b style="color:#06b6d4;">CH3</b> ➔ BIN2(左6)`
+  },
+  breadboard: {
+    title: '🔌 拆下的迷你电源轨 ×2 (每条仅 9×82mm)',
+    html: `• <b style="color:#ef4444;">左条 (5V/GND 动力母线)</b>：升压5V+、红板VM、ESP32 5V(过1N5819)、紫功放VIN；<b>1000µF 电容直接插在红/蓝孔里</b>！<br/>
+      • <b style="color:#f97316;">右条 (3.3V/GND 逻辑母线)</b>：S3 3V3 引入，供屏幕、圆麦、蓝板VCC、红板STBY；两条蓝排用1根黑线连通共地！<br/>
+      <div style="color:#34d399;margin-top:4px;">✨ 无损拆轨省去 55mm 笨重主体，ESP32 44 根针脚 100% 解放！</div>`
+  },
+  screen: {
+    title: '👀 ST7789 1.69" IPS 彩屏 (8 Pin SPI)',
+    html: `• <b style="color:#f97316;">VCC / BLK</b> ➔ 接 <b>3.3V</b> (右红轨)<br/>
+      • <b style="color:#60a5fa;">GND</b> ➔ 接 GND<br/>
+      • <b style="color:#22d3ee;">CS</b> ➔ GPIO 10 &nbsp;|&nbsp; <b style="color:#22d3ee;">SDA</b> ➔ GPIO 11<br/>
+      • <b style="color:#22d3ee;">SCL</b> ➔ GPIO 12 &nbsp;|&nbsp; <b style="color:#22d3ee;">DC</b> ➔ GPIO 13<br/>
+      • <b style="color:#22d3ee;">RES</b> ➔ GPIO 14`
+  },
+  mic: {
+    title: '🎙️ 左耳 INMP441 全向硅麦 (6 Pin I2S)',
+    html: `• <b style="color:#f97316;">VDD</b> ➔ 接 <b>3.3V</b><br/>
+      • <b style="color:#60a5fa;">GND &amp; L/R</b> ➔ <b>两脚都接 GND</b> (选左声道)<br/>
+      • <b style="color:#c084fc;">SD</b> ➔ GPIO 4 &nbsp;|&nbsp; <b style="color:#c084fc;">SCK</b> ➔ GPIO 5<br/>
+      • <b style="color:#c084fc;">WS</b> ➔ GPIO 6`
+  },
+  spk: {
+    title: '🔊 右耳 MAX98357A 功放 + 腔体喇叭',
+    html: `• <b style="color:#ef4444;">VIN</b> ➔ 接 <b>5V 主母线</b> (动态功率足)<br/>
+      • <b style="color:#60a5fa;">GND &amp; GAIN</b> ➔ <b>两脚都接 GND</b> (12dB防爆音)<br/>
+      • <b style="color:#e879f9;">DIN</b> ➔ GPIO 15 &nbsp;|&nbsp; <b style="color:#e879f9;">BCLK</b> ➔ GPIO 16<br/>
+      • <b style="color:#e879f9;">LRC</b> ➔ GPIO 17 &nbsp;|&nbsp; <b>+/-</b> ➔ 接喇叭红黑线`
+  },
+  xiao: {
+    title: '📷 额头 XIAO ESP32S3 Sense + VL53L0X ToF',
+    html: `<div style="color:#a78bfa;">【XIAO OV2640 视觉】</div>
+      • <b style="color:#ef4444;">5V / GND</b> ➔ 接 5V 母线 / GND<br/>
+      • <b style="color:#a78bfa;">TX</b> ➔ S3 GPIO 42 (RX1)<br/>
+      • <b style="color:#a78bfa;">RX</b> ➔ S3 GPIO 41 (TX1)<br/>
+      <div style="color:#10b981;margin-top:4px;">【VL53L0X ToF 激光测距】</div>
+      • <b style="color:#f97316;">VCC</b> ➔ <b>3.3V</b> | <b>SDA/SCL</b> ➔ GPIO 1 / 2`
+  },
+  battery: {
+    title: '🔋 紫色 IMR18650 (3.7V) + 单节电池盒',
+    html: `• <b style="color:#ef4444;">电池盒红线 (+)</b> ➔ 焊至黑色升压板 <b>B+</b><br/>
+      • <b style="color:#60a5fa;">电池盒黑线 (-)</b> ➔ 焊至黑色升压板 <b>B-</b><br/>
+      <div style="color:#34d399;margin-top:4px;">✅ 你已焊好并点亮 4.8V！装车居中放在底框 C1/C2 纵梁间。</div>`
+  },
+  cap: {
+    title: '🧪 1000µF 电解电容 (防电机启停重启)',
+    html: `• <b style="color:#ef4444;">正极 (+) 无条长脚</b> ➔ 直接插进 <b>左条 5V 红轨 (+)</b><br/>
+      • <b style="color:#60a5fa;">负极 (-) 白/灰条短脚</b> ➔ 直接插进 <b>左条 GND 蓝轨 (-)</b><br/>
+      <div style="color:#f87171;margin-top:4px;">⚠️ 严禁接反！白/灰粗条一侧永远接黑线 GND！</div>`
+  },
+  motor: {
+    title: '⚙️ 左/右 N20 减速电机 + 白色固定座',
+    html: `• <b style="color:#facc15;">左 N20 尾端两铜片</b> ➔ 焊 2 根母头线插红板 <b>AO1 / AO2</b><br/>
+      • <b style="color:#facc15;">右 N20 尾端两铜片</b> ➔ 焊 2 根母头线插红板 <b>BO1 / BO2</b><br/>
+      <div style="color:#38bdf8;margin-top:4px;">💡 如果转向相反，直接对调对应电机的两根线即可。</div>`
+  }
+};
+
+function registerClickable(mesh, chipKey) {
+  mesh.userData.chipKey = chipKey;
+  clickableMeshes.push(mesh);
+  taggedObjects.push({ obj: mesh, key: chipKey });
+}
+function tagPartObj(obj, chipKey) {
+  if (obj) taggedObjects.push({ obj, key: chipKey });
+}
+
+// 高清 PCB 丝印贴图工厂：100% 复刻实拍 ESP32-S3-N16R8 (左右各精准 22 针!)
+function makeS3TopTexture() {
+  const c = document.createElement('canvas'); c.width = 320; c.height = 768;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0b101b'; ctx.fillRect(0, 0, 320, 768);
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 4; ctx.strokeRect(4, 4, 312, 760);
+  // 金属屏蔽罩 (顶部 -Z 端)
+  ctx.fillStyle = '#cbd5e1'; ctx.fillRect(72, 26, 176, 196);
+  ctx.fillStyle = '#0f172a'; ctx.font = 'bold 20px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('S3-N16R8', 160, 118); ctx.fillText('WiFi+BT', 160, 146);
+  // RST / BOOT 按钮 + 红灯 + RGB
+  ctx.fillStyle = '#475569'; ctx.fillRect(190, 248, 36, 28); ctx.fillRect(190, 294, 36, 28);
+  ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(160, 360, 10, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#f8fafc'; ctx.fillRect(142, 420, 36, 36);
+  // 底部双 Type-C 口 (+Z 端)
+  ctx.fillStyle = '#94a3b8'; ctx.fillRect(66, 718, 68, 44); ctx.fillRect(186, 718, 68, 44);
+  ctx.fillStyle = '#0f172a'; ctx.font = 'bold 14px monospace';
+  ctx.fillText('USB', 100, 745); ctx.fillText('UART', 220, 745);
+
+  // 实拍左侧 22 针精准顺序 (天线端 ➔ Type-C 端)
+  const leftPins = ['3V3','3V3','RST','4','5','6','7','15','16','17','18','8','3','46','9','10','11','12','13','14','5V','GND'];
+  // 实拍右侧 22 针精准顺序 (天线端 ➔ Type-C 端)
+  const rightPins = ['GND','TX','RX','1','2','42','41','40','39','38','37','36','35','0','45','48','47','21','20','19','GND','GND'];
+
+  ctx.font = 'bold 16px monospace';
+  leftPins.forEach((lbl, i) => {
+    const y = 24 + i * 33.8;
+    ctx.fillStyle = (lbl==='5V')?'#ef4444':(lbl==='3V3')?'#f97316':(lbl==='GND')?'#3b82f6':'#fbbf24';
+    ctx.beginPath(); ctx.arc(18, y, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.textAlign = 'left'; ctx.fillStyle = '#f1f5f9'; ctx.fillText(lbl, 30, y + 6);
+  });
+  rightPins.forEach((lbl, i) => {
+    const y = 24 + i * 33.8;
+    ctx.fillStyle = (lbl==='GND')?'#3b82f6':(lbl==='1'||lbl==='2')?'#10b981':'#fbbf24';
+    ctx.beginPath(); ctx.arc(302, y, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.textAlign = 'right'; ctx.fillStyle = '#f1f5f9'; ctx.fillText(lbl, 290, y + 6);
+  });
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; return tex;
+}
+
+// 高清 PCB 丝印贴图：100% 复刻实拍 5V2A 黑色同口升压板 (照片7/9: 同侧 B-/B+/5V/- 四焊盘 + 2R2 + 4LED)
+function makeBoostTopTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 192;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#090d14'; ctx.fillRect(0, 0, 256, 192);
+  ctx.strokeStyle = '#475569'; ctx.lineWidth = 4; ctx.strokeRect(3, 3, 250, 186);
+  // 4 颗蓝灯 D4~D1
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = '#38bdf8'; ctx.fillRect(18 + i * 20, 14, 12, 16);
+  }
+  // 2R2 1850 电感
+  ctx.fillStyle = '#334155'; ctx.fillRect(22, 52, 84, 72);
+  ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 20px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('2R2', 64, 84); ctx.font = 'bold 14px monospace'; ctx.fillText('1850', 64, 108);
+  // 侧边微动唤醒按键
+  ctx.fillStyle = '#cbd5e1'; ctx.fillRect(36, 156, 44, 24);
+  // 右侧四焊盘自上而下精准复刻实拍照片9: B- | B+ | 5V(+) | -(GND)
+  const rightPads = [
+    { y: 12, t: 'B-', col: '#3b82f6' },
+    { y: 56, t: 'B+', col: '#ef4444' },
+    { y: 100, t: '5V', col: '#ef4444' },
+    { y: 144, t: '-', col: '#3b82f6' }
+  ];
+  ctx.font = 'bold 18px monospace';
+  rightPads.forEach(p => {
+    ctx.fillStyle = p.col; ctx.fillRect(194, p.y, 50, 32);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(p.t, 219, p.y + 22);
+  });
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; return tex;
+}
+
+// 高清 PCB 丝印贴图：100% 复刻实拍红板 V318 (照片2: 左右各精准 8 针!)
+function makeDrvTopTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#991b1b'; ctx.fillRect(0, 0, 256, 320);
+  ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 4; ctx.strokeRect(4, 4, 248, 312);
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(86, 108, 84, 96);
+  ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('V318', 128, 162);
+
+  // 照片2 实拍左排 8 针 (从上到下)
+  const leftP = ['NC','AIN2','AIN1','STBY','BIN1','BIN2','NC','GND'];
+  // 照片2 实拍右排 8 针 (从上到下)
+  const rightP = ['VM','NC','GND','AO1','AO2','BO2','BO1','GND'];
+
+  ctx.font = 'bold 16px monospace';
+  leftP.forEach((p, i) => {
+    const y = 26 + i * 38;
+    ctx.fillStyle = (p==='STBY')?'#f97316':(p==='GND')?'#3b82f6':(p==='NC')?'#64748b':'#22c55e';
+    ctx.beginPath(); ctx.arc(16, y, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.textAlign = 'left'; ctx.fillStyle = '#fef2f2'; ctx.fillText(p, 28, y + 6);
+  });
+  rightP.forEach((p, i) => {
+    const y = 26 + i * 38;
+    ctx.fillStyle = (p==='VM')?'#ef4444':(p==='GND')?'#3b82f6':(p==='NC')?'#64748b':'#facc15';
+    ctx.beginPath(); ctx.arc(240, y, 7, 0, Math.PI * 2); ctx.fill();
+    ctx.textAlign = 'right'; ctx.fillStyle = '#fef08a'; ctx.fillText(p, 226, y + 6);
+  });
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; return tex;
+}
+
+// 高清拆下迷你电源轨贴图 (9×82mm, 区分 5V/GND 与 3.3V/GND)
+function makeSlimRailTexture(is5V = true) {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f8fafc'; ctx.fillRect(0, 0, 64, 512);
+  ctx.strokeStyle = is5V ? '#ef4444' : '#f97316'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(10, 14); ctx.lineTo(10, 498); ctx.stroke();
+  ctx.strokeStyle = '#2563eb';
+  ctx.beginPath(); ctx.moveTo(54, 14); ctx.lineTo(54, 498); ctx.stroke();
+  ctx.fillStyle = '#334155';
+  for (let r = 0; r < 26; r++) {
+    const y = 26 + r * 18;
+    ctx.fillRect(20, y - 2, 5, 5);
+    ctx.fillRect(39, y - 2, 5, 5);
+  }
+  ctx.save();
+  ctx.font = 'bold 14px monospace';
+  ctx.fillStyle = is5V ? '#dc2626' : '#ea580c';
+  ctx.translate(32, 256); ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = 'center';
+  ctx.fillText(is5V ? '5V(+) / GND(-)' : '3.3V(+) / GND(-)', 0, 5);
+  ctx.restore();
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; return tex;
+}
+
+// 高清 PCB 丝印贴图：100% 复刻实拍蓝板 PCA9685 竖排比例 (短边-Z出6针, 左长边4组黄红黑16路, 右长边绿端子+电容)
+function makePcaTopTexture() {
+  const c = document.createElement('canvas'); c.width = 220; c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#0369a1'; ctx.fillRect(0, 0, 220, 512);
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 4; ctx.strokeRect(4, 4, 212, 504);
+
+  // 顶部短边 (-Z 端) 6 针丝印: V+ | VCC | SDA | SCL | OE | GND (从左-X到右+X，对应照片1横出6针!)
+  const topPins = ['V+','VCC','SDA','SCL','OE','GND'];
+  ctx.font = 'bold 13px monospace'; ctx.textAlign = 'center';
+  topPins.forEach((p, i) => {
+    const x = 32 + i * 31;
+    ctx.fillStyle = (p==='VCC')?'#f97316':(p==='GND')?'#3b82f6':(p==='SDA'||p==='SCL')?'#10b981':'#fbbf24';
+    ctx.beginPath(); ctx.arc(x, 18, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.fillText(p, x, 38);
+  });
+
+  // 中央主控芯片
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(102, 212, 52, 82);
+  ctx.save();
+  ctx.translate(128, 253); ctx.rotate(Math.PI / 2);
+  ctx.fillStyle = '#e0f2fe'; ctx.font = 'bold 15px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('PCA9685', 0, 5);
+  ctx.restore();
+
+  // 右侧长边 (+X): 黑色板载电容示意 + 绿色电源端子位置
+  ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(176, 128, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#cbd5e1'; ctx.beginPath(); ctx.arc(176, 128, 14, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#16a34a'; ctx.fillRect(166, 218, 44, 72);
+
+  // 左侧长边 (-X): 4 组 × 4 路 黄(PWM内侧) / 红(V+中间) / 黑(GND外侧边缘) 排针丝印!
+  for (let g = 0; g < 4; g++) {
+    const by = 68 + g * 106;
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(14, by, 14, 86);  // 黑 GND (外缘)
+    ctx.fillStyle = '#ef4444'; ctx.fillRect(30, by, 14, 86);  // 红 V+ (中间)
+    ctx.fillStyle = '#facc15'; ctx.fillRect(46, by, 14, 86);  // 黄 PWM (内侧)
+  }
+  ctx.fillStyle = '#fef08a'; ctx.font = 'bold 13px monospace'; ctx.textAlign = 'left';
+  ['0','1','2','3'].forEach((ch, idx) => {
+    ctx.fillText('CH' + ch, 64, 83 + idx * 21);
+  });
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#fef08a'; ctx.font = 'bold 12px monospace';
+  ctx.fillText('PWM', 78, 250);
+  ctx.fillStyle = '#fca5a5'; ctx.fillText('V+', 76, 266);
+  ctx.fillStyle = '#cbd5e1'; ctx.fillText('GND', 76, 282);
+
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 4; return tex;
+}
+
+// 焊盘端口金色高亮圆点 (挂在板子上标示真实插口)
+function addPortPin(parent, pos, color = 0xfbbf24, r = 0.012) {
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(r, r, 0.022, 10),
+    new THREE.MeshStandardMaterial({ color, roughness: 0.25, metalness: 0.85 })
+  );
+  m.position.set(...pos);
+  parent.add(m);
+}
+
+// 绘制逼真的 3D 黑色塑料底座 + 裸露银色金属公排针 (2.54mm 间距)
+function addMaleHeaderRow(parent, startPos, count, axis = 'z', step = 0.028, chipKey = null, pinDir = 'y') {
+  const grp = new THREE.Group();
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 });
+  const pinMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.15, metalness: 0.96 });
+  const totalLen = Math.max(0.024, count * step);
+  const baseGeo = (axis === 'z')
+    ? new THREE.BoxGeometry(0.022, 0.022, totalLen)
+    : new THREE.BoxGeometry(totalLen, 0.022, 0.022);
+  const base = new THREE.Mesh(baseGeo, baseMat);
+  const midOff = ((count - 1) * step) / 2;
+  base.position.set(
+    startPos[0] + (axis === 'x' ? midOff : 0),
+    startPos[1] + 0.011,
+    startPos[2] + (axis === 'z' ? midOff : 0)
+  );
+  grp.add(base);
+  const pinGeo = (pinDir === 'y')
+    ? new THREE.CylinderGeometry(0.0038, 0.0038, 0.055, 6)
+    : new THREE.CylinderGeometry(0.0038, 0.0038, 0.055, 6);
+  for (let i = 0; i < count; i++) {
+    const p = new THREE.Mesh(pinGeo, pinMat);
+    const px = startPos[0] + (axis === 'x' ? i * step : 0);
+    const pz = startPos[2] + (axis === 'z' ? i * step : 0);
+    if (pinDir === 'y') {
+      p.position.set(px, startPos[1] + 0.042, pz);
+    } else {
+      p.rotation.z = Math.PI / 2;
+      p.position.set(px - 0.032, startPos[1] + 0.012, pz);
+    }
+    grp.add(p);
+  }
+  if (chipKey) tagPartObj(grp, chipKey);
+  parent.add(grp);
+}
+
+// 创建高清 3D 尺寸标牌精灵
+function makeTextSprite(text, bgColor = 'rgba(15, 23, 42, 0.88)', textColor = '#38bdf8', borderColor = '#38bdf8', scale = 0.42) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 84;
+  const ctx = canvas.getContext('2d');
+  ctx.font = 'bold 30px "PingFang SC", "Microsoft YaHei", monospace';
+  const metrics = ctx.measureText(text);
+  const w = Math.min(496, Math.max(120, metrics.width + 36));
+  const x = (512 - w) / 2;
+
+  ctx.fillStyle = bgColor;
+  ctx.strokeStyle = borderColor;
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(x, 14, w, 56, 14);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 43);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0.9, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(scale * 1.55, scale * 0.26, 1);
+  sprite.renderOrder = 999;
+  return sprite;
+}
+
+// 添加 3D 工程尺寸线 + 端点短杠 + 中央标牌
+function addDimensionLine(parent, p1, p2, label, color = 0x0284c7, labelOffset = [0, 0.05, 0], bg = 'rgba(15,23,42,0.9)', txtCol = '#38bdf8', hexBorder = '#38bdf8') {
+  const v1 = new THREE.Vector3(...p1);
+  const v2 = new THREE.Vector3(...p2);
+  const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+  const geom = new THREE.BufferGeometry().setFromPoints([v1, v2]);
+  parent.add(new THREE.Line(geom, lineMat));
+
+  // 两端小圆点
+  const dotMat = new THREE.MeshBasicMaterial({ color });
+  [v1, v2].forEach(v => {
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), dotMat);
+    dot.position.copy(v);
+    parent.add(dot);
+  });
+
+  const mid = v1.clone().add(v2).multiplyScalar(0.5);
+  const sp = makeTextSprite(label, bg, txtCol, hexBorder, 0.22);
+  sp.position.set(mid.x + labelOffset[0], mid.y + labelOffset[1], mid.z + labelOffset[2]);
+  parent.add(sp);
+}
+
+function init3D() {
+  const container = document.getElementById('canvas3d');
+  scene = new THREE.Scene();
+
+  camera = new THREE.PerspectiveCamera(38, container.clientWidth / container.clientHeight, 0.05, 100);
+  camera.position.set(2.15, 1.65, 2.55);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  container.appendChild(renderer.domElement);
+
+  // 程序化影棚柔光箱环境贴图 (让黄铜丝、焊锡球、金属屏蔽罩呈现真实金属高光反射!)
+  (function buildStudioEnv() {
+    const ec = document.createElement('canvas'); ec.width = 512; ec.height = 256;
+    const ectx = ec.getContext('2d');
+    const g = ectx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, '#334155');
+    g.addColorStop(0.45, '#1e293b');
+    g.addColorStop(0.55, '#0f172a');
+    g.addColorStop(1, '#090d14');
+    ectx.fillStyle = g; ectx.fillRect(0, 0, 512, 256);
+    // 顶部暖白柔光箱 + 侧方冷蓝轮廓灯 + 暖金补光灯
+    ectx.fillStyle = '#fffbeb'; ectx.fillRect(90, 22, 160, 44);
+    ectx.fillStyle = '#e0f2fe'; ectx.fillRect(320, 40, 120, 56);
+    ectx.fillStyle = '#fef3c7'; ectx.fillRect(20, 95, 70, 50);
+    const envTex = new THREE.CanvasTexture(ec);
+    envTex.mapping = THREE.EquirectangularReflectionMapping;
+    envTex.encoding = THREE.sRGBEncoding;
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromEquirectangular(envTex).texture;
+    envTex.dispose();
+    pmrem.dispose();
+  })();
+
+  controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.07;
+  controls.maxPolarAngle = Math.PI; // 解锁全角度上下翻转，可直接仰视车底!
+  controls.target.set(0, 0.46, 0.02);
+
+  // 影棚三点布光 + 真实软阴影
+  scene.add(new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 0.65));
+  const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
+  keyLight.position.set(2.4, 4.2, 2.8);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.camera.near = 0.5;
+  keyLight.shadow.camera.far = 12;
+  keyLight.shadow.camera.left = -2.2;
+  keyLight.shadow.camera.right = 2.2;
+  keyLight.shadow.camera.top = 2.2;
+  keyLight.shadow.camera.bottom = -2.2;
+  keyLight.shadow.bias = -0.0005;
+  scene.add(keyLight);
+
+  const rimLight = new THREE.DirectionalLight(0x7dd3fc, 0.75);
+  rimLight.position.set(-3.2, 2.4, -2.6);
+  scene.add(rimLight);
+
+  const fillLight = new THREE.PointLight(0xfde68a, 0.45, 6);
+  fillLight.position.set(1.6, 1.0, -1.8);
+  scene.add(fillLight);
+
+  // 专业电子维修防静电切割垫板 (10mm 真实毫米刻度网格 + 接收软阴影)
+  (function buildWorkbenchMat() {
+    const mc = document.createElement('canvas'); mc.width = 1024; mc.height = 1024;
+    const mctx = mc.getContext('2d');
+    mctx.fillStyle = '#0f2c27'; mctx.fillRect(0, 0, 1024, 1024);
+    // 细微磨砂噪点质感
+    mctx.fillStyle = 'rgba(255,255,255,0.015)';
+    for (let i = 0; i < 6000; i++) {
+      mctx.fillRect(Math.random()*1024, Math.random()*1024, 2, 2);
+    }
+    // 10mm 细格 & 50mm 粗格 (对应 4.0m? 垫板宽 400mm => 40格)
+    const cells = 40;
+    const step = 1024 / cells;
+    for (let i = 0; i <= cells; i++) {
+      const p = i * step;
+      const major = (i % 5 === 0);
+      mctx.strokeStyle = major ? 'rgba(209, 250, 229, 0.34)' : 'rgba(167, 243, 208, 0.13)';
+      mctx.lineWidth = major ? 2 : 1;
+      mctx.beginPath(); mctx.moveTo(p, 0); mctx.lineTo(p, 1024); mctx.stroke();
+      mctx.beginPath(); mctx.moveTo(0, p); mctx.lineTo(1024, p); mctx.stroke();
+    }
+    // 垫板边缘毫米刻度标字
+    mctx.fillStyle = 'rgba(209, 250, 229, 0.52)';
+    mctx.font = 'bold 16px monospace';
+    mctx.fillText('BIAN WORKBENCH · 1 GRID = 10 mm · ESD CUTTING MAT', 32, 998);
+    const matTex = new THREE.CanvasTexture(mc);
+    matTex.anisotropy = 8;
+    matTex.encoding = THREE.sRGBEncoding;
+    const matPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.0, 4.0),
+      new THREE.MeshStandardMaterial({ map: matTex, roughness: 0.82, metalness: 0.05 })
+    );
+    matPlane.rotation.x = -Math.PI / 2;
+    matPlane.receiveShadow = true;
+    scene.add(matPlane);
+  })();
+
+  // 写实物理材质 (PBR 金属度/粗糙度精细调校, 1 单位 = 100 mm)
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.22, metalness: 0.94, envMapIntensity: 1.35 });
+  const brassBraceMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.25, metalness: 0.90, envMapIntensity: 1.25 });
+  const pcbDarkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.38, metalness: 0.18 });
+  const pcbBlueMat = new THREE.MeshStandardMaterial({ color: 0x075985, roughness: 0.36, metalness: 0.15 });
+  const pcbGreenMat = new THREE.MeshStandardMaterial({ color: 0x065f46, roughness: 0.38, metalness: 0.15 });
+  const breadboardMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55, metalness: 0.02 });
+  const insulateMat = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.35, metalness: 0.05, transparent: true, opacity: 0.48 });
+  const motorMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.22, metalness: 0.92, envMapIntensity: 1.2 });
+  const gearboxMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.28, metalness: 0.88, envMapIntensity: 1.15 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.92, metalness: 0.05 });
+  const batBlueMat = new THREE.MeshStandardMaterial({ color: 0x9333ea, roughness: 0.25, metalness: 0.12 }); // 实拍紫色 IMR18650
+  const holderMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.65, metalness: 0.08 });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0x047857, roughness: 0.24, metalness: 0.2 });
+
+  robotGroup = new THREE.Group();
+  scene.add(robotGroup);
+
+  // 核心毫米尺寸换算 (1 unit = 100mm)
+  const W = 0.85, L = 1.05;          // 底/中框: 85mm 宽 × 105mm 长
+  const hx = W / 2, hz = L / 2;      // ±0.425, ±0.525
+  const yBot = 0.16;                 // 底框离地 16mm
+  const yMid = 0.52;                 // 中框高 52mm (立柱净空 36mm，更宽敞!)
+
+  // =========================================================================
+  // 层 1: 底层铜丝骨架 (A1 外框 + C1/C2 电池纵梁 + D1/D2 电机卡扣 + GND搭铁点)
+  // =========================================================================
+  grpBottomFrame = new THREE.Group();
+  const cBot = [[-hx, yBot, hz], [hx, yBot, hz], [hx, yBot, -hz], [-hx, yBot, -hz]];
+  for (let i = 0; i < 4; i++) {
+    addWireSegment(grpBottomFrame, cBot[i], cBot[(i + 1) % 4], brassMat);
+    addSolderJoint(grpBottomFrame, cBot[i]);
+  }
+  // C1 / C2 电池限位纵梁 (内距 24mm => x = ±0.12)
+  [-0.12, 0.12].forEach(x => {
+    addWireSegment(grpBottomFrame, [x, yBot, -hz], [x, yBot, hz], brassBraceMat);
+    addSolderJoint(grpBottomFrame, [x, yBot, -hz]);
+    addSolderJoint(grpBottomFrame, [x, yBot, hz]);
+  });
+  // 托底防滑横筋 ×3 (前/中/后三点稳稳托住 18650 电池盒)
+  [-0.36, -0.10, 0.16].forEach(zb => {
+    addWireSegment(grpBottomFrame, [-0.12, yBot - 0.012, zb], [0.12, yBot - 0.012, zb], brassBraceMat, 0.0075);
+  });
+  // 左前黑升压板支撑横梁 (z = 0.38) + 3M 泡棉绝缘垫片
+  addWireSegment(grpBottomFrame, [-hx, yBot, 0.38], [-0.12, yBot, 0.38], brassBraceMat, 0.008);
+  addSolderJoint(grpBottomFrame, [-hx, yBot, 0.38]); addSolderJoint(grpBottomFrame, [-0.12, yBot, 0.38]);
+  const padBoost = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.014, 0.18), insulateMat);
+  padBoost.position.set(-0.26, yBot + 0.010, 0.38);
+  grpBottomFrame.add(padBoost);
+
+  // 右前红板 V318 支撑横梁 (z = 0.34) + 3M 泡棉绝缘垫片
+  addWireSegment(grpBottomFrame, [0.12, yBot, 0.34], [hx, yBot, 0.34], brassBraceMat, 0.008);
+  addSolderJoint(grpBottomFrame, [0.12, yBot, 0.34]); addSolderJoint(grpBottomFrame, [hx, yBot, 0.34]);
+  const padDrv = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.014, 0.20), insulateMat);
+  padDrv.position.set(0.26, yBot + 0.010, 0.34);
+  grpBottomFrame.add(padDrv);
+
+  // 车尾“U型光滑雪橇滑脚”(当前无滚珠轮，直接由底部钢丝/铜丝向下弯出平滑滑脚支撑桌面!)
+  const zMotor = -0.18;
+  // 按实拍白色「开口朝上 U 型半开口托槽」精准建模：
+  // 前后 2 根平行横梁 (zMotor ± 0.095) 挂住白色 U 槽顶部的两只耳朵，垂直铜销穿孔折弯 90° 压死，U 槽本身兜底托住马达！
+  [-1, 1].forEach(sign => {
+    [zMotor - 0.095, zMotor + 0.095].forEach(zm => {
+      addWireSegment(grpBottomFrame, [sign * 0.12, yBot, zm], [sign * hx, yBot, zm], brassBraceMat, 0.008);
+      addSolderJoint(grpBottomFrame, [sign * 0.12, yBot, zm]);
+      addSolderJoint(grpBottomFrame, [sign * hx, yBot, zm]);
+      // 垂直向上穿孔的铜销 + 顶端 90° 弯折压脚 (压住 U 槽顶部耳朵!)
+      addWireSegment(grpBottomFrame, [sign * 0.28, yBot, zm], [sign * 0.28, yBot + 0.042, zm], brassMat, 0.0075);
+      addSolderJoint(grpBottomFrame, [sign * 0.28, yBot, zm]);
+      addWireSegment(grpBottomFrame, [sign * 0.28, yBot + 0.042, zm], [sign * 0.28 + sign * 0.030, yBot + 0.042, zm], brassMat, 0.0075);
+    });
+  });
+  addWireSegment(grpBottomFrame, [-0.08, yBot, -hz], [-0.06, 0.015, -hz + 0.04], brassBraceMat, 0.008);
+  addWireSegment(grpBottomFrame, [-0.06, 0.015, -hz + 0.04], [0.06, 0.015, -hz + 0.04], brassBraceMat, 0.008);
+  addWireSegment(grpBottomFrame, [0.06, 0.015, -hz + 0.04], [0.08, yBot, -hz], brassBraceMat, 0.008);
+  // 红色总搭铁焊点 (右后角)
+  addSolderJoint(grpBottomFrame, [hx, yBot, -hz], 0xef4444, 0.022);
+  robotGroup.add(grpBottomFrame);
+  layerConfigs.push({ grp: grpBottomFrame, basePos: [0, 0, 0], expOffset: [0, 0.00, 0], type: 'frame', partKey: 'bottom' });
+
+  // =========================================================================
+  // 层 2: 底层动力元器件 (18650电池盒 + 5V2A黑色升压板 + 双N20/轮 + 牛眼轮 + 防坠×3)
+  // =========================================================================
+  grpBottomParts = new THREE.Group();
+  // 18650 电池盒 (21×20×76mm) + 写实蓝膜锂电芯 (含正极凸帽与白色绝缘环)
+  const batHolder = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.16, 0.76), holderMat);
+  batHolder.position.set(0, yBot + 0.08, -0.10);
+  const batCell = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.65, 24), batBlueMat);
+  batCell.rotation.x = Math.PI / 2;
+  batCell.position.set(0, yBot + 0.125, -0.10);
+  const batCap = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.02, 16), motorMat);
+  batCap.rotation.x = Math.PI / 2;
+  batCap.position.set(0, yBot + 0.125, 0.235);
+  const batRing = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.084, 0.012, 20), breadboardMat);
+  batRing.rotation.x = Math.PI / 2;
+  batRing.position.set(0, yBot + 0.125, 0.222);
+  registerClickable(batHolder, 'battery'); registerClickable(batCell, 'battery');
+  tagPartObj(batCap, 'battery'); tagPartObj(batRing, 'battery');
+  grpBottomParts.add(batHolder, batCell, batCap, batRing);
+
+  // 5V2A 黑色焊线升压板 (前仓: 25×6×17mm, 顶面高清双5V/-与B+/B-丝印)
+  const boostTopMat = new THREE.MeshStandardMaterial({ map: makeBoostTopTexture(), roughness: 0.4 });
+  const ip5306 = new THREE.Mesh(
+    new THREE.BoxGeometry(0.25, 0.045, 0.17),
+    [pcbDarkMat, pcbDarkMat, boostTopMat, pcbDarkMat, pcbDarkMat, pcbDarkMat]
+  );
+  // 黑色同口升压板移至底层左前空位 (x = -0.26, z = 0.38)
+  ip5306.position.set(-0.26, yBot + 0.035, 0.38);
+  registerClickable(ip5306, 'ip5306');
+  const inductor = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.035, 0.055), new THREE.MeshStandardMaterial({ color: 0x334155 }));
+  inductor.position.set(-0.31, yBot + 0.068, 0.38);
+  addPortPin(grpBottomParts, [-0.20, yBot + 0.06, 0.31], 0xef4444);
+  addPortPin(grpBottomParts, [-0.32, yBot + 0.06, 0.31], 0x3b82f6);
+  addPortPin(grpBottomParts, [-0.17, yBot + 0.06, 0.44], 0xef4444);
+  addPortPin(grpBottomParts, [-0.23, yBot + 0.06, 0.44], 0x3b82f6);
+  tagPartObj(inductor, 'ip5306');
+  grpBottomParts.add(ip5306, inductor);
+  for (let k = 0; k < 4; k++) {
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.015, 0.018), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    led.position.set(-0.22 + k * 0.022, yBot + 0.062, 0.41);
+    tagPartObj(led, 'ip5306');
+    grpBottomParts.add(led);
+  }
+
+  // 实拍红板 V318 电机驱动 + 1000µF 电容移至底层右前空位 (x = +0.26, z = 0.34, 离电机与升压板最近、绝不挤占面包板!)
+  const drvTopMat = new THREE.MeshStandardMaterial({ map: makeDrvTopTexture(), roughness: 0.4 });
+  const drvSideMat = new THREE.MeshStandardMaterial({ color: 0x991b1b });
+  const drv = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.035, 0.185),
+    [drvSideMat, drvSideMat, drvTopMat, drvSideMat, drvSideMat, drvSideMat]
+  );
+  drv.position.set(0.26, yBot + 0.035, 0.34);
+  registerClickable(drv, 'drv8833');
+  addPortPin(grpBottomParts, [0.20, yBot + 0.058, 0.40], 0xef4444, 0.008); // VM
+  addPortPin(grpBottomParts, [0.20, yBot + 0.058, 0.34], 0xf97316, 0.008); // STBY 3.3V
+  addPortPin(grpBottomParts, [0.32, yBot + 0.058, 0.38], 0xeab308, 0.008); // AO1/2
+  addPortPin(grpBottomParts, [0.32, yBot + 0.058, 0.30], 0xeab308, 0.008); // BO1/2
+  // 实拍红板 V318 左右各 8 根裸露银色公排针 (需插杜邦母头!)
+  addMaleHeaderRow(grpBottomParts, [0.195, yBot + 0.052, 0.26], 8, 'z', 0.022, 'drv8833');
+  addMaleHeaderRow(grpBottomParts, [0.325, yBot + 0.052, 0.26], 8, 'z', 0.022, 'drv8833');
+  grpBottomParts.add(drv);
+
+  // 左/右 N20 减速电机 (银色电机体 + 金色齿轮箱) + 44mm 带防滑胎纹橡胶轮
+  [-1, 1].forEach(sign => {
+    // 银色电机本体 (14mm) + 金色全金属减速箱 (10mm)
+    const mSilver = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.10, 0.12), motorMat);
+    mSilver.position.set(sign * 0.24, yBot + 0.014, zMotor);
+    const mGear = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.10, 0.12), gearboxMat);
+    mGear.position.set(sign * 0.36, yBot + 0.014, zMotor);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.14, 12), motorMat);
+    shaft.rotation.z = Math.PI / 2;
+    shaft.position.set(sign * 0.45, yBot + 0.014, zMotor);
+
+    // 写实车轮组件 (橡胶胎 + 16 齿防滑胎纹 + 黄铜轮毂 + 中心螺母)
+    const wheelGrp = new THREE.Group();
+    wheelGrp.position.set(sign * 0.51, 0.22, zMotor);
+    const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.215, 0.085, 32), tireMat);
+    tire.rotation.z = Math.PI / 2;
+    wheelGrp.add(tire);
+    for (let t = 0; t < 16; t++) {
+      const ang = (t / 16) * Math.PI * 2;
+      const lug = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.014, 0.022), tireMat);
+      lug.position.set(0, Math.cos(ang) * 0.216, Math.sin(ang) * 0.216);
+      lug.rotation.x = ang;
+      wheelGrp.add(lug);
+    }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.135, 0.092, 24), breadboardMat); // 实拍白色轮毂
+    hub.rotation.z = Math.PI / 2;
+    const nut = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.105, 6), motorMat);
+    nut.rotation.z = Math.PI / 2;
+    wheelGrp.add(hub, nut);
+
+    registerClickable(mSilver, 'motor'); registerClickable(mGear, 'motor'); registerClickable(tire, 'motor');
+    tagPartObj(shaft, 'motor'); tagPartObj(wheelGrp, 'motor');
+    grpBottomParts.add(mSilver, mGear, shaft, wheelGrp);
+    wheels.push(wheelGrp);
+  });
+
+  // 实拍白色「半开口朝上 U 型托槽」×2 (底部封实兜住马达 + 前后侧壁夹紧 + 顶部完全开口 + 两只顶部圆孔耳挂在铜梁上!)
+  [-1, 1].forEach(sign => {
+    // U 槽实心底板 (托在马达正下方，绝不掉下去!)
+    const uFloor = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 0.145), breadboardMat);
+    uFloor.position.set(sign * 0.28, yBot - 0.045, zMotor);
+    // U 槽前/后两片竖壁 (夹住马达两侧，顶部敞开露马达!)
+    const uWallF = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.068, 0.018), breadboardMat);
+    uWallF.position.set(sign * 0.28, yBot - 0.012, zMotor + 0.068);
+    const uWallB = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.068, 0.018), breadboardMat);
+    uWallB.position.set(sign * 0.28, yBot - 0.012, zMotor - 0.068);
+    tagPartObj(uFloor, 'motor'); tagPartObj(uWallF, 'motor'); tagPartObj(uWallB, 'motor');
+    grpBottomParts.add(uFloor, uWallF, uWallB);
+    // 顶部前后两只带垂直圆孔的挂耳 (直接搭在铜横梁上方，铜销从下穿过折弯压紧!)
+    [zMotor - 0.095, zMotor + 0.095].forEach(zm => {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.022, 0.042), breadboardMat);
+      ear.position.set(sign * 0.28, yBot + 0.016, zm);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.007, 8, 16), breadboardMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(sign * 0.28, yBot + 0.020, zm);
+      tagPartObj(ear, 'motor'); tagPartObj(ring, 'motor');
+      grpBottomParts.add(ear, ring);
+    });
+  });
+
+  robotGroup.add(grpBottomParts);
+  layerConfigs.push({ grp: grpBottomParts, basePos: [0, 0, 0], expOffset: [0, 0.28, 0], type: 'parts', partKey: 'bottom' });
+
+  // =========================================================================
+  // 层 3: 4 根层间支撑立柱 B1~B4 (净高 32mm)
+  // =========================================================================
+  grpPillars = new THREE.Group();
+  cBot.forEach(c => {
+    addWireSegment(grpPillars, [c[0], yBot, c[2]], [c[0], yMid, c[2]], brassMat);
+    addSolderJoint(grpPillars, [c[0], yMid, c[2]]);
+  });
+  robotGroup.add(grpPillars);
+  layerConfigs.push({ grp: grpPillars, basePos: [0, 0, 0], expOffset: [0, 0.62, 0], type: 'frame', partKey: 'pillars' });
+
+  // =========================================================================
+  // 层 4: 中层铜丝主框 A2 (105×85mm) + 横撑 E1/E2 + 88×60mm 绝缘塑料垫片
+  // =========================================================================
+  grpMidFrame = new THREE.Group();
+  const cMid = [[-hx, yMid, hz], [hx, yMid, hz], [hx, yMid, -hz], [-hx, yMid, -hz]];
+  for (let i = 0; i < 4; i++) {
+    addWireSegment(grpMidFrame, cMid[i], cMid[(i + 1) % 4], brassMat);
+  }
+  // E1 / E2 横撑
+  [-0.22, 0.22].forEach(z => {
+    addWireSegment(grpMidFrame, [-hx, yMid, z], [hx, yMid, z], brassBraceMat);
+    addSolderJoint(grpMidFrame, [-hx, yMid, z]);
+    addSolderJoint(grpMidFrame, [hx, yMid, z]);
+  });
+  // 80×88mm 满幅绝缘塑料底板 + 3M泡棉层 (稳稳托住左5V轨、S3、紫功放、右3.3V轨与蓝板PCA9685，零悬空!)
+  const insPlate = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.018, 0.88), insulateMat);
+  insPlate.position.set(0, yMid + 0.016, -0.04);
+  grpMidFrame.add(insPlate);
+  robotGroup.add(grpMidFrame);
+  layerConfigs.push({ grp: grpMidFrame, basePos: [0, 0, 0], expOffset: [0, 0.96, 0], type: 'frame', partKey: 'mid' });
+
+  // =========================================================================
+  // 层 5: 中层主控电子 (400孔面包板 82×55mm + ESP32-S3 + DRV8833 + 1000µF电容)
+  // =========================================================================
+  grpMidParts = new THREE.Group();
+  // 拆下的迷你电源轨 #1: 5V / GND 动力母线条 (9×82mm, 位于中层最左侧 x = -0.34)
+  const rail5vMat = new THREE.MeshStandardMaterial({ map: makeSlimRailTexture(true), roughness: 0.55 });
+  const rail5v = new THREE.Mesh(
+    new THREE.BoxGeometry(0.095, 0.085, 0.82),
+    [breadboardMat, breadboardMat, rail5vMat, breadboardMat, breadboardMat, breadboardMat]
+  );
+  rail5v.position.set(-0.34, yMid + 0.065, -0.05);
+  registerClickable(rail5v, 'breadboard');
+  grpMidParts.add(rail5v);
+
+  // 1000µF 电解电容直接插在 5V/GND 迷你电源轨上 (免焊、最稳!)
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.12, 20), capMat);
+  cap.position.set(-0.34, yMid + 0.19, 0.24);
+  const capTop = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.008, 20), motorMat);
+  capTop.position.set(-0.34, yMid + 0.252, 0.24);
+  const capNeg = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.115, 0.012), breadboardMat);
+  capNeg.position.set(-0.305, yMid + 0.19, 0.24);
+  const capLegPos = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.04, 8), motorMat);
+  capLegPos.position.set(-0.365, yMid + 0.125, 0.24);
+  const capLegNeg = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.04, 8), motorMat);
+  capLegNeg.position.set(-0.315, yMid + 0.125, 0.24);
+  registerClickable(cap, 'cap');
+  tagPartObj(capTop, 'cap'); tagPartObj(capNeg, 'cap'); tagPartObj(capLegPos, 'cap'); tagPartObj(capLegNeg, 'cap');
+  grpMidParts.add(cap, capTop, capNeg, capLegPos, capLegNeg);
+
+  // 实拍 ESP32-S3-N16R8 独立平放 (26×63mm, 针脚朝上, 左右 44 根针脚 100% 全部敞开直插母头!)
+  const s3TopMat = new THREE.MeshStandardMaterial({ map: makeS3TopTexture(), roughness: 0.4 });
+  const s3 = new THREE.Mesh(
+    new THREE.BoxGeometry(0.26, 0.04, 0.625),
+    [pcbDarkMat, pcbDarkMat, s3TopMat, pcbDarkMat, pcbDarkMat, pcbDarkMat]
+  );
+  s3.position.set(-0.14, yMid + 0.045, -0.14);
+  registerClickable(s3, 's3');
+  const rfShield = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, 0.21), motorMat);
+  rfShield.position.set(-0.14, yMid + 0.082, -0.32);
+  tagPartObj(rfShield, 's3');
+  // 实拍 ESP32-S3 左右两排裸露银色公排针 (针脚朝上，全部直插杜邦母头!)
+  addMaleHeaderRow(grpMidParts, [-0.255, yMid + 0.075, -0.435], 22, 'z', 0.0278, 's3');
+  addMaleHeaderRow(grpMidParts, [-0.025, yMid + 0.075, -0.435], 22, 'z', 0.0278, 's3');
+  grpMidParts.add(s3, rfShield);
+
+  // 实拍紫色 MAX98357A 功放 (平放于 ESP32 正前方空位 z = +0.28!)
+  const midAmp = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.032, 0.17), new THREE.MeshStandardMaterial({ color: 0x6b21a8, roughness: 0.4 }));
+  midAmp.position.set(-0.14, yMid + 0.042, 0.28);
+  const midAmpJst = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 0.05), breadboardMat);
+  midAmpJst.position.set(-0.05, yMid + 0.065, 0.28);
+  registerClickable(midAmp, 'spk');
+  tagPartObj(midAmpJst, 'spk');
+  addMaleHeaderRow(grpMidParts, [-0.21, yMid + 0.068, 0.21], 6, 'z', 0.024, 'spk');
+  grpMidParts.add(midAmp, midAmpJst);
+
+  // 拆下的迷你电源轨 #2: 3.3V / GND 逻辑母线条 (9×82mm, 位于中层中右 x = +0.06)
+  const rail3vMat = new THREE.MeshStandardMaterial({ map: makeSlimRailTexture(false), roughness: 0.55 });
+  const rail3v = new THREE.Mesh(
+    new THREE.BoxGeometry(0.095, 0.085, 0.82),
+    [breadboardMat, breadboardMat, rail3vMat, breadboardMat, breadboardMat, breadboardMat]
+  );
+  rail3v.position.set(0.06, yMid + 0.065, -0.05);
+  registerClickable(rail3v, 'breadboard');
+  grpMidParts.add(rail3v);
+
+  // 实拍蓝色 PCA9685 (24×62mm, 位于中层右侧 x = +0.26, 短边-Z横出6针, 左长边4组黄红黑16路, 右长边绿端子+大电容!)
+  const pcaTopMat = new THREE.MeshStandardMaterial({ map: makePcaTopTexture(), roughness: 0.36 });
+  const pcaBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.032, 0.62),
+    [pcbBlueMat, pcbBlueMat, pcaTopMat, pcbBlueMat, pcbBlueMat, pcbBlueMat]
+  );
+  pcaBoard.position.set(0.26, yMid + 0.042, -0.05);
+  registerClickable(pcaBoard, 'pca9685');
+  // 右长边绿色 2Pin 电源端子 + 板载黑色圆电容
+  const pcaTerm = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.068, 0.095), new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.5 }));
+  pcaTerm.position.set(0.34, yMid + 0.095, -0.05);
+  const pcaCap = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.075, 16), holderMat);
+  pcaCap.position.set(0.33, yMid + 0.10, -0.20);
+  const pcaCapTop = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.006, 16), motorMat);
+  pcaCapTop.position.set(0.33, yMid + 0.14, -0.20);
+  tagPartObj(pcaTerm, 'pca9685'); tagPartObj(pcaCap, 'pca9685'); tagPartObj(pcaCapTop, 'pca9685');
+
+  // 顶部短边 (-Z 端, z = -0.36) 横向伸出的 6 根银色控制公针 (V+/VCC/SDA/SCL/OE/GND, 沿 -Z 方向水平伸出!)
+  const pcaCtrlGrp = new THREE.Group();
+  const pcaCtrlBase = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.022, 0.022), holderMat);
+  pcaCtrlBase.position.set(0.26, yMid + 0.082, -0.35);
+  pcaCtrlGrp.add(pcaCtrlBase);
+  for (let i = 0; i < 6; i++) {
+    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.0038, 0.0038, 0.065, 6), motorMat);
+    pin.rotation.x = Math.PI / 2;
+    pin.position.set(0.18 + i * 0.032, yMid + 0.082, -0.39);
+    pcaCtrlGrp.add(pin);
+  }
+  tagPartObj(pcaCtrlGrp, 'pca9685');
+
+  // 左长边 (-X 端) 4 组 × 4 路 竖立彩色排针底座 (黑GND/红V+/黄PWM) + 顶部银色公针!
+  const pcaPwmGrp = new THREE.Group();
+  const yMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.45 });
+  const rMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
+  for (let g = 0; g < 4; g++) {
+    const zStart = -0.27 + g * 0.128;
+    const blkB = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.024, 0.102), holderMat);
+    blkB.position.set(0.16, yMid + 0.082, zStart + 0.042);
+    const redB = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.024, 0.102), rMat);
+    redB.position.set(0.18, yMid + 0.082, zStart + 0.042);
+    const yelB = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.024, 0.102), yMat);
+    yelB.position.set(0.20, yMid + 0.082, zStart + 0.042);
+    pcaPwmGrp.add(blkB, redB, yelB);
+    for (let k = 0; k < 4; k++) {
+      const pz = zStart + k * 0.027;
+      [0.16, 0.18, 0.20].forEach(px => {
+        const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.052, 6), motorMat);
+        sp.position.set(px, yMid + 0.108, pz);
+        pcaPwmGrp.add(sp);
+      });
+    }
+  }
+  tagPartObj(pcaPwmGrp, 'pca9685');
+  grpMidParts.add(pcaBoard, pcaTerm, pcaCap, pcaCapTop, pcaCtrlGrp, pcaPwmGrp);
+
+  robotGroup.add(grpMidParts);
+  layerConfigs.push({ grp: grpMidParts, basePos: [0, 0, 0], expOffset: [0, 1.32, 0], type: 'parts', partKey: 'mid' });
+
+  // =========================================================================
+  // 层 6: 头部微仰 15° 倒 U 门框 F1 (68×58mm) + 左右斜拉加强筋 F2/F3 (55mm)
+  // =========================================================================
+  grpHeadFrame = new THREE.Group();
+  const zHeadBase = 0.42; // 焊在中框前端
+  const tiltRad = -15 * Math.PI / 180; // 负值使顶部向后(-Z)偏，正面朝斜上方仰视15°!
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, yMid, zHeadBase);
+  headPivot.rotation.x = tiltRad;
+
+  const hw = 0.34, hh = 0.58; // 宽 68mm, 高 58mm
+  // F1 倒U门框 (左立柱 -> 顶梁 -> 右立柱)
+  addWireSegment(headPivot, [-hw, 0, 0], [-hw, hh, 0], brassMat);
+  addWireSegment(headPivot, [-hw, hh, 0], [hw, hh, 0], brassMat);
+  addWireSegment(headPivot, [hw, hh, 0], [hw, 0, 0], brassMat);
+  addSolderJoint(headPivot, [-hw, hh, 0]);
+  addSolderJoint(headPivot, [hw, hh, 0]);
+
+  // 屏幕上下固定横梁 H1(距底8mm) / H2(距底36mm) (与F1同平面z=0，两端焊死在F1左右立柱!)
+  addWireSegment(headPivot, [-hw, 0.08, 0], [hw, 0.08, 0], brassBraceMat, 0.0075);
+  addWireSegment(headPivot, [-hw, 0.36, 0], [hw, 0.36, 0], brassBraceMat, 0.0075);
+  addSolderJoint(headPivot, [-hw, 0.08, 0]); addSolderJoint(headPivot, [hw, 0.08, 0]);
+  addSolderJoint(headPivot, [-hw, 0.36, 0]); addSolderJoint(headPivot, [hw, 0.36, 0]);
+
+  // 屏幕背部竖向加强筋 H3/H4 (x=±14mm，从底梁E3直连H1/H2，贴3M泡棉托死屏幕背部!)
+  [-0.14, 0.14].forEach(sx => {
+    addWireSegment(headPivot, [sx, 0, 0], [sx, 0.36, 0], brassBraceMat, 0.007);
+    addSolderJoint(headPivot, [sx, 0, 0]);
+    addSolderJoint(headPivot, [sx, 0.08, 0]);
+    addSolderJoint(headPivot, [sx, 0.36, 0]);
+  });
+
+  // 左耳黑圆麦 & 右耳黑喇叭 侧挂固定短横撑 + 焊点
+  addWireSegment(headPivot, [-hw, 0.30, 0], [-hw - 0.025, 0.30, 0], brassBraceMat, 0.007);
+  addSolderJoint(headPivot, [-hw, 0.30, 0]);
+  addWireSegment(headPivot, [hw, 0.22, 0], [hw + 0.045, 0.22, 0], brassBraceMat, 0.007);
+  addWireSegment(headPivot, [hw, 0.34, 0], [hw + 0.045, 0.34, 0], brassBraceMat, 0.007);
+  addSolderJoint(headPivot, [hw, 0.22, 0]);
+  addSolderJoint(headPivot, [hw, 0.34, 0]);
+
+  addSolderJoint(headPivot, [-hw, 0, 0]);
+  addSolderJoint(headPivot, [hw, 0, 0]);
+  grpHeadFrame.add(headPivot);
+
+  // 脸部底座横梁 E3 (z = zHeadBase = 42mm): 横穿中框 A2 左右两边，让 F1 两个底脚实打实焊在铜梁上!
+  addWireSegment(grpHeadFrame, [-hx, yMid, zHeadBase], [hx, yMid, zHeadBase], brassMat, 0.008);
+  addSolderJoint(grpHeadFrame, [-hx, yMid, zHeadBase]);
+  addSolderJoint(grpHeadFrame, [hx, yMid, zHeadBase]);
+  // F4 / F5 前伸固定脚 (从 F1 底脚向前直连中框 A2 前缘 z=hz，防止脸部前后倾倒!)
+  [-hw, hw].forEach(fx => {
+    addWireSegment(grpHeadFrame, [fx, yMid, zHeadBase], [fx, yMid, hz], brassBraceMat, 0.0075);
+    addSolderJoint(grpHeadFrame, [fx, yMid, hz]);
+  });
+
+  // 左右斜拉加强筋 F2 / F3 (从头框中部斜焊到中框两侧边，构成三角形)
+  const midH = 0.38;
+  const topY = yMid + midH * Math.cos(-tiltRad);
+  const topZ = zHeadBase - midH * Math.sin(-tiltRad);
+  [-1, 1].forEach(sign => {
+    addWireSegment(grpHeadFrame, [sign * hw, topY, topZ], [sign * hx, yMid, 0.02], brassBraceMat, 0.0075);
+    addSolderJoint(grpHeadFrame, [sign * hw, topY, topZ]);
+    addSolderJoint(grpHeadFrame, [sign * hx, yMid, 0.02]);
+  });
+
+  robotGroup.add(grpHeadFrame);
+  layerConfigs.push({ grp: grpHeadFrame, basePos: [0, 0, 0], expOffset: [0, 1.72, 0.16], type: 'frame', partKey: 'head' });
+
+  // =========================================================================
+  // 层 7: 头部视听模组 (1.69" IPS 屏 + XIAO 视觉 + ToF + TTP223 + 左麦 + 右喇叭)
+  // =========================================================================
+  grpHeadParts = new THREE.Group();
+  const headPartsPivot = new THREE.Group();
+  headPartsPivot.position.set(0, yMid, zHeadBase);
+  headPartsPivot.rotation.x = tiltRad;
+
+  // ST7789 1.69" IPS 屏幕 (30×39mm)
+  const scrPcb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.40, 0.028), pcbBlueMat);
+  scrPcb.position.set(0, 0.22, 0.015);
+  createFaceTexture('idle');
+  faceMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(faceCanvas) });
+  const scrDisplay = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.34), faceMat);
+  scrDisplay.position.set(0, 0.22, 0.032);
+
+  // 实拍黑色圆形 INMP441 麦克风 (照片 6 右侧圆形黑板, 装于左侧)
+  const mic = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.024, 24), pcbDarkMat);
+  mic.rotation.z = Math.PI / 2;
+  mic.position.set(-hw - 0.025, 0.30, 0);
+  const micHole = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.028, 12), brassMat);
+  micHole.rotation.z = Math.PI / 2;
+  micHole.position.set(-hw - 0.025, 0.30, 0);
+
+  // (紫板 MAX98357A 已按实拍精准落位在中层面包板 1~8 行空位!)
+
+  // 实拍黑色矩形腔体喇叭 (照片 4，带椭圆振膜与四角螺丝孔，挂于右侧)
+  const spk = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.40, 0.19), new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55 }));
+  spk.position.set(hw + 0.06, 0.28, 0);
+  const spkCone = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.05, 0.02, 20), new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.3 }));
+  spkCone.rotation.z = Math.PI / 2;
+  spkCone.position.set(hw + 0.105, 0.28, 0);
+
+  // 保留 irWave 占位防止切换动作模式报错
+  irWave = new THREE.Mesh(new THREE.SphereGeometry(0.001), new THREE.MeshBasicMaterial({ visible: false }));
+
+  registerClickable(scrPcb, 'screen');
+  registerClickable(scrDisplay, 'screen');
+  registerClickable(mic, 'mic');
+  registerClickable(spk, 'spk');
+  tagPartObj(micHole, 'mic'); tagPartObj(spkCone, 'spk');
+  headPartsPivot.add(scrPcb, scrDisplay, mic, micHole, spk, spkCone, irWave);
+  grpHeadParts.add(headPartsPivot);
+  robotGroup.add(grpHeadParts);
+  layerConfigs.push({ grp: grpHeadParts, basePos: [0, 0, 0], expOffset: [0, 2.08, 0.36], type: 'parts', partKey: 'head' });
+
+  // =========================================================================
+  // 3D 实时工程尺寸标尺组 (grpDims) — 含底盘、层高、脸部框架与横梁全尺寸
+  // =========================================================================
+  grpDims = new THREE.Group();
+  const topY_F1 = yMid + hh * Math.cos(-tiltRad);
+  const topZ_F1 = zHeadBase - hh * Math.sin(-tiltRad);
+
+  // 1. 底盘/中框总宽 W = 85 mm & 总长 L = 105 mm
+  addDimensionLine(grpDims, [-hx, 0.03, hz + 0.16], [hx, 0.03, hz + 0.16], '总宽 W = 85 mm (A1/A2)', 0x0284c7, [0, 0.05, 0.02]);
+  addDimensionLine(grpDims, [-hx - 0.20, 0.03, -hz], [-hx - 0.20, 0.03, hz], '总长 L = 105 mm (A1/A2)', 0x0284c7, [-0.10, 0.05, 0]);
+
+  // 2. 底盘离地净高 16 mm & 层间立柱净高 36 mm
+  addDimensionLine(grpDims, [hx + 0.12, 0, hz], [hx + 0.12, yBot, hz], '离地 16 mm', 0x64748b, [0.11, 0, 0], 'rgba(15,23,42,0.88)', '#cbd5e1', '#94a3b8');
+  addDimensionLine(grpDims, [hx + 0.16, yBot, hz], [hx + 0.16, yMid, hz], '立柱净高 36 mm (B1~B4)', 0xd97706, [0.17, 0, 0], 'rgba(120,53,15,0.9)', '#fde68a', '#f59e0b');
+
+  // 3. 电池槽宽 24 mm (C1/C2)
+  addDimensionLine(grpDims, [-0.12, yBot, -hz - 0.10], [0.12, yBot, -hz - 0.10], '电池槽 24 mm (C1/C2)', 0x3b82f6, [0, 0.06, -0.04], 'rgba(30,58,138,0.9)', '#bfdbfe', '#60a5fa');
+
+  // 4. 中框 E1/E2 横撑间距 44 mm (右侧)
+  addDimensionLine(grpDims, [hx + 0.08, yMid, -0.22], [hx + 0.08, yMid, 0.22], 'E1~E2 间距 44 mm', 0xf59e0b, [0.14, 0.04, 0], 'rgba(120,53,15,0.88)', '#fde68a', '#f59e0b');
+
+  // 5. 脸部面罩框 F1 宽 68 mm & 高 58 mm (后仰 15°)
+  addDimensionLine(grpDims, [-hw, topY_F1 + 0.08, topZ_F1], [hw, topY_F1 + 0.08, topZ_F1], '脸框宽 68 mm (F1)', 0x0891b2, [0, 0.06, 0], 'rgba(8,51,68,0.92)', '#67e8f9', '#22d3ee');
+  addDimensionLine(grpDims, [hw + 0.12, yMid, zHeadBase], [hw + 0.12, topY_F1, topZ_F1], '脸框高 58 mm (后仰15°)', 0x0891b2, [0.17, 0, 0], 'rgba(8,51,68,0.92)', '#67e8f9', '#22d3ee');
+
+  // 6. 屏幕横梁 H1(8mm) / H2(36mm) & 底座 E3 距前缘 10.5mm & 斜拉筋 F2/F3≈54mm
+  const h2Y = yMid + 0.36 * Math.cos(-tiltRad);
+  const h2Z = zHeadBase - 0.36 * Math.sin(-tiltRad);
+  addDimensionLine(grpDims, [-hw - 0.14, yMid, zHeadBase], [-hw - 0.14, h2Y, h2Z], 'H1=8 / H2=36 mm', 0x06b6d4, [-0.15, 0.02, 0], 'rgba(8,51,68,0.9)', '#a5f3fc', '#22d3ee');
+  addDimensionLine(grpDims, [hw, yMid + 0.03, zHeadBase], [hw, yMid + 0.03, hz], 'E3距前 10.5mm', 0xf59e0b, [0.14, 0.04, 0.02], 'rgba(120,53,15,0.9)', '#fde68a', '#f59e0b');
+  addDimensionLine(grpDims, [-hw, topY, topZ], [-hx, yMid, 0.02], '斜拉筋 F2/F3 ≈ 54mm', 0xfbbf24, [-0.16, 0.05, 0], 'rgba(120,53,15,0.88)', '#fef3c7', '#fbbf24');
+
+  // 7. 整机总高标尺 ≈ 108 mm
+  addDimensionLine(grpDims, [hx + 0.36, 0, -hz], [hx + 0.36, topY_F1, -hz], '整机总高 ≈ 108 mm', 0x059669, [0.17, 0, 0], 'rgba(6,78,59,0.9)', '#6ee7b7', '#10b981');
+
+  robotGroup.add(grpDims);
+
+  // =========================================================================
+  // 动态 3D 电气连线系统 (grpWires) — 随爆炸滑块实时拉伸跟随，带真实线径与色标
+  // =========================================================================
+  grpWires = new THREE.Group();
+  const wireUnitGeo = new THREE.CylinderGeometry(0.0052, 0.0052, 1.0, 6);
+  const upVec = new THREE.Vector3(0, 1, 0);
+
+  // 定义每根 3D 线缆的起点组、起点局部坐标、终点组、终点局部坐标、中段弧度偏移、颜色与爆炸标签
+  const wireSpecs = [
+    // ==================== 1. 🔴 5V 主动力 & 电源分配 (独立逐根) ====================
+    { chips: ['battery', 'ip5306'], endA: 'S', endB: 'S', from: grpBottomParts, p1: [-0.04, yBot + 0.14, 0.25], to: grpBottomParts, p2: [-0.17, yBot + 0.06, 0.35], bow: [-0.04, 0.06, 0], color: 0xef4444, label: '【已焊】18650红线(+) ➔ 升压板 B+' },
+    { chips: ['ip5306', 'breadboard'], endA: 'S', endB: 'M', from: grpBottomParts, p1: [-0.17, yBot + 0.06, 0.40], to: grpMidParts, p2: [-0.365, yMid + 0.11, 0.32], bow: [-0.12, 0.06, 0.08], color: 0xef4444, label: '【焊➔公】升压5V+ ➔ 总开关 ➔ 左条5V轨(公)' },
+    { chips: ['breadboard', 'cap'], endA: 'S', endB: 'M', from: grpMidParts, p1: [-0.365, yMid + 0.14, 0.24], to: grpMidParts, p2: [-0.365, yMid + 0.11, 0.24], bow: [-0.03, 0.03, 0], color: 0xef4444, label: '【直插】1000µF正(+)长脚 ➔ 左条5V红孔' },
+    { chips: ['breadboard', 'drv8833'], endA: 'M', endB: 'F', from: grpMidParts, p1: [-0.365, yMid + 0.11, 0.18], to: grpBottomParts, p2: [0.325, yBot + 0.10, 0.260], bow: [-0.02, 0.06, 0.14], color: 0xef4444, label: '【公对母】左条5V(公) ➔ 红板 VM(右1针)' },
+    { chips: ['breadboard', 's3'], endA: 'M', endB: 'F', from: grpMidParts, p1: [-0.365, yMid + 0.11, 0.121], to: grpMidParts, p2: [-0.255, yMid + 0.12, 0.121], bow: [0, 0.07, 0], color: 0xef4444, label: '【公对母】左条5V(公)➔1N5819➔S3 5V(左21针)' },
+    { chips: ['breadboard', 'spk'], endA: 'M', endB: 'F', from: grpMidParts, p1: [-0.365, yMid + 0.11, 0.28], to: grpMidParts, p2: [-0.21, yMid + 0.11, 0.33], bow: [0, 0.06, 0.04], color: 0xef4444, label: '【公对母】左条5V(公) ➔ 紫功放 VIN' },
+
+    // ==================== 2. 🔵 GND 全局共地 (独立逐根) ====================
+    { chips: ['battery', 'ip5306'], endA: 'S', endB: 'S', from: grpBottomParts, p1: [0.04, yBot + 0.14, 0.25], to: grpBottomParts, p2: [-0.17, yBot + 0.06, 0.31], bow: [-0.06, 0.04, 0], color: 0x2563eb, label: '【已焊】18650黑线(-) ➔ 升压板 B-' },
+    { chips: ['ip5306', 'breadboard'], endA: 'S', endB: 'M', from: grpBottomParts, p1: [-0.17, yBot + 0.06, 0.44], to: grpMidParts, p2: [-0.315, yMid + 0.11, 0.32], bow: [-0.06, 0.04, 0.08], color: 0x2563eb, label: '【焊➔公】升压GND(-) ➔ 左条蓝轨GND(公)' },
+    { chips: ['breadboard', 'cap'], endA: 'S', endB: 'M', from: grpMidParts, p1: [-0.315, yMid + 0.14, 0.24], to: grpMidParts, p2: [-0.315, yMid + 0.11, 0.24], bow: [0.03, 0.03, 0], color: 0x2563eb, label: '【直插】1000µF负(-)灰条 ➔ 左条蓝孔' },
+    { chips: ['breadboard', 's3'], endA: 'M', endB: 'F', from: grpMidParts, p1: [-0.315, yMid + 0.11, 0.149], to: grpMidParts, p2: [-0.255, yMid + 0.12, 0.149], bow: [0, 0.06, 0], color: 0x2563eb, label: '【公对母】左条蓝轨(公) ➔ S3 GND(左22针)' },
+    { chips: ['breadboard', 'spk'], endA: 'M', endB: 'F', from: grpMidParts, p1: [-0.315, yMid + 0.11, 0.30], to: grpMidParts, p2: [-0.21, yMid + 0.11, 0.306], bow: [0, 0.05, 0.02], color: 0x2563eb, label: '【公对母】左条蓝轨(公) ➔ 紫功放 GND/GAIN' },
+    { chips: ['breadboard'], endA: 'M', endB: 'M', from: grpMidParts, p1: [-0.315, yMid + 0.11, -0.38], to: grpMidParts, p2: [0.085, yMid + 0.11, -0.38], bow: [0, 0.10, -0.05], color: 0x2563eb, label: '【公对公】左条蓝轨 ➔ 右条蓝轨 (全车共地)' },
+    { chips: ['breadboard', 'drv8833'], endA: 'M', endB: 'F', from: grpMidParts, p1: [0.085, yMid + 0.11, 0.26], to: grpBottomParts, p2: [0.325, yBot + 0.10, 0.304], bow: [0.08, 0.04, 0.04], color: 0x2563eb, label: '【公对母】右条蓝轨(公) ➔ 红板 GND(右3针)' },
+    { chips: ['breadboard', 'pca9685'], endA: 'M', endB: 'F', from: grpMidParts, p1: [0.085, yMid + 0.11, -0.40], to: grpMidParts, p2: [0.340, yMid + 0.085, -0.40], bow: [0, 0.08, -0.06], color: 0x2563eb, label: '【公对母】右条蓝轨(公) ➔ 蓝板短边 GND(右1针)' },
+
+    // ==================== 3. 🟠 3.3V 安全母线 (独立逐根) ====================
+    { chips: ['s3', 'breadboard'], endA: 'F', endB: 'M', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.435], to: grpMidParts, p2: [0.035, yMid + 0.11, -0.42], bow: [0, 0.12, -0.04], color: 0xf97316, label: '【母对公】S3 3V3(左1针) ➔ 右条3.3V轨(公)' },
+    { chips: ['breadboard', 'drv8833'], endA: 'M', endB: 'F', from: grpMidParts, p1: [0.035, yMid + 0.11, 0.22], to: grpBottomParts, p2: [0.195, yBot + 0.10, 0.326], bow: [0.07, 0.05, 0.08], color: 0xf97316, label: '【公对母】右条3.3V(公) ➔ 红板 STBY(左4针必接!)' },
+    { chips: ['breadboard', 'pca9685'], endA: 'M', endB: 'F', from: grpMidParts, p1: [0.035, yMid + 0.11, -0.36], to: grpMidParts, p2: [0.212, yMid + 0.085, -0.40], bow: [0, 0.07, -0.05], color: 0xf97316, label: '【公对母】右条3.3V(公) ➔ 蓝板短边 VCC(左2针)' },
+    { chips: ['breadboard', 'screen'], endA: 'M', endB: 'F', from: grpMidParts, p1: [0.035, yMid + 0.11, 0.12], to: grpHeadParts, p2: [0.04, yMid + 0.16, zHeadBase - 0.04], bow: [0.04, 0.07, 0.08], color: 0xf97316, label: '【公对母】右条3.3V(公) ➔ 1.69"屏 VCC/BLK' },
+    { chips: ['breadboard', 'mic'], endA: 'M', endB: 'F', from: grpMidParts, p1: [0.035, yMid + 0.11, -0.26], to: grpHeadParts, p2: [-hw - 0.025, yMid + 0.24, zHeadBase - 0.06], bow: [-0.14, 0.14, 0.08], color: 0xf97316, label: '【公对母】右条3.3V(公) ➔ 黑圆麦 VDD' },
+
+    // ==================== 4. 🟢 I2C 总线 (S3 ➔ 蓝板短边 SDA/SCL 独立2根) ====================
+    { chips: ['s3', 'pca9685'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.025, yMid + 0.12, -0.352], to: grpMidParts, p2: [0.244, yMid + 0.085, -0.40], bow: [0.02, 0.10, -0.07], color: 0x10b981, label: '【母对母】S3 GPIO 1(右4针) ➔ 蓝板短边 SDA(左3针)' },
+    { chips: ['s3', 'pca9685'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.025, yMid + 0.12, -0.324], to: grpMidParts, p2: [0.276, yMid + 0.085, -0.40], bow: [0.04, 0.13, -0.09], color: 0x059669, label: '【母对母】S3 GPIO 2(右5针) ➔ 蓝板短边 SCL(左4针)' },
+
+    // ==================== 5. 🟢 PWM 4路控制 (蓝板黄针 CH0~3 ➔ 红板 AIN/BIN 独立4根) ====================
+    { chips: ['pca9685', 'drv8833'], endA: 'F', endB: 'F', from: grpMidParts, p1: [0.20, yMid + 0.125, -0.270], to: grpBottomParts, p2: [0.195, yBot + 0.10, 0.304], bow: [0.03, 0.10, 0.08], color: 0x22c55e, label: '【母对母】蓝板黄针 CH0 ➔ 红板 AIN1(左3针)' },
+    { chips: ['pca9685', 'drv8833'], endA: 'F', endB: 'F', from: grpMidParts, p1: [0.20, yMid + 0.125, -0.243], to: grpBottomParts, p2: [0.195, yBot + 0.10, 0.282], bow: [0.06, 0.12, 0.06], color: 0x10b981, label: '【母对母】蓝板黄针 CH1 ➔ 红板 AIN2(左2针)' },
+    { chips: ['pca9685', 'drv8833'], endA: 'F', endB: 'F', from: grpMidParts, p1: [0.20, yMid + 0.125, -0.216], to: grpBottomParts, p2: [0.195, yBot + 0.10, 0.348], bow: [0.09, 0.08, 0.12], color: 0x14b8a6, label: '【母对母】蓝板黄针 CH2 ➔ 红板 BIN1(左5针)' },
+    { chips: ['pca9685', 'drv8833'], endA: 'F', endB: 'F', from: grpMidParts, p1: [0.20, yMid + 0.125, -0.189], to: grpBottomParts, p2: [0.195, yBot + 0.10, 0.370], bow: [0.12, 0.06, 0.15], color: 0x06b6d4, label: '【母对母】蓝板黄针 CH3 ➔ 红板 BIN2(左6针)' },
+
+    // ==================== 6. 🟡 双 N20 电机动力线 (红板右排 ➔ 电机尾端独立4根) ====================
+    { chips: ['drv8833', 'motor'], endA: 'F', endB: 'S', from: grpBottomParts, p1: [0.325, yBot + 0.10, 0.326], to: grpBottomParts, p2: [-0.24, yBot + 0.09, zMotor - 0.03], bow: [0.02, 0.10, 0.06], color: 0xeab308, label: '【母➔焊】红板 AO1(右4针) ➔ 左N20 铜片1' },
+    { chips: ['drv8833', 'motor'], endA: 'F', endB: 'S', from: grpBottomParts, p1: [0.325, yBot + 0.10, 0.348], to: grpBottomParts, p2: [-0.24, yBot + 0.09, zMotor + 0.03], bow: [0.00, 0.12, 0.10], color: 0xfacc15, label: '【母➔焊】红板 AO2(右5针) ➔ 左N20 铜片2' },
+    { chips: ['drv8833', 'motor'], endA: 'F', endB: 'S', from: grpBottomParts, p1: [0.325, yBot + 0.10, 0.370], to: grpBottomParts, p2: [0.24, yBot + 0.09, zMotor - 0.03], bow: [0.10, 0.07, 0.04], color: 0xeab308, label: '【母➔焊】红板 BO2(右6针) ➔ 右N20 铜片1' },
+    { chips: ['drv8833', 'motor'], endA: 'F', endB: 'S', from: grpBottomParts, p1: [0.325, yBot + 0.10, 0.392], to: grpBottomParts, p2: [0.24, yBot + 0.09, zMotor + 0.03], bow: [0.13, 0.09, 0.06], color: 0xfacc15, label: '【母➔焊】红板 BO1(右7针) ➔ 右N20 铜片2' },
+
+    // ==================== 7. 🩵 1.69" ST7789 屏幕 SPI (独立5根) ====================
+    { chips: ['s3', 'screen'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.018], to: grpHeadParts, p2: [-0.08, yMid + 0.18, zHeadBase - 0.04], bow: [-0.14, 0.08, 0.10], color: 0x06b6d4, label: '【母对母】S3 G10(左16针) ➔ 屏幕 CS' },
+    { chips: ['s3', 'screen'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, 0.010], to: grpHeadParts, p2: [-0.05, yMid + 0.18, zHeadBase - 0.04], bow: [-0.16, 0.10, 0.11], color: 0x0ea5e9, label: '【母对母】S3 G11(左17针) ➔ 屏幕 SDA' },
+    { chips: ['s3', 'screen'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, 0.038], to: grpHeadParts, p2: [-0.02, yMid + 0.18, zHeadBase - 0.04], bow: [-0.18, 0.12, 0.12], color: 0x38bdf8, label: '【母对母】S3 G12(左18针) ➔ 屏幕 SCL' },
+    { chips: ['s3', 'screen'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, 0.065], to: grpHeadParts, p2: [0.01, yMid + 0.18, zHeadBase - 0.04], bow: [-0.20, 0.14, 0.13], color: 0x22d3ee, label: '【母对母】S3 G13(左19针) ➔ 屏幕 DC' },
+    { chips: ['s3', 'screen'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, 0.093], to: grpHeadParts, p2: [0.04, yMid + 0.18, zHeadBase - 0.04], bow: [-0.22, 0.16, 0.14], color: 0x67e8f9, label: '【母对母】S3 G14(左20针) ➔ 屏幕 RES' },
+
+    // ==================== 8. 🟣 黑圆麦 INMP441 I2S (独立3根) ====================
+    { chips: ['s3', 'mic'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.352], to: grpHeadParts, p2: [-hw - 0.025, yMid + 0.32, zHeadBase - 0.07], bow: [-0.22, 0.10, 0.06], color: 0xa855f7, label: '【母对母】S3 G4(左4针) ➔ 黑圆麦 SD' },
+    { chips: ['s3', 'mic'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.324], to: grpHeadParts, p2: [-hw - 0.025, yMid + 0.29, zHeadBase - 0.07], bow: [-0.25, 0.12, 0.08], color: 0x9333ea, label: '【母对母】S3 G5(左5针) ➔ 黑圆麦 SCK' },
+    { chips: ['s3', 'mic'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.296], to: grpHeadParts, p2: [-hw - 0.025, yMid + 0.26, zHeadBase - 0.07], bow: [-0.28, 0.14, 0.10], color: 0xc084fc, label: '【母对母】S3 G6(左6针) ➔ 黑圆麦 WS' },
+
+    // ==================== 9. 🟣 紫功放 MAX98357A I2S (独立3根) + 喇叭红黑2根 ====================
+    { chips: ['s3', 'spk'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.240], to: grpMidParts, p2: [-0.21, yMid + 0.11, 0.210], bow: [-0.05, 0.10, 0], color: 0xc026d3, label: '【母对母】S3 G15(左8针) ➔ 紫功放 DIN' },
+    { chips: ['s3', 'spk'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.213], to: grpMidParts, p2: [-0.21, yMid + 0.11, 0.234], bow: [-0.07, 0.12, 0], color: 0xd946ef, label: '【母对母】S3 G16(左9针) ➔ 紫功放 BCLK' },
+    { chips: ['s3', 'spk'], endA: 'F', endB: 'F', from: grpMidParts, p1: [-0.255, yMid + 0.12, -0.185], to: grpMidParts, p2: [-0.21, yMid + 0.11, 0.258], bow: [-0.09, 0.14, 0], color: 0xe879f9, label: '【母对母】S3 G17(左10针) ➔ 紫功放 LRC' },
+    { chips: ['spk'], endA: 'S', endB: 'S', from: grpMidParts, p1: [-0.05, yMid + 0.07, 0.27], to: grpHeadParts, p2: [hw + 0.06, yMid + 0.28, zHeadBase - 0.06], bow: [0.18, 0.08, 0.10], color: 0xef4444, label: '【白座直插】紫功放白座(+) ➔ 黑喇叭红线' },
+    { chips: ['spk'], endA: 'S', endB: 'S', from: grpMidParts, p1: [-0.05, yMid + 0.07, 0.29], to: grpHeadParts, p2: [hw + 0.06, yMid + 0.24, zHeadBase - 0.06], bow: [0.22, 0.06, 0.12], color: 0x1e293b, label: '【白座直插】紫功放白座(-) ➔ 黑喇叭黑线' }
+  ];
+
+  wireSpecs.forEach(spec => {
+    const mat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.38, metalness: 0.15, transparent: true, opacity: 1.0 });
+    const segs = [];
+    const segCount = 8;
+    for (let i = 0; i < segCount; i++) {
+      const m = new THREE.Mesh(wireUnitGeo, mat);
+      grpWires.add(m);
+      segs.push(m);
+    }
+    // 在每根线的起点/终点生成真实 3D 杜邦接头：'F'=黑塑料母头, 'M'=黑塑料+银针公头, 'S'=银色焊点
+    function makeConnectorMesh(type) {
+      const g = new THREE.Group();
+      if (type === 'F' || type === 'M') {
+        const housing = new THREE.Mesh(
+          new THREE.BoxGeometry(0.018, 0.036, 0.018),
+          new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 })
+        );
+        g.add(housing);
+        // 接头顶部一圈小色环标示母头(青) vs 公头(金)
+        const collar = new THREE.Mesh(
+          new THREE.BoxGeometry(0.020, 0.008, 0.020),
+          new THREE.MeshBasicMaterial({ color: type === 'F' ? 0x38bdf8 : 0xfbbf24 })
+        );
+        collar.position.y = 0.015;
+        g.add(collar);
+        if (type === 'M') {
+          const pin = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.0035, 0.0035, 0.028, 6),
+            new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.15, metalness: 0.95 })
+          );
+          pin.position.y = -0.026;
+          g.add(pin);
+        }
+      } else {
+        const bead = new THREE.Mesh(
+          new THREE.SphereGeometry(0.010, 8, 8),
+          new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.95 })
+        );
+        g.add(bead);
+      }
+      grpWires.add(g);
+      return g;
+    }
+    const capA = makeConnectorMesh(spec.endA || 'S');
+    const capB = makeConnectorMesh(spec.endB || 'S');
+
+    let tagSprite = null;
+    if (spec.label) {
+      const hex = '#' + spec.color.toString(16).padStart(6, '0');
+      tagSprite = makeTextSprite(spec.label, 'rgba(15,23,42,0.82)', '#f8fafc', hex, 0.17);
+      tagSprite.visible = false;
+      grpWires.add(tagSprite);
+    }
+    dynamicWires.push({
+      spec,
+      mat,
+      segs,
+      capA,
+      capB,
+      tagSprite,
+      vStart: new THREE.Vector3(),
+      vEnd: new THREE.Vector3(),
+      vMid: new THREE.Vector3(),
+      curve: new THREE.QuadraticBezierCurve3(new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
+    });
+  });
+
+  robotGroup.add(grpWires);
+  updateDynamicWires();
+
+
+  // 点击任意 3D 芯片弹出高清针脚与接口明细卡
+  const raycaster = new THREE.Raycaster();
+  const mouse = new THREE.Vector2();
+  let ptrDownPos = { x: 0, y: 0 };
+  renderer.domElement.addEventListener('pointerdown', e => { ptrDownPos = { x: e.clientX, y: e.clientY }; });
+  renderer.domElement.addEventListener('pointerup', e => {
+    if (Math.hypot(e.clientX - ptrDownPos.x, e.clientY - ptrDownPos.y) > 6) return; // 拖动旋转不误触
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(mouse, camera);
+    const hits = raycaster.intersectObjects(clickableMeshes, false);
+    if (hits.length > 0) {
+      selectChip(hits[0].object.userData.chipKey);
+    } else if (selectedChipKey) {
+      clearChipSelection();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+  // 为 1.69" IPS 屏幕增加真实微弱青色环境溢光
+  const scrGlow = new THREE.PointLight(0x22d3ee, 0.42, 1.4);
+  scrGlow.position.set(0, 0.22, 0.24);
+  headPartsPivot.add(scrGlow);
+
+  // 为整机所有实体部件开启真实投射与接收阴影 (跳过半透明/标注精灵)
+  robotGroup.traverse(obj => {
+    if (obj.isMesh && !obj.material.transparent) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
+  animate();
+}
+
+// 爆炸拆分控制
+function setExplode(val) {
+  targetExplode = Number(val) / 100;
+  document.getElementById('explodePct').textContent = val + '%';
+  const btn = document.getElementById('btnExplode');
+  if (targetExplode > 0.05) {
+    btn.textContent = '🧩 一键合体装配';
+    btn.classList.add('active');
+  } else {
+    btn.textContent = '💥 一键爆炸拆分';
+    btn.classList.remove('active');
+  }
+}
+
+function toggleExplode() {
+  const slider = document.getElementById('explodeSlider');
+  const nextVal = targetExplode > 0.1 ? 0 : 85;
+  slider.value = nextVal;
+  setExplode(nextVal);
+}
+
+function toggleWireOnly() {
+  wireOnly = !wireOnly;
+  const btn = document.getElementById('btnWireOnly');
+  btn.classList.toggle('active', wireOnly);
+  btn.textContent = wireOnly ? '🧩 恢复显示电路板' : '🏗️ 仅看纯铜骨架';
+  applyVisibility();
+}
+
+function updateDynamicWires() {
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const tmpDir = new THREE.Vector3();
+  const baseShowLabels = showWires && !wireOnly && (explodeFactor > 0.22);
+
+  dynamicWires.forEach((w, idx) => {
+    const s = w.spec;
+    const isSingleMode = (selectedWireIdx !== -1);
+    const isMatched = isSingleMode
+      ? (idx === selectedWireIdx)
+      : (!selectedChipKey || (s.chips && s.chips.includes(selectedChipKey)));
+    const radScale = isSingleMode
+      ? (isMatched ? 2.15 : 1.0)
+      : ((selectedChipKey && isMatched) ? 1.65 : 1.0);
+
+    // 单线模式或屏蔽干扰模式：只高亮目标线，其余线直接隐藏或淡化!
+    const hideOtherWire = (isSingleMode || (selectedChipKey && isolateDistractions)) && !isMatched;
+    w.segs.forEach(seg => { seg.visible = !hideOtherWire; });
+    if (w.capA) w.capA.visible = !hideOtherWire;
+    if (w.capB) w.capB.visible = !hideOtherWire;
+    w.mat.opacity = isMatched ? 1.0 : 0.08;
+    w.mat.emissive.setHex(((selectedChipKey || isSingleMode) && isMatched) ? s.color : 0x000000);
+    w.mat.emissiveIntensity = isSingleMode ? (isMatched ? 0.55 : 0) : ((selectedChipKey && isMatched) ? 0.35 : 0);
+
+    w.vStart.set(s.p1[0] + s.from.position.x, s.p1[1] + s.from.position.y, s.p1[2] + s.from.position.z);
+    w.vEnd.set(s.p2[0] + s.to.position.x, s.p2[1] + s.to.position.y, s.p2[2] + s.to.position.z);
+    w.vMid.copy(w.vStart).add(w.vEnd).multiplyScalar(0.5);
+    const bowScale = 0.65 + explodeFactor * 0.75;
+    w.vMid.x += s.bow[0] * bowScale;
+    w.vMid.y += s.bow[1] * bowScale;
+    w.vMid.z += s.bow[2] * bowScale;
+
+    w.curve.v0.copy(w.vStart);
+    w.curve.v1.copy(w.vMid);
+    w.curve.v2.copy(w.vEnd);
+
+    const pts = w.curve.getPoints(w.segs.length);
+    for (let i = 0; i < w.segs.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const dist = a.distanceTo(b);
+      const mesh = w.segs[i];
+      mesh.position.copy(a).add(b).multiplyScalar(0.5);
+      mesh.scale.set(radScale, Math.max(0.001, dist), radScale);
+      tmpDir.copy(b).sub(a).normalize();
+      mesh.quaternion.setFromUnitVectors(upVec, tmpDir);
+    }
+    if (w.capA) w.capA.position.copy(w.vStart);
+    if (w.capB) w.capB.position.copy(w.vEnd);
+    if (w.tagSprite) {
+      w.tagSprite.position.copy(pts[Math.floor(pts.length / 2)]);
+      w.tagSprite.position.y += 0.04;
+      // 点击某部件时，哪怕没爆炸也立刻浮现该部件的所有接线铭牌!
+      w.tagSprite.visible = showWireTags && (selectedChipKey ? (showWires && !wireOnly && isMatched) : baseShowLabels);
+    }
+  });
+}
+
+function toggleWires() {
+  showWires = !showWires;
+  document.getElementById('btnWires').classList.toggle('active', showWires);
+  const leg = document.getElementById('wireLegend');
+  if (leg) leg.style.display = showWires ? 'flex' : 'none';
+  if (grpWires) grpWires.visible = showWires && !wireOnly && (currentFocus === 'all');
+  updateDynamicWires();
+}
+
+function toggleWireTags() {
+  showWireTags = !showWireTags;
+  const btn = document.getElementById('btnWireTags');
+  if (btn) btn.textContent = showWireTags ? '🏷️ 线字:开' : '🏷️ 线字:关';
+  updateDynamicWires();
+}
+
+function toggleIsolateDistractions() {
+  isolateDistractions = !isolateDistractions;
+  const btn = document.getElementById('btnIsolateToggle');
+  if (btn) {
+    btn.textContent = isolateDistractions ? '🙈 屏蔽干扰：开' : '👁️ 屏蔽干扰：关';
+    btn.style.background = isolateDistractions ? '#059669' : '#475569';
+  }
+  applyVisibility();
+}
+
+function renderChipWireButtons(key) {
+  const box = document.getElementById('ciWireList');
+  if (!box) return;
+  let html = '<div style="font-size:10.5px; color:#94a3b8; margin-bottom:2px;">👆 点击下方任意一行，单独高亮那 1 根 3D 线：</div>';
+  dynamicWires.forEach((w, idx) => {
+    if (w.spec.chips && w.spec.chips.includes(key)) {
+      const hex = '#' + w.spec.color.toString(16).padStart(6, '0');
+      const isAct = (selectedWireIdx === idx);
+      const bg = isAct ? 'rgba(56,189,248,0.28)' : 'rgba(30,41,59,0.75)';
+      const bdr = isAct ? '1px solid #38bdf8' : '1px solid #334155';
+      const lbl = w.spec.label || ('连线 #' + (idx + 1));
+      html += `<div onclick="selectSingleWire(${idx})" style="cursor:pointer; padding:4px 7px; border-radius:6px; background:${bg}; border:${bdr}; color:#f8fafc; font-size:10.5px; display:flex; align-items:center; gap:6px; transition:all 0.15s;">
+        <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${hex}; flex-shrink:0;"></span>
+        <span style="flex:1;">${lbl}</span>
+      </div>`;
+    }
+  });
+  box.innerHTML = html;
+}
+
+function selectSingleWire(idx) {
+  selectedWireIdx = (selectedWireIdx === idx) ? -1 : idx;
+  if (selectedChipKey) renderChipWireButtons(selectedChipKey);
+  updateDynamicWires();
+}
+
+function selectChip(key) {
+  const info = CHIP_PORT_DATA[key];
+  if (!info) return;
+  selectedChipKey = key;
+  selectedWireIdx = -1;
+  if (wireOnly) {
+    wireOnly = false;
+    const wb = document.getElementById('btnWireOnly');
+    if (wb) { wb.classList.remove('active'); wb.textContent = '🏗️ 仅看纯铜骨架'; }
+  }
+  if (!showWires) {
+    showWires = true;
+    document.getElementById('btnWires').classList.add('active');
+  }
+  document.getElementById('ciTitle').textContent = info.title;
+  document.getElementById('ciBody').innerHTML = info.html;
+  renderChipWireButtons(key);
+  document.getElementById('chipInspector').style.display = 'block';
+  applyVisibility();
+  updateDynamicWires();
+}
+
+function clearChipSelection() {
+  selectedChipKey = null;
+  selectedWireIdx = -1;
+  document.getElementById('chipInspector').style.display = 'none';
+  applyVisibility();
+  updateDynamicWires();
+}
+
+function toggleDims() {
+  showDims = !showDims;
+  document.getElementById('btnDims').classList.toggle('active', showDims);
+  if (grpDims) grpDims.visible = showDims;
+}
+
+function focusPart(key, btn) {
+  currentFocus = key;
+  document.querySelectorAll('#partFocusGroup .btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  applyVisibility();
+}
+
+function applyVisibility() {
+  // 如果选中了某个部件且开启「屏蔽周边干扰」：只显示该部件 + 与它直接相连的部件 + 相关连线，彻底屏蔽骨架、尺寸线和无关零件!
+  if (selectedChipKey && isolateDistractions) {
+    const keepKeys = new Set([selectedChipKey]);
+    dynamicWires.forEach(w => {
+      if (w.spec.chips && w.spec.chips.includes(selectedChipKey)) {
+        w.spec.chips.forEach(k => keepKeys.add(k));
+      }
+    });
+    // 隐藏所有铜骨架层，只保留包含电子部件的层以便精准显隐子物体
+    layerConfigs.forEach(cfg => {
+      cfg.grp.visible = (cfg.type === 'parts');
+    });
+    // 若选中电池/升压板/面包板等需要搭铁，把底框保留显示还是隐藏？隐藏铜框最干净，聚焦芯片与连线！
+    taggedObjects.forEach(item => {
+      item.obj.visible = keepKeys.has(item.key);
+    });
+    if (grpDims) grpDims.visible = false;
+    if (grpWires) grpWires.visible = true;
+    return;
+  }
+
+  // 正常模式：恢复所有子物体可见，按层与模式控制
+  taggedObjects.forEach(item => { item.obj.visible = true; });
+  layerConfigs.forEach(cfg => {
+    const partMatch = (currentFocus === 'all') || (cfg.partKey === currentFocus);
+    const typeMatch = wireOnly ? (cfg.type === 'frame') : true;
+    cfg.grp.visible = partMatch && typeMatch;
+  });
+  if (grpDims) grpDims.visible = showDims;
+  if (grpWires) {
+    grpWires.visible = showWires && !wireOnly && (currentFocus === 'all');
+  }
+}
+
+function setMode(mode, btn) {
+  currentMode = mode;
+  document.querySelectorAll('#modeBtnGroup .btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  const map = { idle: '待机呼吸 (105×85×95mm)', patrol: '前后移动巡检', avoid: '防撞/防坠桌急刹', ir: '红外控空调模式' };
+  const ml = document.getElementById('modeLabel');
+  if (ml) ml.textContent = map[mode];
+  createFaceTexture(mode);
+  if (irWave) irWave.visible = (mode === 'ir');
+}
+
+function switchTab(idx, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById('tab' + idx).classList.add('active');
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  // 平滑插值爆炸拆分位置 + 动态拉伸 3D 连线
+  explodeFactor += (targetExplode - explodeFactor) * 0.12;
+  layerConfigs.forEach(cfg => {
+    cfg.grp.position.set(
+      cfg.basePos[0] + cfg.expOffset[0] * explodeFactor,
+      cfg.basePos[1] + cfg.expOffset[1] * explodeFactor,
+      cfg.basePos[2] + cfg.expOffset[2] * explodeFactor
+    );
+  });
+  if (grpWires && Math.abs(explodeFactor - lastWireExplode) > 0.0004) {
+    updateDynamicWires();
+    controls.target.y = 0.50 + explodeFactor * 0.78;
+    lastWireExplode = explodeFactor;
+  }
+
+  // 动作模拟 (仅在合体状态执行移动)
+  if (currentMode === 'patrol' && explodeFactor < 0.08) {
+    robotGroup.position.z = Math.sin(t * 1.8) * 0.35;
+    wheels.forEach(w => w.rotation.x += 0.08);
+  } else if (currentMode === 'avoid' && explodeFactor < 0.08) {
+    robotGroup.position.z = Math.max(-0.18, -Math.abs(Math.sin(t * 4)) * 0.10);
+  } else {
+    robotGroup.position.z *= 0.9;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+init3D();
+
+function toggleSidebar() {
+  const mainEl = document.getElementById('mainLayout');
+  const btn = document.getElementById('btnToggleSidebar');
+  if (!mainEl) return;
+  const collapsed = mainEl.classList.toggle('sidebar-collapsed');
+  if (btn) {
+    btn.textContent = collapsed ? '◨ 展开右侧指南' : '◧ 收起右侧（全屏看图）';
+  }
+  // 立即重算 3D 画布宽高比，全屏无缝铺满不拉伸
+  const triggerResize = () => window.dispatchEvent(new Event('resize'));
+  triggerResize();
+  requestAnimationFrame(triggerResize);
+  setTimeout(triggerResize, 60);
+}
+
+function toggleWiringIframe() {
+  const wrap = document.getElementById('wiringIframeWrap');
+  const btn = document.getElementById('btnToggleIframe');
+  if (!wrap) return;
+  if (wrap.style.display === 'none') {
+    wrap.style.display = 'block';
+    if (btn) btn.innerText = '📺 折叠嵌入式画布';
+  } else {
+    wrap.style.display = 'none';
+    if (btn) btn.innerText = '📺 展开嵌入式画布';
+  }
+}
+</script>
+</body>
+</html>
