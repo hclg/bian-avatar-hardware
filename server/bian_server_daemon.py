@@ -7,7 +7,7 @@ with zero visible console windows, automatic crash recovery, and clean stop via 
 
 import os
 import subprocess
-import sys
+import socket
 import time
 from pathlib import Path
 
@@ -32,16 +32,36 @@ def log(msg: str) -> None:
 
 
 def stop_existing_wsl_server() -> None:
+    # Only the Python app whose exact working directory belongs to Bian.
+    script = """
+import os, signal, time
+from pathlib import Path
+root = Path('/mnt/c/Users/HCLG/Projects/xiaozhi-server')
+def matches(proc):
     try:
-        subprocess.run(
-            ["wsl", "-d", "Ubuntu", "bash", "-c", "killall python3 2>/dev/null || true"],
-            creationflags=CREATE_NO_WINDOW,
-            timeout=10,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except Exception:
-        pass
+        return (proc.joinpath('cwd').resolve() == root and
+                proc.joinpath('cmdline').read_bytes().split(bytes(1))[:2] == [b'python3', b'app.py'])
+    except OSError:
+        return False
+for proc in Path('/proc').glob('[0-9]*'):
+    if matches(proc):
+        os.kill(int(proc.name), signal.SIGTERM)
+        for _ in range(50):
+            if not matches(proc):
+                break
+            time.sleep(.1)
+"""
+    subprocess.run(["wsl", "-d", "Ubuntu", "--", "python3", "-c", script],
+                   creationflags=CREATE_NO_WINDOW, timeout=15, check=True,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+def hub_ready():
+    try:
+        with socket.create_connection(("127.0.0.1", 8010), timeout=1):
+            return True
+    except OSError:
+        return False
 
 
 def start_wsl_server() -> subprocess.Popen:
@@ -56,6 +76,7 @@ def start_wsl_server() -> subprocess.Popen:
             "cd /mnt/c/Users/HCLG/Projects/xiaozhi-server && exec python3 app.py",
         ],
         creationflags=CREATE_NO_WINDOW,
+        stdin=subprocess.DEVNULL,
         stdout=out_log,
         stderr=subprocess.STDOUT,
     )
@@ -67,6 +88,7 @@ def start_forwarder() -> subprocess.Popen:
         [str(VENV_PYTHON), "-u", str(BASE_DIR / "tcp_forwarder.py")],
         cwd=str(BASE_DIR),
         creationflags=CREATE_NO_WINDOW,
+        stdin=subprocess.DEVNULL,
         stdout=out_log,
         stderr=subprocess.STDOUT,
     )
@@ -78,6 +100,7 @@ def start_pc_agent() -> subprocess.Popen:
         [str(VENV_PYTHON), "-u", str(BASE_DIR / "pc_control_agent.py")],
         cwd=str(BASE_DIR),
         creationflags=CREATE_NO_WINDOW,
+        stdin=subprocess.DEVNULL,
         stdout=out_log,
         stderr=subprocess.STDOUT,
     )
@@ -88,6 +111,7 @@ def start_cloud_tunnel() -> subprocess.Popen:
     return subprocess.Popen(
         [
             "ssh",
+            "-o", "BatchMode=yes",
             "-N",
             "-o", "ServerAliveInterval=30",
             "-o", "ServerAliveCountMax=3",
@@ -97,6 +121,7 @@ def start_cloud_tunnel() -> subprocess.Popen:
             "gcp-tokyo",
         ],
         creationflags=CREATE_NO_WINDOW,
+        stdin=subprocess.DEVNULL,
         stdout=out_log,
         stderr=subprocess.STDOUT,
     )
@@ -119,6 +144,10 @@ def main() -> None:
     wsl_proc = start_wsl_server()
     log(f"Spawned tcp_forwarder(PID={fwd_proc.pid}), pc_agent(PID={pc_proc.pid}), tunnel(PID={tun_proc.pid}), wsl_server(PID={wsl_proc.pid})")
 
+    retry_at = 0
+    backoff = 8
+    launched = time.monotonic()
+    last_healthy = launched
     try:
         while not STOP_FILE.exists():
             if wsl_proc.poll() is not None:
@@ -135,6 +164,11 @@ def main() -> None:
                     break
                 fwd_proc = start_forwarder()
                 log(f"Restarted tcp_forwarder(PID={fwd_proc.pid})")
+            if hub_ready():
+                last_healthy = time.monotonic()
+            elif pc_proc.poll() is None and time.monotonic() - last_healthy > 45:
+                log("Hub not listening for 45 seconds. Check pc_agent.log.")
+                last_healthy = time.monotonic()
             if pc_proc.poll() is not None:
                 log(f"pc_control_agent exited (code={pc_proc.returncode}), restarting in 2s...")
                 time.sleep(2)
@@ -142,13 +176,18 @@ def main() -> None:
                     break
                 pc_proc = start_pc_agent()
                 log(f"Restarted pc_agent(PID={pc_proc.pid})")
+            now = time.monotonic()
             if tun_proc.poll() is not None:
-                log(f"cloud_tunnel exited (code={tun_proc.returncode}), reconnecting in 8s...")
-                time.sleep(8)
-                if STOP_FILE.exists():
-                    break
-                tun_proc = start_cloud_tunnel()
-                log(f"Restarted cloud_tunnel(PID={tun_proc.pid})")
+                if not retry_at:
+                    retry_at = now + backoff
+                    log(f"Tunnel offline. Retrying in {backoff}s")
+                    backoff = min(backoff * 2, 300)
+                elif now >= retry_at:
+                    tun_proc = start_cloud_tunnel()
+                    launched = now
+                    retry_at = 0
+            elif now - launched > 120:
+                backoff = 8
             time.sleep(2)
     finally:
         log("Stop requested, shutting down child processes...")
@@ -157,7 +196,10 @@ def main() -> None:
                 p.terminate()
             except Exception:
                 pass
-        stop_existing_wsl_server()
+        try:
+            stop_existing_wsl_server()
+        except (OSError, subprocess.SubprocessError) as error:
+            log(f"WSL stop incomplete: {error.__class__.__name__}")
         PID_FILE.unlink(missing_ok=True)
         STOP_FILE.unlink(missing_ok=True)
         log("Supervisor stopped cleanly.")

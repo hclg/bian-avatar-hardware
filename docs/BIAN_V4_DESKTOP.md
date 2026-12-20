@@ -1,0 +1,62 @@
+# 彼岸 V4 桌面首版
+
+## 日用入口
+
+- Windows 运行桌面的 `Bian_Desktop_V4.exe`。它沿用现有 Hub 和 Edge 应用窗口，增加托盘和两个系统快捷键。托盘运行时，Ctrl + Alt + B 唤起主窗，Ctrl + Alt + J 唤起置顶小窗。退出托盘不会关闭 Hub。旧版启动器仍保留。
+- 本地页面为 http://127.0.0.1:8010/ 。旧版高级控制台为 http://127.0.0.1:8010/legacy 。新版页面右上角的小窗按钮打开普通弹窗，置顶请使用托盘菜单。
+- Ctrl + K 聚焦输入框，Esc 停止桌面听写或朗读。麦克风使用浏览器听写，首次使用需要许可，识别结果填入后手动发送。浏览器不支持时使用 Win + H。可选桌面朗读依赖系统语音，和机器人的音色可能不同。
+- 陪伴模式正常提醒。会议和专注暂停桌面朗读及构建主动提醒，不会关闭机器人对直接提问的语音回复。5 分钟内切回时可领取仍未读的结果。关闭桌面后，只有处于活跃本地语音连接的配对机器人可主动领取。
+- 机器人对本地小智服务完成一轮普通问答后，桌面「设备」页可看到候选设备标识。仅在确认刚才是本人的机器人时配对。配对会清空 Hub 的近期对话。更换设备或不再共享时解除配对。仅支持同一台 PC 上的单用户使用。
+- 桌面中可说“系统状态”“打开计算器”“音量小一点”“进入会议”“失败再告诉我”“取消提醒”“构建结果”。控制按明确指令匹配。聊天模型只返回文本。收到控制请求不等于已经观察到执行结果。
+- 急停先请求刹车再核对左右轮输出。网络不可达或现场不安全时须使用物理停机手段。禁止把网页急停当作唯一保护。
+
+本机 Hub 无法连接时，桌面程序会尝试打开已安装的离线预览。此时设备状态未知，聊天和控制禁用，界面不会伪造在线数据。恢复后点击「重新连接」。
+
+## 运行与构建
+
+源码位于 bian-app/desktop，安装 Node.js 22 与 npm 后在本仓根目录运行。
+
+```powershell
+npm.cmd --prefix bian-app/desktop ci
+npm.cmd --prefix bian-app/desktop run build
+python -m unittest discover -s tests -p "test_bian_*.py"
+python scripts/check_bian_runtime.py
+```
+
+Vite 输出单文件 bian-app/desktop/dist/index.html。它作为本机部署产物单独复制，不进 Git。安装后的 Hub 读取相邻的 bian-app 目录。缺少产物时自动回到旧版入口。回退界面可以移开已安装的 dist/index.html。不要回退到包含旧凭据的静态页面。
+
+任务跟踪需要通过以下两个明确的命令之一启动。这些命令只构建，不部署、不自动刷写。固件项目需要先确认 sdkconfig 和实际板型一致。
+
+```powershell
+python scripts/bian_build.py desktop
+python scripts/bian_build.py firmware
+```
+
+仅上报任务类型、唯一编号和退出码，不采集终端内容。当前不监视其他终端启动的任意构建。取消提醒不杀进程。跟踪异常退出的终端可以在任务页结束跟踪并标为结果未知。相同编号的重复上报不会触发二次提醒。任务记录为最近 25 条，已结束记录在新任务启动时清理 30 天前的数据。提醒按单次领取，成功领取不保证音箱确实播放。
+
+Windows 托盘打包在独立虚拟环境执行。
+
+```powershell
+python -m pip install -r bian-app/requirements-desktop.txt
+python -m PyInstaller --onefile --noconsole --name Bian_Desktop_V4 --hidden-import pystray._win32 bian-app/bian_desktop.py
+```
+
+## 代码与运行位置
+
+| 总仓库 | 相邻运行目录 |
+| --- | --- |
+| bian-app/desktop、bian-app/index.html、bian-app/bian_desktop.py | bian-app/ 内同名文件 |
+| server/pc_control_agent.py、server/bian_session.py、server/bian_server_daemon.py、server/bian_server_switch.py | xiaozhi-server/ 根目录 |
+| server/receiveAudioHandle.py | xiaozhi-server/core/handle/ |
+| server/bian_voice.py、server/rover_fast_cmd.py | xiaozhi-server/core/utils/ |
+| server/bian_pc_agent_tools.py | xiaozhi-server/plugins_func/functions/ |
+
+只读脚本 scripts/check_bian_runtime.py 列出两端不一致的路径。更新前保留运行侧独有修改。部署 Hub 与 WSL 时核对服务进程所属项目。在旧版守护进程仍运行的机器上，不要触发旧版全局停止程序。新版启动器将子进程标准输入与父终端隔离，云端隧道重试不再阻塞本机服务恢复。核对 8010 健康接口中的 Bian-Hub-V4，另查 8000、8003 和实际语音连接。
+
+## 事件、权限与隐私
+
+- 本机页面通过同源 HTTP 和长轮询获取状态修订，桌面聊天使用逐行 JSON 流。主模型使用现有私有配置中的 CustomLLM，首段前失败才走备用模型。当前荧光动画根据状态变化，尚未绑定真实播放音量。
+- Hub 保存最近 24 轮内存消息，默认取最近 6 轮用于模型上下文。机器人共享只覆盖本地服务普通问答和特定构建口令。音频、截图与配置不写入任务数据库。清除 Hub 会话不清除其他服务自己的历史。
+- 旧版高级界面移除了内嵌鉴权信息和 URL 密钥。新的远程界面要求认证，只显示状态和任务信息。本机以外的旧版敏感接口受限，任意 PowerShell 执行已关闭。电脑快捷操作使用预设别名。敏感能力的逐项审批尚待下一阶段。
+- 桥接凭据由 Hub 在本机 data 目录单独生成。不要提交、输出或分享。设备标识摘要只用于选择会话，不能替代对小智设备连接的认证。历史源码中的密钥须由管理者轮换并重新同步已授权设备。
+- 云端隧道、本地语音服务和机器人真实接管需要分开验收。设备状态接口可达不能代替真人说话、打断和听到播报的测试。

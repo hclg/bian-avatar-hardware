@@ -1,5 +1,7 @@
 # 彼岸机器人（Bian OS V3.0）跨会话 AI 接管与研发交接手册
 
+> **V4 桌面迁移**　新版入口、回退、构建提醒、配对、权限和运行目录以 [V4 桌面手册](docs/BIAN_V4_DESKTOP.md) 为准。下方 V3 的界面、电脑控制权限和启动说明仅作旧版参考。先核对 `/health` 版本和各进程状态，不要假设已经完成服务切换。严禁使用旧版停止脚本批量终止 WSL Python 进程。
+
 > **用途**：当你开启一个新的 AI 开发会话时，只需将本文件（以及 [AGENTS.md](./AGENTS.md)、[DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md)）交给新的 AI，它即可 100% 接管全部本地代码、固件编译、无线 OTA、桌面 App 打包、云端部署与 GitHub 分支合入流程。
 >
 > **安全红线**：本文件与 Git 仓库中**严禁写入任何明文 API Key、Bearer Token 或 SSH 私钥**；所有凭据均仅通过本地路径索引读取。
