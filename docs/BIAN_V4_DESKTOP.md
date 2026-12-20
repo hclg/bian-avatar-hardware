@@ -1,8 +1,28 @@
-# 彼岸 V4 桌面首版
+# 彼岸 Windows 原生桌面 4.1
+
+## Windows 客户端
+
+桌面入口为 `Bian_Desktop_V4.exe`，使用 .NET 8 WPF，主窗、小窗、动态图形和托盘均直接使用 Windows 桌面组件。无需浏览器、WebView 或网页服务器。程序关闭按钮收至托盘，右键托盘可退出。Ctrl + Alt + B 恢复主窗口，Ctrl + Alt + J 切换至置顶小窗。Esc 取消当前回复和朗读，Ctrl + K 聚焦输入。麦克风按钮调用 Windows 系统听写，请在系统中管理语音权限。
+
+- 中枢离线时自动使用独立模式。直接从机器人读取状态，电脑可执行界面列出的应用和媒体操作，急停会请求底盘并复核输出。独立聊天用本地小智环境加载现有模型配置，通过标准输入传入本次会话，依然需要访问在线模型。文本和凭据不通过命令行传递。
+- 连接本机 V4 中枢后可共享已配对的机器人会话，显示构建记录和领取提醒。独立模式下的历史不会自动导入中枢。专注和会议模式抑制桌面朗读，机器人直接语音问答单独处理。
+- 本机偏好保存到用户本地应用数据目录的 BianDesktop 文件夹。独立对话保留最近 24 轮内存历史，模型上下文使用最近 6 轮。
+- 源码与运行侧分别在总仓和相邻 bian-app 的 native 子目录。桌面程序内嵌 companion.py，只依赖 Windows x64 .NET 8 Desktop Runtime 及本机已有小智 Python 环境。源码构建需要 .NET 8 SDK。
+
+```powershell
+dotnet publish bian-app/native/Bian.csproj -c Release -o bian-app/native/bin/publish
+python scripts/check_bian_runtime.py
+```
+
+使用生成的程序加 `--verify <已存在的本地测试目录>` 可在不连接机器人、不执行电脑控制的情况下渲染六个页面、导出主窗预览并发送一条合成文本到已配置的在线模型。正常启动不执行此测试。更新时先退出托盘再替换桌面程序。
+
+## 旧版 V4 网页客户端与浏览器托盘入口
+
+以下说明适用于旧版网页和 Python 托盘启动器。它们与原生客户端共享中枢，不能同时注册相同快捷键。
 
 ## 日用入口
 
-- Windows 运行桌面的 `Bian_Desktop_V4.exe`。它沿用现有 Hub 和 Edge 应用窗口，增加托盘和两个系统快捷键。托盘运行时，Ctrl + Alt + B 唤起主窗，Ctrl + Alt + J 唤起置顶小窗。退出托盘不会关闭 Hub。旧版启动器仍保留。
+- Windows 运行旧版 `bian_desktop.py`。它沿用现有 Hub 和 Edge 应用窗口，增加托盘和两个系统快捷键。托盘运行时，Ctrl + Alt + B 唤起主窗，Ctrl + Alt + J 唤起置顶小窗。退出托盘不会关闭 Hub。旧版启动器仍保留。
 - 本地页面为 http://127.0.0.1:8010/ 。旧版高级控制台为 http://127.0.0.1:8010/legacy 。新版页面右上角的小窗按钮打开普通弹窗，置顶请使用托盘菜单。
 - Ctrl + K 聚焦输入框，Esc 停止桌面听写或朗读。麦克风使用浏览器听写，首次使用需要许可，识别结果填入后手动发送。浏览器不支持时使用 Win + H。可选桌面朗读依赖系统语音，和机器人的音色可能不同。
 - 陪伴模式正常提醒。会议和专注暂停桌面朗读及构建主动提醒，不会关闭机器人对直接提问的语音回复。5 分钟内切回时可领取仍未读的结果。关闭桌面后，只有处于活跃本地语音连接的配对机器人可主动领取。
@@ -38,7 +58,7 @@ Windows 托盘打包在独立虚拟环境执行。
 
 ```powershell
 python -m pip install -r bian-app/requirements-desktop.txt
-python -m PyInstaller --onefile --noconsole --name Bian_Desktop_V4 --hidden-import pystray._win32 bian-app/bian_desktop.py
+python -m PyInstaller --onefile --noconsole --name Bian_Legacy_Web --hidden-import pystray._win32 bian-app/bian_desktop.py
 ```
 
 ## 代码与运行位置
