@@ -16,6 +16,21 @@ python scripts/check_bian_runtime.py
 
 使用生成的程序加 `--verify <已存在的本地测试目录>` 可在不连接机器人、不执行电脑控制的情况下渲染六个页面、导出主窗预览并发送一条合成文本到已配置的在线模型。正常启动不执行此测试。更新时先退出托盘再替换桌面程序。
 
+### 连接与跨端续聊
+
+在「设备」页分别检查本机中枢、Rover 和跨端续聊。Rover 的版本和信号来自小车本身，语音则需要本地小智服务。首次唤醒机器人后，语音握手会登记候选设备，不会自动授权共享或读取历史。确认是自己的设备后再点配对。配对与解除配对都会清空中枢当前会话。
+
+“已配对 · 等待唤醒”表示已保存配对，最近 10 秒没有语音端活动。待机时语音连接可以关闭。验证时先在桌面聊天里约定一个临时口令，唤醒机器人后询问刚才的口令，再检查电脑是否出现这轮语音问答。普通对话共享最近 6 轮上下文，本机直接执行的应用启动和媒体指令不进入共享历史。
+
+在总仓根目录运行以下只读检查。第一条分别检查 8000 的语音服务响应、8003 返回的局域网语音地址和 8010 的 Hub V4 健康状态。第二条检查小车本身。
+
+```powershell
+& ..\xiaozhi-server\.venv\Scripts\python.exe ..\xiaozhi-server\bian_server_switch.py --status
+python scripts/ota_upgrade_rover.py --check-only
+```
+
+如果服务未启动，可运行同一开关的 `--start`。新版守护进程在连续 45 秒未得到有效 Hub 健康响应后，仅尝试重启自己启动的中枢进程。重启中枢会清空内存对话，配对保留。原生客户端向 Hub 和小车发送 JSON 时须提供 Content-Length，避免服务端读到空请求体。
+
 ## 旧版 V4 网页客户端与浏览器托盘入口
 
 以下说明适用于旧版网页和 Python 托盘启动器。它们与原生客户端共享中枢，不能同时注册相同快捷键。
@@ -26,7 +41,7 @@ python scripts/check_bian_runtime.py
 - 本地页面为 http://127.0.0.1:8010/ 。旧版高级控制台为 http://127.0.0.1:8010/legacy 。新版页面右上角的小窗按钮打开普通弹窗，置顶请使用托盘菜单。
 - Ctrl + K 聚焦输入框，Esc 停止桌面听写或朗读。麦克风使用浏览器听写，首次使用需要许可，识别结果填入后手动发送。浏览器不支持时使用 Win + H。可选桌面朗读依赖系统语音，和机器人的音色可能不同。
 - 陪伴模式正常提醒。会议和专注暂停桌面朗读及构建主动提醒，不会关闭机器人对直接提问的语音回复。5 分钟内切回时可领取仍未读的结果。关闭桌面后，只有处于活跃本地语音连接的配对机器人可主动领取。
-- 机器人对本地小智服务完成一轮普通问答后，桌面「设备」页可看到候选设备标识。仅在确认刚才是本人的机器人时配对。配对会清空 Hub 的近期对话。更换设备或不再共享时解除配对。仅支持同一台 PC 上的单用户使用。
+- 机器人与本地小智服务握手后，桌面「设备」页可看到候选设备标识。仅在确认刚才是本人的机器人时配对。配对会清空 Hub 的近期对话。更换设备或不再共享时解除配对。仅支持同一台 PC 上的单用户使用。
 - 桌面中可说“系统状态”“打开计算器”“音量小一点”“进入会议”“失败再告诉我”“取消提醒”“构建结果”。控制按明确指令匹配。聊天模型只返回文本。收到控制请求不等于已经观察到执行结果。
 - 急停先请求刹车再核对左右轮输出。网络不可达或现场不安全时须使用物理停机手段。禁止把网页急停当作唯一保护。
 
@@ -67,7 +82,7 @@ python -m PyInstaller --onefile --noconsole --name Bian_Legacy_Web --hidden-impo
 | --- | --- |
 | bian-app/desktop、bian-app/index.html、bian-app/bian_desktop.py | bian-app/ 内同名文件 |
 | server/pc_control_agent.py、server/bian_session.py、server/bian_server_daemon.py、server/bian_server_switch.py | xiaozhi-server/ 根目录 |
-| server/receiveAudioHandle.py | xiaozhi-server/core/handle/ |
+| server/helloHandle.py、server/receiveAudioHandle.py | xiaozhi-server/core/handle/ |
 | server/bian_voice.py、server/rover_fast_cmd.py | xiaozhi-server/core/utils/ |
 | server/bian_pc_agent_tools.py | xiaozhi-server/plugins_func/functions/ |
 
