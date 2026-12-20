@@ -6,6 +6,7 @@ cloud gcp-tokyo xiaozhi-server (via SSH reverse tunnel 127.0.0.1:18010).
 
 import json
 import os
+import urllib.error
 import urllib.request
 from pathlib import Path
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
@@ -48,6 +49,20 @@ def _call_hub(path: str, payload: dict | None = None, timeout: int = 25) -> dict
         try:
             with _OPENER.open(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            # A Hub rejection is a response. Retrying a second endpoint can
+            # duplicate actions and mask an unsupported app as a network error.
+            with error:
+                if payload and payload.get("action") == "open_app":
+                    try:
+                        reason = json.load(error).get("error")
+                    except (ValueError, OSError, AttributeError):
+                        reason = None
+                    if reason in {"unknown_app", "app_not_found", "launch_failed", "unauthorized"}:
+                        return {"ok": False, "error": reason}
+                if payload is not None or 400 <= error.code < 500:
+                    return {"ok": False, "error": f"hub_http_{error.code}"}
+                last_err = f"HTTP {error.code}"
         except Exception as e:
             last_err = str(e)
             continue
@@ -138,7 +153,7 @@ pc_manage_app_desc = {
                 },
                 "target": {
                     "type": "string",
-                    "description": "软件名(如 微信/vscode/edge/notepad/b站)、网址或进程名(如 notepad.exe)",
+                    "description": "软件名(如 QQ音乐/WeGame/微信/vscode/edge/notepad/b站)、网址或进程名(如 notepad.exe)",
                 },
             },
             "required": ["mode"],

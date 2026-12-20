@@ -7,7 +7,7 @@ APP = ROOT.parent / "bian-app"
 
 
 def mapping():
-    for name in ("bian_session.py", "pc_control_agent.py", "bian_server_daemon.py", "bian_server_switch.py"):
+    for name in ("bian_apps.py", "bian_session.py", "pc_control_agent.py", "bian_server_daemon.py", "bian_server_switch.py"):
         yield ROOT / "server" / name, SERVER / name
     for name in ("bian_voice.py", "rover_fast_cmd.py"):
         yield ROOT / "server" / name, SERVER / "core/utils" / name

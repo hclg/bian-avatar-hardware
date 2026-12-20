@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import psutil
+import bian_apps
 import bian_session
 
 TOKEN_FILE = Path(r"C:\Users\HCLG\Projects\xiaozhi-server\data\pc_agent_token.txt")
@@ -310,6 +311,12 @@ def execute_pc_action(body: dict) -> tuple[int, dict]:
         return 200, send_wol(str(body.get("mac", Z690_MAC)))
     if action == "open_app":
         target = str(body.get("app", "")).strip()
+        app = bian_apps.app_id(target)
+        if app:
+            code, result = bian_apps.launch(app)
+            status = result.get("error") or ("running" if result["running"] else "requested")
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} open_app {app} {status}", flush=True)
+            return code, result
         cmd = APP_ALIASES.get(target.lower(), APP_ALIASES.get(target, target))
         if not cmd:
             return 400, {"ok": False, "error": "missing_app"}

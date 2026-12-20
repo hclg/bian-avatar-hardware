@@ -4,10 +4,12 @@ import asyncio
 from pathlib import Path
 import json
 import re
+import urllib.error
 import urllib.request
 import uuid
 from typing import Optional, Tuple, Dict, Any, TYPE_CHECKING
 
+import bian_apps
 from core.providers.tools.device_mcp.mcp_handler import call_mcp_tool
 from core.handle.sendAudioHandle import send_stt_message
 
@@ -95,6 +97,9 @@ def _match_rover_command(text: str) -> Optional[Tuple[str, Dict[str, Any], str, 
 def _match_pc_command(text: str) -> Optional[Tuple[Dict[str, Any], str, str]]:
     if unsafe_reference(text):
         return None
+    app = bian_apps.requested_app(text)
+    if app:
+        return ({"action": "open_app", "app": app}, "happy", bian_apps.NAMES[app])
     cleaned = _clean(text)
     if not cleaned or len(cleaned) > 16 or any(q in cleaned for q in _QUESTION_MARKERS):
         return None
@@ -129,8 +134,12 @@ def _call_pc_agent(payload: Dict[str, Any]) -> str:
             "Authorization": "Bearer " + (Path(__file__).resolve().parents[2] / "data/pc_agent_token.txt").read_text("utf-8").strip(),
         },
     )
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=3) as resp:
-        return resp.read().decode("utf-8")
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=6) as resp:
+            return resp.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        with error:
+            return json.dumps({"ok": False, "error": json.load(error).get("error")})
 
 
 async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, speak_fn) -> bool:
@@ -155,7 +164,11 @@ async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, sp
                 reply = "这项操作请在电脑上确认。"
             else:
                 res = json.loads(await asyncio.to_thread(_call_pc_agent, payload))
-                if res.get("ok") is True:
+                if payload.get("app") in bian_apps.NAMES:
+                    reply = bian_apps.report(payload["app"], res)
+                    if res.get("running") is True:
+                        emotion = mood
+                elif res.get("ok") is True:
                     emotion, reply = mood, "电脑收到了打开应用的请求。"
         else:
             tool_name, args, mood, _ = matched

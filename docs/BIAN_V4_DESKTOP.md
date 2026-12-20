@@ -31,6 +31,14 @@ python scripts/ota_upgrade_rover.py --check-only
 
 如果服务未启动，可运行同一开关的 `--start`。新版守护进程在连续 45 秒未得到有效 Hub 健康响应后，仅尝试重启自己启动的中枢进程。重启中枢会清空内存对话，配对保留。原生客户端向 Hub 和小车发送 JSON 时须提供 Content-Length，避免服务端读到空请求体。
 
+### 用机器人打开 QQ 音乐和 WeGame
+
+连接本地语音服务后，说“你好彼岸”，等它应答，再说“帮我打开 QQ 音乐”或“帮我打开 WeGame”。原生桌面连接中枢时也可以直接输入这两条指令。只有明确的启动请求才会匹配，语音识别产生的“Vgam”按 WeGame 处理。
+
+中枢仅从 Windows 的 Program Files 或 Program Files (x86) 下查找这两个应用。QQ 音乐使用 Tencent 下的 QQMusic 目录，优先选择存在可执行文件的最新数字版本。WeGame 使用 WeGame 目录。自定义安装位置需要单独适配。启动操作不会自动登录、播放歌曲或进入游戏。
+
+排查时检查运行目录的 `tmp/pc_agent.log`。新指令仅记录时间、应用代号和结果。`running` 表示检测到对应路径的进程，窗口可能位于后台。`requested` 表示已提交但暂未观察到进程。`app_not_found` 表示在支持的目录中没有找到程序。`launch_failed` 表示 Windows 启动调用失败。
+
 ## 旧版 V4 网页客户端与浏览器托盘入口
 
 以下说明适用于旧版网页和 Python 托盘启动器。它们与原生客户端共享中枢，不能同时注册相同快捷键。
@@ -81,7 +89,7 @@ python -m PyInstaller --onefile --noconsole --name Bian_Legacy_Web --hidden-impo
 | 总仓库 | 相邻运行目录 |
 | --- | --- |
 | bian-app/desktop、bian-app/index.html、bian-app/bian_desktop.py | bian-app/ 内同名文件 |
-| server/pc_control_agent.py、server/bian_session.py、server/bian_server_daemon.py、server/bian_server_switch.py | xiaozhi-server/ 根目录 |
+| server/pc_control_agent.py、server/bian_apps.py、server/bian_session.py、server/bian_server_daemon.py、server/bian_server_switch.py | xiaozhi-server/ 根目录 |
 | server/helloHandle.py、server/receiveAudioHandle.py | xiaozhi-server/core/handle/ |
 | server/bian_voice.py、server/rover_fast_cmd.py | xiaozhi-server/core/utils/ |
 | server/bian_pc_agent_tools.py | xiaozhi-server/plugins_func/functions/ |
