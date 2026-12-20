@@ -133,7 +133,11 @@ def main():
     mutex = KERNEL.CreateMutexW(None, False, "Local\\BianDesktopV4")
     already = c.get_last_error() == 183
     if not ensure_hub():
-        USER.MessageBoxW(None, "本机 Hub 暂未就绪，请检查服务守护日志。", TITLE, 0x30)
+        offline = BASE.parent / "bian-app/desktop/dist/index.html"
+        if offline.is_file():
+            os.startfile(str(offline))
+        else:
+            USER.MessageBoxW(None, "本机 Hub 暂未就绪，请检查服务守护日志。", TITLE, 0x30)
         return
     if already or not mutex:
         show()

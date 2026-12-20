@@ -14,6 +14,7 @@ const title=(t:Task)=>t.kind==='desktop'?'桌面应用':'机器人固件'
 const clock=(t:number)=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false})
 const err=(e:unknown)=>e instanceof Error?e.message:'连接异常'
 function Logo(){return <svg viewBox="0 0 40 40" className="logo" aria-hidden><defs><linearGradient id="mark" x2="1" y2="1"><stop stopColor="#6af6e3"/><stop offset="1" stopColor="#a996ff"/></linearGradient></defs><g fill="none" stroke="url(#mark)" strokeWidth="1.8">{[0,60,120].map(n=><ellipse key={n} cx="20" cy="20" rx="8" ry="17" transform={'rotate('+n+' 20 20)'}/>)}</g><circle fill="#80f9ec" cx="20" cy="20" r="3"/></svg>}
+const offline=location.protocol==='file:'
 function App(){
   const [page,setPage]=useState<Page>('陪伴'),[side,setSide]=useState(true)
   const [compact,setCompact]=useState(location.hash==='#mini')
@@ -58,6 +59,7 @@ function App(){
     mic.current=r;setListening(true);r.start()
   }
   useEffect(()=>{
+    if(offline){setNetwork('离线预览 · 未连接本机 Hub');return}
     const ctrl=new AbortController(),{signal}=ctrl
     const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))
     let rev=-1
@@ -122,27 +124,27 @@ function App(){
   }
   function change(m:Mode){stop();update('mode',m)}
   function mini(){
-    if(location.hash==='#mini'&&window.opener){window.close();return}
-    if(!compact&&window.innerWidth>680){
+    if(!offline&&location.hash==='#mini'&&window.opener){window.close();return}
+    if(!offline&&!compact&&window.innerWidth>680){
       const win=window.open(location.pathname+'#mini','bianMini','popup,width=390,height=530')
       if(win){win.focus();return}
     }
     setCompact(!compact);setPage('陪伴')
   }
-  const greeting=mode==='meeting'?'会议中，我会把提醒留在这里。':mode==='focus'?'安心忙吧。普通提醒先放在一边。':(s?.prefs.alias||'玄冥')+'，今天想聊点什么？'
+  const greeting=offline?'本机服务暂未连接。你可以先看看桌面。':mode==='meeting'?'会议中，我会把提醒留在这里。':mode==='focus'?'安心忙吧。普通提醒先放在一边。':(s?.prefs.alias||'玄冥')+'，今天想聊点什么？'
   const current=busy?(partial||'让我想想…'):temp||turn?.reply||greeting
   const heading=busy||(!temp&&turn?.user)
   const modeButtons=<div className="modes">{modes.map(([m,label,Icon])=><button key={m} disabled={!local} aria-pressed={mode===m} onClick={()=>change(m)}><Icon/>{label}</button>)}</div>
   const composer=<form className="composer" onSubmit={e=>{e.preventDefault();chat(draft)}}>
      <button type="button" disabled={!local} className={listening?'active':''} onClick={listen} title="语音听写"><Mic/></button>
-     <input ref={input} aria-label="和彼岸说话" value={draft} onChange={e=>setDraft(e.target.value)} maxLength={2000} placeholder={!local?'仅本机可对话':listening?'正在听…':'跟彼岸说点什么…'} disabled={!local}/>
+     <input ref={input} aria-label="和彼岸说话" value={draft} onChange={e=>setDraft(e.target.value)} maxLength={2000} placeholder={offline?'连接本机服务后可对话':!local?'仅本机可对话':listening?'正在听…':'跟彼岸说点什么…'} disabled={!local}/>
      {speaking||listening?<button type="button" onClick={stop} title="打断"><Square/></button>:null}
      {busy&&<button type="button" onClick={()=>{active.current?.abort();setTemp('已停止接收回复。')}} title="停止接收"><CirclePause/></button>}
      <button className="send" disabled={!local||!!busy||!draft.trim()} title="发送"><ArrowUp/></button>
   </form>
   const devicesUI=<div className="nodes">
     <div><i><Monitor/></i><div><b>我的电脑</b><small>{devices?'CPU '+Math.round(devices.pc.cpu)+'%   ·   内存 '+Math.round(devices.pc.ram)+'%':'等待状态'}</small></div><em className={devices?'online':''}/></div>
-    <div><i className="bot"><span/></i><div><b>彼岸 Rover</b><small>{rover?.online?'v'+rover.version+'   ·   '+rover.rssi+' dBm':devices?'当前离线':'正在连接'}</small></div><em className={rover?.online?'online':''}/></div>
+    <div><i className="bot"><span/></i><div><b>彼岸 Rover</b><small>{rover?.online?'v'+rover.version+'   ·   '+rover.rssi+' dBm':devices?'当前离线':offline?'状态未知':'正在连接'}</small></div><em className={rover?.online?'online':''}/></div>
   </div>
   const speaker=<button title={s?.prefs.voice?'关闭桌面朗读':'开启桌面朗读'} disabled={!local} aria-pressed={!!s?.prefs.voice} onClick={()=>update('voice',!s?.prefs.voice)}>{s?.prefs.voice?<Volume2/>:<VolumeX/>}</button>
   if(network==='auth')return <div className="auth"><Logo/><h2>连接彼岸</h2><p>远程端提供设备和任务概览。密钥仅在本次页面中使用。</p><form onSubmit={e=>{e.preventDefault();unlock(String(new FormData(e.currentTarget).get('key')));setNetwork('连接中');setRetry(x=>x+1)}}><input type="password" name="key" placeholder="输入设备访问密钥" required/><button className="primary">连接</button></form></div>
@@ -153,7 +155,7 @@ function App(){
     </header>
     <nav>{nav.map(([label,Icon])=><button key={label} aria-pressed={page===label} onClick={()=>{setPage(label);setTemp('')}}><Icon/><span>{label}</span></button>)}</nav>
     <main>
-    {network&&<div className="banner">{network}</div>}
+    {network&&<div className="banner">{network}{offline&&<a href="http://127.0.0.1:8010/">重新连接 <ArrowUpRight/></a>}</div>}
     {s&&!s.local&&<div className="banner">远程只读 · 私人对话仅在本机显示</div>}
     {page==='陪伴'?<section className="home">
       <div className="orbwrap"><Orbit phase={phase} still={still}/></div>
@@ -215,7 +217,7 @@ function App(){
         <label className="row">减少动态效果<input type="checkbox" checked={still} onChange={e=>{setStill(e.target.checked);localStorage.still=e.target.checked}}/></label>
         <label className="row">浅色外观<input type="checkbox" checked={light} onChange={e=>{setLight(e.target.checked);localStorage.light=e.target.checked}}/></label>
         <p>运行 V4 托盘后，Ctrl + Alt + B 唤起主窗，Ctrl + Alt + J 唤起置顶小窗。Ctrl + K 聚焦输入框 · Esc 停止桌面听写或朗读 · Win + H 系统听写</p>
-        <button onClick={()=>setRetry(x=>x+1)}><RefreshCw/>刷新连接</button>
+        {offline?<a href="http://127.0.0.1:8010/"><RefreshCw/>重新连接本机服务</a>:<button onClick={()=>setRetry(x=>x+1)}><RefreshCw/>刷新连接</button>}
       </>}
     </section>}
     </main>
@@ -226,7 +228,7 @@ function App(){
       {task?<button className="summary" onClick={()=>setPage('任务')}><Terminal/><span>{title(task)}<small>{labels[task.status]} · {clock(task.started)}</small></span></button>:<p>暂无进行中的任务</p>}
       <div className="sectiontitle split">最近对话 <button title="查看历史" onClick={()=>setPage('对话')}><History/></button></div>
       <div className="recents">{s?.messages.slice(-3).reverse().map(t=><button key={t.id} onClick={()=>setPage('对话')}><span>{t.user||t.reply}</span><small>{clock(t.at)}</small></button>)}{!turn&&<p>你的对话会出现在这里</p>}</div>
-      <footer><em className={!network?'online':''}/>{network?'等待连接':local?'本机 Hub 已连接':'远程只读'}</footer>
+      <footer><em className={!network?'online':''}/>{offline?'离线预览':network?'等待连接':local?'本机 Hub 已连接':'远程只读'}</footer>
     </aside>}
     {!!feedback&&<div role="status" className="toast" onClick={()=>setFeedback('')}>{feedback}</div>}
   </div>
