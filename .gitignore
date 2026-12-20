@@ -22,3 +22,5 @@ tmp/
 *.tsbuildinfo
 
 **/bian_bridge_token.txt
+**/native/bin/
+**/native/obj/

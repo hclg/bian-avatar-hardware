@@ -13,6 +13,9 @@ def mapping():
         yield ROOT / "server" / name, SERVER / "core/utils" / name
     yield ROOT/"server/receiveAudioHandle.py", SERVER/"core/handle/receiveAudioHandle.py"
     yield ROOT/"server/bian_pc_agent_tools.py", SERVER/"plugins_func/functions/bian_pc_agent_tools.py"
+    for name in ("App.xaml", "App.xaml.cs", "Bian.csproj", "DesktopClient.cs",
+                 "MainWindow.xaml", "MainWindow.xaml.cs", "Orbit.cs", "companion.py"):
+        yield ROOT/"bian-app/native"/name, APP/"native"/name
     for name in ("index.html", "bian_desktop.py", "requirements-desktop.txt", "desktop/index.html",
                  "desktop/package.json", "desktop/package-lock.json", "desktop/tsconfig.json",
                  "desktop/vite.config.ts", "desktop/src/Orbit.tsx", "desktop/src/api.ts",
