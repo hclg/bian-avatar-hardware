@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import bian_apps
 
 MODES = {"talk": "陪伴", "focus": "专注", "meeting": "会议静默"}
 BUILDS = {"desktop": "桌面应用", "firmware": "机器人固件"}
@@ -41,6 +42,10 @@ def action(text, pc, rover):
         except (ValueError, OSError, AttributeError):
             pass
         return {"ok": False, "reply": "没有收到有效的底盘回执，请现场确认。"}
+    app = bian_apps.requested_app(text)
+    if app:
+        code, result = pc({"action": "open_app", "app": app})
+        return {"ok": code == 200 and result.get("ok") is True, "reply": bian_apps.report(app, result)}
     payload = None
     if cmd in MEDIA:
         payload = {"action": "hotkey", "keys": MEDIA[cmd]}
