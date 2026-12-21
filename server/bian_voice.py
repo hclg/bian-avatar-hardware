@@ -1,7 +1,5 @@
 """Optional Windows Hub bridge. The local Xiaozhi connection works without it."""
 import asyncio
-import os
-from urllib.parse import urlparse
 import hashlib
 import json
 from pathlib import Path
@@ -9,10 +7,10 @@ import time
 import urllib.request
 import uuid
 
+from bian_legacy import HTTP, legacy_url
 from core.utils.dialogue import Message
 
 _TOKEN = Path(__file__).resolve().parents[2] / "data/bian_bridge_token.txt"
-_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def request(device_id, op, **kwargs):
@@ -20,15 +18,12 @@ def request(device_id, op, **kwargs):
         return {}
     device = hashlib.sha256(device_id.lower().encode()).hexdigest()[:12]
     try:
-        base = os.environ.get("BIAN_LEGACY_HUB", "").rstrip("/")
-        url = urlparse(base)
-        if not (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))):
-            return {}
+        base = legacy_url()
         req = urllib.request.Request(base + "/api/v4/bridge",
             data=json.dumps(dict(device=device, op=op, **kwargs)).encode(),
             headers={"Content-Type": "application/json",
                      "Authorization": "Bearer " + _TOKEN.read_text("utf-8").strip()})
-        with _HTTP.open(req, timeout=0.65) as response:
+        with HTTP.open(req, timeout=0.65) as response:
             return json.load(response)
     except (OSError, ValueError):
         return {}

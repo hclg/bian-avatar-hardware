@@ -2,17 +2,16 @@
 
 import asyncio
 import json
-import os
 import re
 import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
-from urllib.parse import urlparse
 
 import bian_apps
 from addressee_detector import direct_stop, on_connection
+from bian_legacy import HTTP, legacy_url
 from bian_meter import current
 from core.handle.sendAudioHandle import send_stt_message
 from core.providers.tools.device_mcp.mcp_handler import call_mcp_tool
@@ -47,10 +46,7 @@ def _match_pc_command(text):
 
 
 def _call_pc_agent(payload: Dict[str, Any]) -> str:
-    base = os.environ.get("BIAN_LEGACY_HUB", "").rstrip("/")
-    url = urlparse(base)
-    if not (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))):
-        raise ValueError("configure a trusted Hub URL")
+    base = legacy_url()
     req = urllib.request.Request(
         base + "/",
         data=json.dumps(payload).encode("utf-8"),
@@ -61,7 +57,7 @@ def _call_pc_agent(payload: Dict[str, Any]) -> str:
         },
     )
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=6) as resp:
+        with HTTP.open(req, timeout=6) as resp:
             return resp.read().decode("utf-8")
     except urllib.error.HTTPError as error:
         with error:

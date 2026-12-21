@@ -61,7 +61,7 @@ class Turn:
         return round((time.monotonic() - self.started) * 1000)
 
     def attempt(self, stage, route="primary"):
-        if stage not in UNITS or route not in ("primary", "fallback", "local"):
+        if stage not in UNITS or route not in ("primary", "agent", "retry_primary", "fallback", "local"):
             raise ValueError("invalid stage or route")
         key = str(len(self.events))
         self.events[key] = dict(
@@ -88,7 +88,7 @@ class Turn:
             cost = 0
         elif source != "missing" and units.keys() == set(UNITS[stage]):
             rates = self.meter.prices
-            prefix = "fallback_" if e["route"] == "fallback" else ""
+            prefix = {"fallback": "fallback_", "agent": "agent_"}.get(e["route"], "")
             if all(prefix + u in rates for u in units if units[u]):
                 cost = sum(rates.get(prefix + k, 0) * n for k, n in units.items())
                 if stage == "llm":
@@ -174,7 +174,7 @@ def summarize(lines):
             else:
                 group["known_cost"] += e["cost"]
             totals[e["stage"] + "_attempts"] += 1
-            totals["fallbacks"] += int(e["route"] == "fallback")
+            totals["fallbacks"] += int(e["route"] in ("fallback", "retry_primary"))
             if e["cost"] is None:
                 totals["unpriced_attempts"] += 1
             else:

@@ -9,12 +9,16 @@ from core.utils.util import check_model_key
 from openai.types import CompletionUsage
 
 
-def _request(client, params, route="primary"):
+def _request(client, params, route="primary", *, include_usage=False):
     turn = current_turn.get()
     if turn is None:
         return client.chat.completions.create(**params)
     key = turn.attempt("llm", route)
     try:
+        # Only the explicit, separately metered fallback may retry a voice request.
+        if include_usage:
+            params = dict(params, stream_options={"include_usage": True})
+        client = client.with_options(max_retries=0)
         return ObservedStream(client.chat.completions.create(**params), turn, key)
     except Exception:
         turn.record(key, "missing")
@@ -58,6 +62,7 @@ THINKING_DISABLED_MODEL_EXCLUSIONS = {
 class LLMProvider(LLMProviderBase):
     def __init__(self, config):
         self.model_name = config.get("model_name")
+        self.include_usage = config.get("bian_stream_usage", False) is True
         # 可选实例级思考强度: off/disabled/none/disable | low/medium/high | 空/其他=按域名默认
         self.thinking_mode = str(config.get("thinking") or "").strip().lower()
         self.api_key = config.get("api_key")
@@ -166,10 +171,10 @@ class LLMProvider(LLMProviderBase):
             exclusions = THINKING_DISABLED_MODEL_EXCLUSIONS.get(disabled_domain, ())
             if any(ex in model_name for ex in exclusions):
                 logger.bind(tag=TAG).info(
-                    f"域名 {domain} 命中禁思考规则, 但模型 {self.model_name} 强制思考且拒绝该参数, 跳过注入")
+                    "模型要求思考模式，跳过注入")
                 break
             request_params.setdefault("extra_body", {}).update(params)
-            logger.bind(tag=TAG).info(f"为域名 {domain} 禁用思考模式，参数: {params}")
+            logger.bind(tag=TAG).info("已按提供方设置禁用思考模式")
             break
 
     def response(self, session_id, dialogue, **kwargs):
@@ -197,14 +202,14 @@ class LLMProvider(LLMProviderBase):
         self._apply_thinking_disabled(request_params)
 
         try:
-            responses = _request(self.client, request_params)
+            responses = _request(self.client, request_params, include_usage=self.include_usage)
         except Exception as e:
             if self.fallback_client:
                 logger.bind(tag=TAG).warning(f"主模型 {self.model_name} 异常 ({type(e).__name__})，自动切换兜底模型 {self.fallback_model_name}")
                 fb_params = dict(request_params)
                 fb_params["model"] = self.fallback_model_name
                 fb_params.pop("extra_body", None)
-                responses = _request(self.fallback_client, fb_params, "fallback")
+                responses = _request(self.fallback_client, fb_params, "fallback", include_usage=self.include_usage)
             else:
                 raise
 
@@ -270,7 +275,8 @@ class LLMProvider(LLMProviderBase):
             logger.bind(tag=TAG).info(f"[双模型路由] 极速日常对话 -> {self.model_name}")
 
         try:
-            stream = _request(active_client, request_params)
+            stream = _request(active_client, request_params, "agent" if use_agent else "primary",
+                              include_usage=self.include_usage)
         except Exception as e:
             fb_client = self.client if use_agent else self.fallback_client
             fb_model = self.model_name if use_agent else self.fallback_model_name
@@ -279,7 +285,8 @@ class LLMProvider(LLMProviderBase):
                 fb_params = dict(request_params)
                 fb_params["model"] = fb_model
                 fb_params.pop("extra_body", None)
-                stream = _request(fb_client, fb_params, "fallback")
+                stream = _request(fb_client, fb_params, "retry_primary" if use_agent else "fallback",
+                                  include_usage=self.include_usage)
             else:
                 raise
 
