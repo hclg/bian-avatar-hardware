@@ -26,13 +26,14 @@ public partial class MainWindow : Window
     readonly List<Turn> turns=new();
     readonly List<Button> tabs=new(), modes=new();
     readonly DispatcherTimer poll=new(){Interval=TimeSpan.FromSeconds(6)}, tip=new(){Interval=TimeSpan.FromSeconds(4)};
-    readonly string config=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BianDesktop","settings.json");
+    readonly string config=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BianDesktop",ScopedHub?"hub-settings.json":"settings.json");
     readonly string[] pages={"陪伴","对话","任务","设备","记忆","设置"}, modeIds={"talk","focus","meeting"};
     readonly bool test;
     Forms.NotifyIcon? tray;
     CancellationTokenSource? request;
     dynamic? voice;
     string alias="玄冥",mode="talk",robot="正在连接",historyId="";
+    string? lastEpoch;
     bool mini,hub,reading,checking,exit;
     int page;
     JsonObject? state,rover;
@@ -123,7 +124,7 @@ public partial class MainWindow : Window
     void HideWindow(object o,RoutedEventArgs e)=>Hide();
     void Save(){
         Directory.CreateDirectory(Path.GetDirectoryName(config)!);
-        File.WriteAllText(config,System.Text.Json.JsonSerializer.Serialize(new{alias,reading,still=Orb.Still}));
+        File.WriteAllText(config,System.Text.Json.JsonSerializer.Serialize(new{alias=ScopedHub?null:alias,reading,still=Orb.Still}));
     }
     void ToggleAudio(object o,RoutedEventArgs e){reading=!reading;Save();if(!reading)Silence();ShowState();Toast(reading?"已开启 Windows 语音朗读":"已关闭朗读");}
     void Silence(){try{voice?.Speak("",3);}catch{}}
@@ -148,7 +149,7 @@ public partial class MainWindow : Window
         try{
             await Post("update",new{op,value,id});
             await Refresh();
-            if(op=="pair")Toast(value.ToString()==""?"已解除语音共享":"已配对，唤醒机器人即可续聊。");
+            if(op=="pair")Toast(value.ToString()==""?"已解除语音共享":"已配对，共享范围依两端设置。");
         }
         catch{Toast("中枢未确认更改");}
     }
@@ -191,7 +192,14 @@ public partial class MainWindow : Window
             try{state=await Get("state");hub=state?["local"]?.GetValue<bool>()==true;}catch{state=null;hub=false;}
             try{rover=await device;robot="v"+rover!["version"]+"  ·  "+rover["rssi"]+" dBm";}catch{rover=null;robot="未连接";}
             if(hub&&state!=null){
-                if(!old&&state["prefs"]?["alias"]?.ToString() is {Length:>0} saved)alias=saved;
+                if(ScopedHub){
+                    alias=state["prefs"]?["alias"]?.ToString() is {Length:>0} name?name:"你";
+                    var epoch=state["epoch"]?.ToString();
+                    if(lastEpoch!=null && epoch!=lastEpoch){
+                        turns.Clear();historyId="";Silence();Question.Text="";Answer.Text="";
+                    }
+                    lastEpoch=epoch;
+                }else if(!old&&state["prefs"]?["alias"]?.ToString() is {Length:>0} saved)alias=saved;
                 mode=state["prefs"]?["mode"]?.ToString()??mode;
                 if(state["messages"] is JsonArray items && items.LastOrDefault() is JsonNode last && request==null){
                     var id=last["id"]!.ToString();
@@ -253,7 +261,7 @@ public partial class MainWindow : Window
         void Command(string title,Action action)=>Body.Children.Add(Btn(title,action,true));
         Line(pages[n],25,"Text");
         if(n==1){
-            Line("本窗口保留最近 24 轮。发送时使用已配置的在线对话模型。");
+            Line("本窗口保留最近 24 轮。对话模型按中枢或客户端配置使用。");
             if(turns.Count==0)Heading("暂无对话记录");
             foreach(var t in turns.AsEnumerable().Reverse()){Heading(t.user);Line(t.reply,15);}
         }
@@ -275,13 +283,22 @@ public partial class MainWindow : Window
             Command("急停并核验底盘",async()=>Toast(await Brake()));
             Heading("跨端续聊");
             Line(VoiceStatus());
-            if(hub&&state?["candidate"] is JsonNode device)Command("配对语音设备 "+device,async()=>{if(MessageBox.Show("仅确认刚才唤醒的机器人。配对会清空中枢历史，之后两端可共享最近 6 轮对话。确认配对？","彼岸",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await Update("pair",device.ToString());});
+            var consent=ScopedHub
+                ?"仅确认刚才唤醒的机器人。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，移动还需单次授权。确认配对？"
+                :"仅确认刚才唤醒的机器人。配对会清空中枢历史，之后两端可共享最近 6 轮对话。确认配对？";
+            if(hub&&state?["candidate"] is JsonNode device)Command("配对语音设备 "+device,async()=>{
+                if(MessageBox.Show(consent,"彼岸",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await Update("pair",device.ToString());
+            });
             if(hub&&!string.IsNullOrEmpty(state?["prefs"]?["paired"]?.ToString()))Command("解除语音共享",async()=>await Update("pair",""));
             Command("刷新连接",async()=>{await Refresh();Go(3);});
         }
         if(n==4){
             Heading("我该怎么称呼你？");var box=new TextBox{Text=alias,Background=B("Well"),Foreground=B("Text"),Padding=new Thickness(12),MaxLength=16,BorderThickness=new Thickness(0)};Body.Children.Add(box);
-            Command("保存称呼",async()=>{alias=box.Text.Trim();if(alias=="")alias="玄冥";Save();await Update("alias",alias);Toast("已保存本机称呼");});
+            if(ScopedHub)Command("在中枢保存称呼",async()=>{
+                if(!hub){Toast("中枢离线，未保存。");return;}
+                await Update("alias",box.Text.Trim());
+            });
+            else Command("保存称呼",async()=>{alias=box.Text.Trim();if(alias=="")alias="玄冥";Save();await Update("alias",alias);Toast("已保存本机称呼");});
             Heading("对话隐私");Line("独立模式的聊天历史仅保存在内存。清除不影响外部模型服务的记录。");
             Command("清空近期对话",async()=>{if(MessageBox.Show("确认清空当前桌面和已连接中枢的会话？","彼岸",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;Interrupt();turns.Clear();Question.Text="";Answer.Text=alias+"，今天想聊点什么？";RenderSide();await Update("clear","");});
         }
@@ -289,7 +306,7 @@ public partial class MainWindow : Window
             Heading("Windows 原生桌面   ·   4.1");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
             Command(Orb.Still?"恢复动态光环":"减少动态效果",()=>{Orb.Still=!Orb.Still;Orb.InvalidateVisual();Save();Go(5);});
-            Heading("连接");Line(Connection.Text);Line("独立模式可直接聊天、查看机器人和操作本机媒体。共享会话与任务提醒需要本机中枢。");
+            Heading("连接");Line(Connection.Text);Line(ScopedHub?"对话需要本机中枢。查看机器人和急停还需配置小车地址。":"独立模式可直接聊天、查看机器人和操作本机媒体。共享会话与任务提醒需要本机中枢。");
             Command("退出桌面程序",Quit);
         }
     }

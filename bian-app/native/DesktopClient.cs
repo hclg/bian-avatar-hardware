@@ -21,8 +21,9 @@ public static class DesktopClient
         BaseAddress=new Uri("http://127.0.0.1:8010/api/v4/"),Timeout=TimeSpan.FromSeconds(3)};
     static readonly HttpClient ChatClient=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
         BaseAddress=Client.BaseAddress,Timeout=TimeSpan.FromSeconds(38)};
+    public static bool ScopedHub=>!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN"));
     static string RobotBase => Environment.GetEnvironmentVariable("BIAN_ROVER_URL") is {Length:>0} addr
-        ? addr.TrimEnd('/')+"/api/" : string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN"))
+        ? addr.TrimEnd('/')+"/api/" : !ScopedHub
         ? Robot : throw new InvalidOperationException("请配置小车地址");
     const string Robot="http://192.168.1.144/api/";
     // A scoped desktop credential must never accompany a direct request to the rover.
@@ -86,7 +87,7 @@ public static class DesktopClient
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true);
         }
-        if(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN")))
+        if(ScopedHub)
             return "本机中枢离线，未调用旧版服务。";
         // No web page or local server is required. Supply only the private user's text over stdin.
         var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Projects","xiaozhi-server");
