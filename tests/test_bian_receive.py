@@ -78,3 +78,5 @@ class Receive(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.bridge.await_args.args[1], "彼岸，几点了")
         await self.module.startToChat(c, json.dumps(dict(speaker="b", content="彼岸前进")))
         self.tool.assert_not_called()
+        await self.module.startToChat(c, json.dumps(dict(speaker="b", content="彼岸前进")))
+        self.tool.assert_not_called()

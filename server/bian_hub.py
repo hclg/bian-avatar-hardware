@@ -39,7 +39,7 @@ class Hub:
         self.seen = {}
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
-        self.arm = None
+        self.arm = self.motion_id = None
         self.motion = config.get("move") is True
         self.session = Session(config["database"])
         self.busy = False
@@ -58,15 +58,23 @@ class Hub:
         self.seen = {k: v for k, v in self.seen.items() if v > now}
         self.seen[key] = data["expires"]
         if op == "hello":
-            return session.bridge(dict(device=device, op=op))
+            state = session.bridge(dict(device=device, op=op))
+            motion_id = data.get("motion_id", "")
+            if not re.fullmatch("[0-9a-f]{32}", motion_id):
+                motion_id = None
+            if motion_id != self.motion_id:
+                self.arm = None
+                self.motion_id = motion_id
+            return state
         if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
             return {}
         if op == "permit" and self.arm:
-            target, epoch, deadline = self.arm
+            target, epoch, motion_id, deadline = self.arm
             self.arm = None
             return dict(
                 allow=self.motion
                 and data["action"] == target
+                and motion_id == self.motion_id == data.get("motion_id")
                 and epoch == session.epoch
                 and time.monotonic() < deadline
             )
@@ -104,6 +112,8 @@ class Hub:
                             await ws.send_json({"id": data["id"], "result": result})
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
+                finally:
+                    self.arm = self.motion_id = None
                 await asyncio.sleep(3)
 
     async def desktop(self, text):
@@ -123,8 +133,8 @@ class Hub:
                 return "我在。"
             if cmd.startswith("仅授权一次"):
                 target = MOVES.get(cmd.removeprefix("仅授权一次"))
-                if self.motion and target and s.prefs["paired"]:
-                    self.arm = target, s.epoch, time.monotonic() + 10
+                if self.motion and self.motion_id and target and s.prefs["paired"]:
+                    self.arm = target, s.epoch, self.motion_id, time.monotonic() + 10
                     status = "verified"
                     return "已授权此方向一次，十秒后失效。"
                 status = "denied"

@@ -91,9 +91,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
 
         address = str(self.server.make_url("/bian/hub")).replace("http:", "ws:")
         self.hub = Hub(
-            dict(
-                database=":memory:", bridge_url=address, move=True, apps=["qqmusic"], share_context=True
-            ),
+            dict(database=":memory:", bridge_url=address, move=True, apps=["qqmusic"], share_context=True),
             launch,
         )
         self.pc = await self.client(self.hub.application())
@@ -183,9 +181,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
     async def mcp(self, sock, method, result):
         request = (await sock.receive_json(timeout=2))["payload"]
         self.assertEqual(request["method"], method)
-        await sock.send_json(
-            dict(type="mcp", payload=dict(jsonrpc="2.0", id=request["id"], result=result))
-        )
+        await sock.send_json(dict(type="mcp", payload=dict(jsonrpc="2.0", id=request["id"], result=result)))
         return request["params"]
 
     async def test_only_authorized_motion_and_stop(self):
@@ -211,6 +207,25 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         params = await self.mcp(sock, "tools/call", dict(isError=True))
         self.assertEqual(params["arguments"]["action"], "brake")
         self.assertIn("现场停机", await self.answer(sock))
+
+    async def test_brake_and_reconnect_invalidate_motion_grants(self):
+        await self.add_hub()
+        sock = await self.connect()
+        await self.pair()
+        await self.post("stream", message="仅授权一次前进")
+        self.assertIsNotNone(self.hub.arm)
+        await self.text(sock, "停车")
+        self.assertIn("现场停机", await self.answer(sock))
+        self.assertIsNone(self.hub.arm)
+        await self.post("stream", message="仅授权一次前进")
+        self.assertIsNotNone(self.hub.arm)
+        await sock.close()
+        new = await self.connect(mcp=True)
+        await self.mcp(new, "initialize", dict(protocolVersion="2024-11-05"))
+        await self.mcp(new, "tools/list", dict(tools=[dict(name="self.chassis.move")]))
+        await self.text(new, "彼岸前进")
+        self.assertIn("授权", await self.answer(new))
+        self.assertIsNone(self.hub.arm)
 
     async def test_audio_wire_and_abort(self):
         requests = []

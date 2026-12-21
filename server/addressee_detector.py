@@ -316,7 +316,10 @@ def on_connection(conn, text, turn=None):
     changed = bool(prev and speaker and prev != speaker)
     if changed:
         conn._last_assistant_reply_time = 0
+        conn._bian_block_effects = True
     grants = getattr(conn, "bian_grants", ()) if getattr(conn, "bian_authenticated", False) else ()
+    if getattr(conn, "_bian_block_effects", False):
+        grants = ()
     result = route(
         text,
         mode=getattr(conn, "config", {}).get("bian_address", "enforce"),

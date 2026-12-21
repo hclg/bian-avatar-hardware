@@ -123,6 +123,7 @@ class Voice:
     def __init__(self, gateway, ws, version):
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
+        self.motion_id = uuid.uuid4().hex
         self.segment = Segment(gateway.cfg.get("threshold", 450))
         self.codec = self.task = self.discovery = None
         self.serial = 0
@@ -196,7 +197,10 @@ class Voice:
             except (TimeoutError, TypeError, AttributeError, ConnectionError):
                 return
 
-        await asyncio.gather(self.g.link.call(self.g.alias, "hello"), tools())
+        await asyncio.gather(self.sync_hub(), tools())
+
+    async def sync_hub(self):
+        return await self.g.link.call(self.g.alias, "hello", motion_id=self.motion_id)
 
     async def motion(self, action):
         if "self.chassis.move" not in self.tools:
@@ -345,11 +349,14 @@ class Voice:
         if choice.address == "ASK":
             return "你指的是哪一个？", "clarify"
         if choice.intent == "brake":
+            # Retire every unused authorization immediately, even without a brake ACK.
+            self.motion_id = uuid.uuid4().hex
             k = turn.attempt("tool", "local")
             try:
                 ok = await self.motion("brake")
             finally:
                 turn.record(k, "local", calls=1)
+            await self.sync_hub()
             return (
                 "收到刹车回执，请现场确认。" if ok else "没有刹车回执，请现场停机。",
                 "accepted" if ok else "failed",
@@ -364,7 +371,7 @@ class Voice:
                 "语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
                 "verified",
             )
-        state = await g.link.call(g.alias, "hello")
+        state = await self.sync_hub()
         epoch = state.get("epoch") if state.get("paired") else None
         if epoch != self.epoch:
             self.history.clear()
@@ -375,7 +382,11 @@ class Voice:
             key = turn.attempt("tool", "local")
             try:
                 if choice.intent == "move":
-                    permit = await g.link.call(g.alias, "permit", epoch=epoch, action=choice.target)
+                    if "self.chassis.move" not in self.tools:
+                        return "没有发现底盘能力，未执行。", "denied"
+                    permit = await g.link.call(
+                        g.alias, "permit", epoch=epoch, action=choice.target, motion_id=self.motion_id
+                    )
                     if (
                         permit.get("allow") is not True
                         or g.active is not self
