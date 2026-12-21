@@ -1,3 +1,32 @@
+from bian_meter import current as current_turn
+
+def _request(client, params, route="primary"):
+    turn = current_turn.get()
+    if turn is None:
+        return client.chat.completions.create(**params)
+    key = turn.attempt("llm", route)
+    try:
+        return ObservedStream(client.chat.completions.create(**params), turn, key)
+    except Exception:
+        turn.record(key, "missing")
+        raise
+
+
+class ObservedStream:
+    def __init__(self, raw, turn, key):
+        self.raw, self.turn, self.key = raw, turn, key
+
+    def __iter__(self):
+        for chunk in self.raw:
+            usage = getattr(chunk, "usage", None)
+            if usage and hasattr(usage, "model_dump"):
+                self.turn.tokens(self.key, usage.model_dump())
+            yield chunk
+
+    def close(self):
+        self.raw.close()
+
+
 import httpx
 import openai
 from openai.types import CompletionUsage
@@ -76,7 +105,7 @@ class LLMProvider(LLMProviderBase):
 
         model_key_msg = check_model_key("LLM", self.api_key)
         if model_key_msg:
-            logger.bind(tag=TAG).error(model_key_msg)
+            logger.bind(tag=TAG).error("模型凭据配置无效")
         self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout)
 
         # Optional multi-model routing:
@@ -167,14 +196,14 @@ class LLMProvider(LLMProviderBase):
         self._apply_thinking_disabled(request_params)
 
         try:
-            responses = self.client.chat.completions.create(**request_params)
+            responses = _request(self.client, request_params)
         except Exception as e:
             if self.fallback_client:
-                logger.bind(tag=TAG).warning(f"主模型 {self.model_name} 异常 ({e})，自动切换兜底模型 {self.fallback_model_name}")
+                logger.bind(tag=TAG).warning(f"主模型 {self.model_name} 异常 ({type(e).__name__})，自动切换兜底模型 {self.fallback_model_name}")
                 fb_params = dict(request_params)
                 fb_params["model"] = self.fallback_model_name
                 fb_params.pop("extra_body", None)
-                responses = self.fallback_client.chat.completions.create(**fb_params)
+                responses = _request(self.fallback_client, fb_params, "fallback")
             else:
                 raise
 
@@ -240,16 +269,16 @@ class LLMProvider(LLMProviderBase):
             logger.bind(tag=TAG).info(f"[双模型路由] 极速日常对话 -> {self.model_name}")
 
         try:
-            stream = active_client.chat.completions.create(**request_params)
+            stream = _request(active_client, request_params)
         except Exception as e:
             fb_client = self.client if use_agent else self.fallback_client
             fb_model = self.model_name if use_agent else self.fallback_model_name
             if fb_client and fb_model:
-                logger.bind(tag=TAG).warning(f"模型 {request_params['model']} 工具调用异常 ({e})，自动切换兜底模型 {fb_model}")
+                logger.bind(tag=TAG).warning(f"模型 {request_params['model']} 工具调用异常 ({type(e).__name__})，自动切换兜底模型 {fb_model}")
                 fb_params = dict(request_params)
                 fb_params["model"] = fb_model
                 fb_params.pop("extra_body", None)
-                stream = fb_client.chat.completions.create(**fb_params)
+                stream = _request(fb_client, fb_params, "fallback")
             else:
                 raise
 

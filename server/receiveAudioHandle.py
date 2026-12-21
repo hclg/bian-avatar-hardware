@@ -56,7 +56,7 @@ async def startToChat(conn: "ConnectionHandler", text):
             if "speaker" in data and "content" in data:
                 speaker_name = data["speaker"]
                 actual_content = data["content"]
-                conn.logger.bind(tag=TAG).info(f"解析到说话人信息: {speaker_name}")
+                conn.logger.bind(tag=TAG).info("收到说话人标记")
 
                 # 仅在该说话人首次出现时保留 {"speaker":...} JSON，让模型自然称呼一次；
                 # 后续轮降为纯文本，避免每轮重复出现名字诱导模型反复称呼
@@ -105,7 +105,7 @@ async def startToChat(conn: "ConnectionHandler", text):
     if not is_wakeup_greeting and not is_manual_ptt and not getattr(conn, "close_after_chat", False):
         decision, reason = await check_addressed_to_bian(conn, actual_text)
         conn.logger.bind(tag=TAG).info(
-            f"[对话对象判断] 语音='{actual_text}' -> {decision} ({reason})"
+            f"[对话对象判断] {decision}"
         )
         if decision == "STANDBY":
             conn._ignored_non_addressed_count = 0
@@ -230,7 +230,7 @@ async def check_bind_device(conn: "ConnectionHandler"):
     if conn.bind_code:
         # 确保bind_code是6位数字
         if len(conn.bind_code) != 6:
-            conn.logger.bind(tag=TAG).error(f"无效的绑定码格式: {conn.bind_code}")
+            conn.logger.bind(tag=TAG).error("无效的绑定码格式")
             text = "绑定码格式错误，请检查配置。"
             await send_stt_message(conn, text)
             return
@@ -251,7 +251,7 @@ async def check_bind_device(conn: "ConnectionHandler"):
                 num_packets = await audio_to_data(num_path)
                 conn.tts.tts_audio_queue.put((SentenceType.MIDDLE, num_packets, None))
             except Exception as e:
-                conn.logger.bind(tag=TAG).error(f"播放数字音频失败: {e}")
+                conn.logger.bind(tag=TAG).error(f"播放数字音频失败: {type(e).__name__}")
                 continue
         conn.tts.tts_audio_queue.put((SentenceType.LAST, [], None))
     else:

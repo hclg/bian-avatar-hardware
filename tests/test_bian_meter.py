@@ -1,0 +1,47 @@
+import sys
+import tempfile
+from pathlib import Path
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from bian_meter import Meter, summarize
+
+
+class MeterTests(unittest.TestCase):
+    def test_fallback_cache_and_cancel(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "events"
+            m = Meter(path, dict(fallback_input=2, fallback_cached=1, fallback_output=4))
+            t = m.turn()
+            t.attempt("llm")
+            b = t.attempt("llm", "fallback")
+            for _ in range(2):
+                t.tokens(b, dict(prompt_tokens=120, completion_tokens=10,
+                                 prompt_tokens_details={"cached_tokens": 50}))
+            t.finish("cancelled")
+            t.finish("verified")
+            row = path.read_text()
+            stats = summarize([row, row])
+            self.assertEqual(stats["turns"], 1)
+            self.assertEqual(stats["outcomes"], {"cancelled": 1})
+            self.assertEqual(stats["units"]["input"], 70)
+            self.assertEqual(stats["costs_and_counts"]["known_cost"], .00023)
+            self.assertEqual(stats["costs_and_counts"]["unpriced_attempts"], 1)
+            self.assertIsNone(stats["cost_per_verified"])
+
+    def test_disabled_and_schema(self):
+        t = Meter().turn()
+        with self.assertRaises(ValueError):
+            t.record(t.attempt("asr"), "estimated", transcript="hello")
+        t.finish("ignored")
+
+    def test_cost_and_verified_denominator(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "events"
+            m = Meter(path, dict(seconds=.1, characters=.01))
+            t = m.turn()
+            t.record(t.attempt("asr"), "measured", seconds=4)
+            t.record(t.attempt("tts"), "estimated", characters=10)
+            t.finish("verified")
+            m.turn().finish("accepted")
+            self.assertEqual(summarize(path.read_text().splitlines())["cost_per_verified"], .5)
