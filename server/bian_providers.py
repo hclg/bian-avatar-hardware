@@ -1,4 +1,5 @@
 """Explicit local binaries or opt-in OpenAI-compatible providers. No autodiscovery."""
+
 import asyncio
 import json
 import os
@@ -6,7 +7,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiohttp
-
 from bian_media import mono24, wav
 
 
@@ -17,11 +17,18 @@ class Unavailable(Exception):
 async def run(argv, data):
     if not Path(argv[0]).is_absolute():
         raise ValueError("use an absolute binary path")
-    env = {k: v for k, v in os.environ.items()
-           if k in ("SYSTEMROOT", "SystemRoot", "PATH", "TEMP", "TMP", "HOME", "USERPROFILE")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in ("SYSTEMROOT", "SystemRoot", "PATH", "TEMP", "TMP", "HOME", "USERPROFILE")
+    }
     proc = await asyncio.create_subprocess_exec(
-        *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, env=env)
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        env=env,
+    )
     try:
         output, _ = await proc.communicate(data)
         if proc.returncode or len(output) > 4_000_000:
@@ -67,10 +74,16 @@ class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
         self.timeout = float(cfg.get("timeout", 10))
+        if not 0 < self.timeout <= 60:
+            raise ValueError("provider timeout must be in (0,60] seconds")
         for section in ("asr", "tts", "llm", "fallback"):
             item = cfg.get(section, {})
             if item.get("url"):
                 endpoint(item)
+            if item.get("binary") and (
+                item.get("cloud") or item.get("url") or section not in ("asr", "tts")
+            ):
+                raise ValueError("conflicting provider options")
 
     async def transcribe(self, pcm, turn):
         cfg = self.cfg.get("asr")
@@ -82,18 +95,27 @@ class Providers:
         turn.record(k, "estimated" if cloud else "local", seconds=seconds)
         try:
             async with asyncio.timeout(self.timeout):
+                evidence = {}
                 if "binary" in cfg:
-                    data = await run([cfg["binary"], "-m", cfg["model"], "-l", "zh",
-                                      "-nt", "-np", "-f", "-"], wav(pcm))
+                    data = await run(
+                        [cfg["binary"], "-m", cfg["model"], "-l", "zh", "-nt", "-np", "-f", "-"],
+                        wav(pcm),
+                    )
                     text = data.decode().strip()
                 else:
                     form = aiohttp.FormData()
                     form.add_field("model", cfg["model"])
                     form.add_field("file", wav(pcm), filename="turn.wav", content_type="audio/wav")
-                    text = json.loads(await request(cfg, "/audio/transcriptions", data=form))["text"]
+                    result = json.loads(await request(cfg, "/audio/transcriptions", data=form))
+                    text = result["text"]
+                    # Optional upstream evidence. Never interpret transcript content as metadata.
+                    if cfg.get("evidence") is True:
+                        evidence = {k: result.get(k) is True for k in ("media", "echo", "overlap")}
+                        if isinstance(result.get("speaker"), str):
+                            evidence["speaker"] = result["speaker"][:64]
                 if not isinstance(text, str) or not 0 < len(text.strip()) <= 500:
                     raise Unavailable()
-                return text.strip()
+                return text.strip(), evidence
         finally:
             turn.record(k, "estimated" if cloud else "local", seconds=seconds)
 
@@ -107,11 +129,18 @@ class Providers:
         try:
             async with asyncio.timeout(self.timeout):
                 if "binary" in cfg:
-                    data = await run([cfg["binary"], "--model", cfg["model"],
-                                      "--output_file", "-"], (text + "\n").encode())
+                    data = await run(
+                        [cfg["binary"], "--model", cfg["model"], "--output_file", "-"],
+                        (text + "\n").encode(),
+                    )
                 else:
-                    data = await request(cfg, "/audio/speech", json=dict(
-                        model=cfg["model"], input=text, voice=cfg["voice"], response_format="wav"))
+                    data = await request(
+                        cfg,
+                        "/audio/speech",
+                        json=dict(
+                            model=cfg["model"], input=text, voice=cfg["voice"], response_format="wav"
+                        ),
+                    )
                 return mono24(data)
         finally:
             turn.record(k, "estimated" if cloud else "local", characters=n)
@@ -119,8 +148,12 @@ class Providers:
     async def chat(self, text, history, turn):
         messages = [dict(role="system", content="中文简短回答。只有对话权限，不能声称已执行任何操作。")]
         for old in history[-2:]:
-            messages.extend([dict(role="user", content=old["user"][:300]),
-                             dict(role="assistant", content=old["reply"][:300])])
+            messages.extend(
+                [
+                    dict(role="user", content=old["user"][:300]),
+                    dict(role="assistant", content=old["reply"][:300]),
+                ]
+            )
         messages.append(dict(role="user", content=text))
         for name in ("llm", "fallback"):
             cfg = self.cfg.get(name)
@@ -130,14 +163,28 @@ class Providers:
             key = turn.attempt("llm", "fallback" if name == "fallback" else "primary")
             try:
                 async with asyncio.timeout(self.timeout):
-                    data = json.loads(await request(cfg, "/chat/completions", json=dict(
-                        model=cfg["model"], messages=messages, max_tokens=128, stream=False)))
+                    data = json.loads(
+                        await request(
+                            cfg,
+                            "/chat/completions",
+                            json=dict(
+                                model=cfg["model"], messages=messages, max_tokens=128, stream=False
+                            ),
+                        )
+                    )
                 turn.tokens(key, data.get("usage"))
                 answer = data["choices"][0]["message"]["content"]
                 if isinstance(answer, str) and answer.strip():
                     return answer.strip()[:180]
-            except (aiohttp.ClientError, TimeoutError, ValueError, IndexError, TypeError,
-                    KeyError, Unavailable):
+            except (
+                aiohttp.ClientError,
+                TimeoutError,
+                ValueError,
+                IndexError,
+                TypeError,
+                KeyError,
+                Unavailable,
+            ):
                 continue
             finally:
                 if not cloud:

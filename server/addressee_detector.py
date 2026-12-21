@@ -1,62 +1,206 @@
 """Local addressing policy shared by both voice entry points."""
-from dataclasses import dataclass
+
 import re
 import time
+from dataclasses import dataclass
 
 import bian_apps
 
 # 1. 明确呼叫“彼岸”的称呼词 -> 直接判定为对她说话 (0ms)
 DIRECT_CALL_PATTERNS = (
-    "彼岸", "小彼岸", "阿岸", "小智",
-    "老婆", "宝贝", "宝宝", "亲爱的", "女友", "女朋友", "乖乖", "小可爱",
+    "彼岸",
+    "小彼岸",
+    "阿岸",
+    "小智",
+    "老婆",
+    "宝贝",
+    "宝宝",
+    "亲爱的",
+    "女友",
+    "女朋友",
+    "乖乖",
+    "小可爱",
 )
 
 # 1.5 明确给“彼岸漫游体”下达的底盘运动/动作/系统控制指令 -> 0ms 直接放行
 ROVER_COMMAND_PATTERNS = (
-    "前进", "往前", "向前", "直走", "走一点", "走一步", "走两步", "过来", "走过来",
-    "后退", "往后", "向后", "退后", "倒车", "退一点", "退一步",
-    "左转", "向左", "往左", "右转", "向右", "往右", "掉头", "转弯",
-    "转圈", "转个圈", "转一圈", "原地转", "停下", "停车", "急停", "别动", "立定",
-    "扭一扭", "扭动", "跳个舞", "跳舞", "巡逻", "巡检", "凑近", "动一下", "动一动",
-    "校准", "左轮", "右轮", "检查更新", "系统更新", "远程更新", "升级系统", "升级固件",
-    "固件版本", "内核版本", "硬件状态", "音量", "大声点", "小声点", "声音大", "声音小",
-    "休眠", "省电", "关机", "深度休眠", "睡一会",
+    "前进",
+    "往前",
+    "向前",
+    "直走",
+    "走一点",
+    "走一步",
+    "走两步",
+    "过来",
+    "走过来",
+    "后退",
+    "往后",
+    "向后",
+    "退后",
+    "倒车",
+    "退一点",
+    "退一步",
+    "左转",
+    "向左",
+    "往左",
+    "右转",
+    "向右",
+    "往右",
+    "掉头",
+    "转弯",
+    "转圈",
+    "转个圈",
+    "转一圈",
+    "原地转",
+    "停下",
+    "停车",
+    "急停",
+    "别动",
+    "立定",
+    "扭一扭",
+    "扭动",
+    "跳个舞",
+    "跳舞",
+    "巡逻",
+    "巡检",
+    "凑近",
+    "动一下",
+    "动一动",
+    "校准",
+    "左轮",
+    "右轮",
+    "检查更新",
+    "系统更新",
+    "远程更新",
+    "升级系统",
+    "升级固件",
+    "固件版本",
+    "内核版本",
+    "硬件状态",
+    "音量",
+    "大声点",
+    "小声点",
+    "声音大",
+    "声音小",
+    "休眠",
+    "省电",
+    "关机",
+    "深度休眠",
+    "睡一会",
 )
 
 # 2.5 明显指向第三人或背景音的关键词（活跃对话期仍交由 LLM 复核）
 THIRD_PARTY_HINTS = (
-    "妈", "爸", "哥", "姐", "弟", "妹", "老板", "同事", "快递", "外卖",
-    "直播间", "小黄车", "点赞关注", "喂你好", "哪位",
+    "妈",
+    "爸",
+    "哥",
+    "姐",
+    "弟",
+    "妹",
+    "老板",
+    "同事",
+    "快递",
+    "外卖",
+    "直播间",
+    "小黄车",
+    "点赞关注",
+    "喂你好",
+    "哪位",
 )
 
 # 2. 明确告知“不是跟你说/要求安静/在打电话” -> 直接静默退回待机 (0ms)
 EXPLICIT_DISMISS_PATTERNS = (
-    "不是跟你说", "不是和你说话", "不是跟你说话", "不是和你说", "不是叫你", "不是喊你",
-    "没叫你", "没跟你说", "没和你说话", "没跟你说话", "没喊你", "没有叫你",
-    "别插嘴", "别说话", "先别说话", "你先安静", "安静一会", "安静一下", "安静点",
-    "先闭嘴", "闭嘴吧", "不用理我", "别理我", "不用管我",
-    "我在打电话", "我接个电话", "打个电话", "接个电话",
-    "先退下", "退下吧", "你先休息", "休息吧", "去待机", "待机吧",
+    "不是跟你说",
+    "不是和你说话",
+    "不是跟你说话",
+    "不是和你说",
+    "不是叫你",
+    "不是喊你",
+    "没叫你",
+    "没跟你说",
+    "没和你说话",
+    "没跟你说话",
+    "没喊你",
+    "没有叫你",
+    "别插嘴",
+    "别说话",
+    "先别说话",
+    "你先安静",
+    "安静一会",
+    "安静一下",
+    "安静点",
+    "先闭嘴",
+    "闭嘴吧",
+    "不用理我",
+    "别理我",
+    "不用管我",
+    "我在打电话",
+    "我接个电话",
+    "打个电话",
+    "接个电话",
+    "先退下",
+    "退下吧",
+    "你先休息",
+    "休息吧",
+    "去待机",
+    "待机吧",
 )
 
 # 3. 极短无意义环境杂音/单字语气词（在长时间无人对话后出现时忽略）
 SHORT_NOISE_WORDS = {
-    "嗯", "啊", "哦", "呃", "额", "唉", "哎", "喂", "哈", "嘶", "咳", "啧", "唔", "嘿", "呀", "哇",
+    "嗯",
+    "啊",
+    "哦",
+    "呃",
+    "额",
+    "唉",
+    "哎",
+    "喂",
+    "哈",
+    "嘶",
+    "咳",
+    "啧",
+    "唔",
+    "嘿",
+    "呀",
+    "哇",
 }
 
 
-MOVES = {"前进": "forward", "往前走": "forward", "后退": "backward",
-         "左转": "turn_left", "右转": "turn_right"}
-BRAKES = {"停车", "停下", "停止", "急停", "停止移动", "别动", "立定", "立刻停车",
-          "别往前了", "不要动", "快停", "刹车", "停"}
+MOVES = {
+    "前进": "forward",
+    "往前走": "forward",
+    "后退": "backward",
+    "左转": "turn_left",
+    "右转": "turn_right",
+}
+BRAKES = {
+    "停车",
+    "停下",
+    "停止",
+    "急停",
+    "停止移动",
+    "别动",
+    "立定",
+    "立刻停车",
+    "别往前了",
+    "不要动",
+    "快停",
+    "刹车",
+    "停",
+}
 SILENCE = {"停止播报", "停一下播报", "停止朗读", "别念了", "不用读了", "停止说话"}
 NAME = re.compile(r"^(?:你好|嘿|嗨)?(?:小彼岸|彼岸|阿岸)")
-QUOTED = re.compile(r"[“”「」『』《》\"'‘’]|(?:他|她|我|老师|刚才|别人|有人|电视|视频|小孩)说|"
-                    r"转述|台词|如果|假如|比如|举例|复述|直播间|小黄车|点赞关注|下一集")
+QUOTED = re.compile(
+    r"[“”「」『』《》\"'‘’]|(?:他|她|我|老师|刚才|别人|有人|电视|视频|小孩)说|"
+    r"转述|台词|如果|假如|比如|举例|复述|直播间|小黄车|点赞关注|下一集"
+)
 SIDE = re.compile(r"^(?:妈|爸|哥|姐|弟|妹|老师|老公|老婆|同事|老板|宝贝|宝宝|快递|外卖|小王|小李|大家)")
 NEGATIVE = re.compile(r"不要|不许|不用|别再|别动|别|禁止|不准|取消|没让|没有让")
-CONTROL = re.compile(r"打开|启动|开启|前进|后退|往前|往后|向前|向后|左转|右转|转圈|"
-                     r"移动|巡逻|走一|关机|重启|休眠|升级|删除|发送|点一下|点击|跳舞|停车|急停|停下")
+CONTROL = re.compile(
+    r"打开|启动|开启|前进|后退|往前|往后|向前|向后|左转|右转|转圈|"
+    r"移动|巡逻|走一|关机|重启|休眠|升级|删除|发送|点一下|点击|跳舞|停车|急停|停下"
+)
 
 
 def compact(text):
@@ -96,8 +240,19 @@ class Decision:
     target: str = ""
 
 
-def decide(text, *, wake=False, manual=False, age=float("inf"), changed=False,
-           media=False, echo=False, overlap=False, grants=(), moving=False):
+def decide(
+    text,
+    *,
+    wake=False,
+    manual=False,
+    age=float("inf"),
+    changed=False,
+    media=False,
+    echo=False,
+    overlap=False,
+    grants=(),
+    moving=False,
+):
     raw = compact(text)
     cmd = command(text)
     named = bool(NAME.match(raw))
@@ -127,11 +282,14 @@ def decide(text, *, wake=False, manual=False, age=float("inf"), changed=False,
     if target:
         kind = "move" if cmd in MOVES else "app"
         # A recent reply or a wake event alone never grants permission to act.
-        return Decision("YES", "exact", kind,
-                        (named or manual) and not changed and kind in grants, target)
+        return Decision(
+            "YES", "exact", kind, (named or manual) and not changed and kind in grants, target
+        )
     if CONTROL.search(cmd):
         return Decision("YES", "not_exact", "deny")
-    if not direct and not re.search(r"^(那|再|继续|还有|然后|为什么|怎么|好|是|不对|嗯|对|可以|谢谢|你)|[吗呢？?]$", raw):
+    if not direct and not re.search(
+        r"^(那|再|继续|还有|然后|为什么|怎么|好|是|不对|嗯|对|可以|谢谢|你)|[吗呢？?]$", raw
+    ):
         return Decision("NO", "unrelated")
     return Decision("YES", "direct" if direct else "followup", "chat")
 
@@ -159,12 +317,17 @@ def on_connection(conn, text, turn=None):
     if changed:
         conn._last_assistant_reply_time = 0
     grants = getattr(conn, "bian_grants", ()) if getattr(conn, "bian_authenticated", False) else ()
-    result = route(text, mode=getattr(conn, "config", {}).get("bian_address", "enforce"),
-                   wake=getattr(conn, "just_woken_up", False),
-                   manual=getattr(conn, "client_listen_mode", "") == "manual",
-                   age=now - last, changed=changed, grants=grants, turn=turn,
-                   **{k: bool(getattr(conn, "bian_" + k, False))
-                      for k in ("media", "echo", "overlap", "moving")})
+    result = route(
+        text,
+        mode=getattr(conn, "config", {}).get("bian_address", "enforce"),
+        wake=getattr(conn, "just_woken_up", False),
+        manual=getattr(conn, "client_listen_mode", "") == "manual",
+        age=now - last,
+        changed=changed,
+        grants=grants,
+        turn=turn,
+        **{k: bool(getattr(conn, "bian_" + k, False)) for k in ("media", "echo", "overlap", "moving")},
+    )
     if speaker and result.address == "YES":
         conn._bian_speaker = speaker
     return result

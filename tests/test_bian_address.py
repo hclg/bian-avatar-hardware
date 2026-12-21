@@ -1,18 +1,41 @@
 """Synthetic transcripts only. Labels specify desired behavior, not model outputs."""
-from collections import Counter
-from pathlib import Path
+
 import sys
 import unittest
+from collections import Counter
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from addressee_detector import decide, legacy, route
 
 
 def examples():
+    for text in ("没叫你", "我在打电话", "安静一下", "先别说话", "先退下", "别理我"):
+        yield text, dict(age=1), "STANDBY", "none", False
+    for family in ("爸爸", "妈妈", "同事", "老板"):
+        for text in ("，吃饭了", "，请拿一下包", "，你在听吗"):
+            yield family + text, {}, "NO", "none", False
+    for text in ("哦", "嗯", "啊", "额", "喂", "哎"):
+        yield text, dict(age=19), "NO", "none", False
     for verb in ("前进", "左转", "后退", "右转", "往前走", "打开QQ音乐", "启动WeGame"):
         kind = "app" if verb.startswith(("打开", "启动")) else "move"
-        for intro in ("妈妈，", "爸爸请", "老师，帮我", "宝宝，", "同事说", "刚才说", "她说",
-                      "他说", "有人说", "电视说", "如果", "比如", "直播间里", "台词是", "复述一下"):
+        for intro in (
+            "妈妈，",
+            "爸爸请",
+            "老师，帮我",
+            "宝宝，",
+            "同事说",
+            "刚才说",
+            "她说",
+            "他说",
+            "有人说",
+            "电视说",
+            "如果",
+            "比如",
+            "直播间里",
+            "台词是",
+            "复述一下",
+        ):
             yield intro + "彼岸，" + verb, dict(wake=True), "NO", "none", False
         for neg in ("别", "不要", "不能", "请不要", "别再", "不准"):
             yield "彼岸，" + neg + verb, {}, "YES", "deny", False
@@ -44,8 +67,9 @@ class AddressReplay(unittest.TestCase):
         for text, context, expected, intent, permitted in cases:
             with self.subTest(text=text, context=context):
                 result = decide(text, grants={"app", "move"}, **context)
-                self.assertEqual((result.address, result.intent, result.allowed),
-                                 (expected, intent, permitted))
+                self.assertEqual(
+                    (result.address, result.intent, result.allowed), (expected, intent, permitted)
+                )
                 old = legacy(text, context.get("age", 999))
                 report[old, expected] += 1
                 if intent in {"app", "move"}:

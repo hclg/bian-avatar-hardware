@@ -1,4 +1,13 @@
+from urllib.parse import urlparse
+
+import httpx
+import openai
 from bian_meter import current as current_turn
+from config.logger import setup_logging
+from core.providers.llm.base import LLMProviderBase
+from core.utils.util import check_model_key
+from openai.types import CompletionUsage
+
 
 def _request(client, params, route="primary"):
     turn = current_turn.get()
@@ -26,14 +35,6 @@ class ObservedStream:
     def close(self):
         self.raw.close()
 
-
-import httpx
-import openai
-from openai.types import CompletionUsage
-from config.logger import setup_logging
-from core.utils.util import check_model_key
-from core.providers.llm.base import LLMProviderBase
-from urllib.parse import urlparse
 
 TAG = __name__
 logger = setup_logging()

@@ -1,12 +1,12 @@
 """Foreground entry point. Neither mode starts the other, tunnels, or the legacy daemon."""
+
 import argparse
 import asyncio
+import tomllib
 from contextlib import AsyncExitStack
 from pathlib import Path
-import tomllib
 
 from aiohttp import web
-
 from bian_gateway import Gateway
 from bian_hub import Hub
 
@@ -14,8 +14,10 @@ from bian_hub import Hub
 def applications(config):
     if config["role"] == "gateway":
         gateway = Gateway(config)
-        return [(config.get("voice_port", 8000), gateway.application("voice")),
-                (config.get("ota_port", 8003), gateway.application("ota"))]
+        return [
+            (config.get("voice_port", 8000), gateway.application("voice")),
+            (config.get("ota_port", 8003), gateway.application("ota")),
+        ]
     if config["role"] == "hub":
         return [(config.get("hub_port", 8010), Hub(config).application())]
     raise ValueError("unknown role")

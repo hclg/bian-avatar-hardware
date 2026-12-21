@@ -1,4 +1,5 @@
 """ESP32 Opus packets, mono PCM16LE and bounded utterance segmentation."""
+
 import ctypes as c
 import ctypes.util
 import io
@@ -107,7 +108,7 @@ class Codec:
         size = self.duration * 48
         out = c.create_string_buffer(1500)
         for i in range(0, len(pcm), size):
-            part = pcm[i:i + size].ljust(size, b"\0")
+            part = pcm[i : i + size].ljust(size, b"\0")
             n = self.lib.opus_encode(self.enc, part, size // 2, out, len(out))
             if n <= 0:
                 raise ValueError("Opus encoding failed")
@@ -116,6 +117,7 @@ class Codec:
 
 class Segment:
     """Energy endpointing only. No speaker recognition or acoustic echo cancellation."""
+
     def __init__(self, threshold=450):
         self.threshold = threshold
         self.clear()
@@ -126,7 +128,7 @@ class Segment:
 
     def push(self, pcm):
         samples = array("h", pcm)
-        rms = math.sqrt(sum(s*s for s in samples) / len(samples))
+        rms = math.sqrt(sum(s * s for s in samples) / len(samples))
         ms = len(samples) // 16
         if rms >= self.threshold:
             self.silent_ms = 0

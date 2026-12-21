@@ -1,12 +1,13 @@
 """Loopback-only WPF v4 API and a narrow Windows-to-gateway reverse bridge."""
+
 import asyncio
 import re
 import time
 from urllib.parse import urlsplit
 
-from aiohttp import ClientSession, ClientError, TraceConfig, WSMsgType, web
-
 import bian_apps
+from addressee_detector import MOVES
+from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, secret
 from bian_meter import Meter
 from bian_providers import Providers, Unavailable
@@ -15,15 +16,20 @@ from bian_session import Session, clean
 
 class Hub:
     def __init__(self, config, launch=bian_apps.launch):
-        self.session = Session(config["database"])
         self.token = secret("BIAN_DESKTOP_TOKEN")
         self.address = config.get("bridge_url")
         self.link_token = secret("BIAN_LINK_TOKEN") if self.address else None
         if self.address:
             url = urlsplit(self.address)
-            if (url.username or url.password or url.query or url.fragment or
-                    not (url.scheme == "wss" or
-                         (url.scheme == "ws" and url.hostname in ("127.0.0.1", "::1")))):
+            if (
+                url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or not (
+                    url.scheme == "wss" or (url.scheme == "ws" and url.hostname in ("127.0.0.1", "::1"))
+                )
+            ):
                 raise ValueError("bridge requires wss or loopback")
             if self.token == self.link_token:
                 raise ValueError("use separate credentials")
@@ -34,7 +40,8 @@ class Hub:
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
         self.arm = None
-        self.motion = config.get('move') is True
+        self.motion = config.get("move") is True
+        self.session = Session(config["database"])
         self.busy = False
 
     async def dispatch(self, data):
@@ -42,21 +49,27 @@ class Hub:
         now = time.time()
         key, op = data["id"], data["op"]
         device = data["device"]
-        if (not re.fullmatch("[0-9a-f]{32}", key) or not now < data["expires"] <= now + 10
-                or key in self.seen):
+        if (
+            not re.fullmatch("[0-9a-f]{32}", key)
+            or not now < data["expires"] <= now + 10
+            or key in self.seen
+        ):
             return {}
         self.seen = {k: v for k, v in self.seen.items() if v > now}
         self.seen[key] = data["expires"]
         if op == "hello":
             return session.bridge(dict(device=device, op=op))
-        if (not device or device != session.prefs["paired"]
-                or data.get("epoch") != session.epoch):
+        if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
             return {}
         if op == "permit" and self.arm:
             target, epoch, deadline = self.arm
             self.arm = None
-            return dict(allow=self.motion and data["action"] == target
-                        and epoch == session.epoch and time.monotonic() < deadline)
+            return dict(
+                allow=self.motion
+                and data["action"] == target
+                and epoch == session.epoch
+                and time.monotonic() < deadline
+            )
         if op == "app" and data["app"] in self.allowed:
             _, result = await asyncio.to_thread(self.launch, data["app"])
             return result
@@ -71,13 +84,18 @@ class Hub:
     async def outbound(self):
         async def reject_redirect(*args):
             raise ValueError("bridge redirects disabled")
+
         trace = TraceConfig()
         trace.on_request_redirect.append(reject_redirect)
         async with ClientSession(trace_configs=[trace], trust_env=False) as client:
             while True:
                 try:
-                    async with client.ws_connect(self.address, heartbeat=15, max_msg_size=8192,
-                            headers={"Authorization": "Bearer " + self.link_token}) as ws:
+                    async with client.ws_connect(
+                        self.address,
+                        heartbeat=15,
+                        max_msg_size=8192,
+                        headers={"Authorization": "Bearer " + self.link_token},
+                    ) as ws:
                         async for msg in ws:
                             if msg.type != WSMsgType.TEXT:
                                 break
@@ -100,7 +118,9 @@ class Hub:
         status = "failed"
         try:
             cmd = clean(text)
-            from addressee_detector import MOVES
+            if cmd in ("在吗", "你好", "你在吗"):
+                status = "replied"
+                return "我在。"
             if cmd.startswith("仅授权一次"):
                 target = MOVES.get(cmd.removeprefix("仅授权一次"))
                 if self.motion and target and s.prefs["paired"]:
@@ -130,7 +150,9 @@ class Hub:
                 k = turn.attempt("tool", "local")
                 _, result = await asyncio.to_thread(self.launch, app)
                 turn.record(k, "local", calls=1)
-                status = "verified" if result.get("running") else "accepted" if result.get("ok") else "failed"
+                status = (
+                    "verified" if result.get("running") else "accepted" if result.get("ok") else "failed"
+                )
                 return bian_apps.report(app, result)
             with s.changed:
                 reply = s._manage(text)
@@ -189,6 +211,7 @@ class Hub:
     def application(self):
         async def health(request):
             return web.json_response(dict(ok=True, agent="Bian-Hub-V4", runtime="standalone"))
+
         app = web.Application(client_max_size=65536)
         app.cleanup_ctx.append(self.lifecycle)
         app.router.add_get("/health", health)

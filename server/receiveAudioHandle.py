@@ -1,21 +1,22 @@
-import uuid
-import time
-import json
 import asyncio
+import json
+import time
+import uuid
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
-from core.utils.util import audio_to_data
+from contextvars import copy_context
+
+from addressee_detector import on_connection
+from bian_meter import Meter, current
 from core.handle.abortHandle import handleAbortMessage
 from core.handle.intentHandler import speak_txt
+from core.handle.sendAudioHandle import SentenceType, send_stt_message
 from core.utils import bian_voice
-from core.utils.rover_fast_cmd import try_handle_rover_fast_command
-from bian_meter import Meter, current
-from contextvars import copy_context
 from core.utils.output_counter import check_device_output_limit
-from core.handle.sendAudioHandle import send_stt_message, SentenceType
-from addressee_detector import on_connection
+from core.utils.rover_fast_cmd import try_handle_rover_fast_command
+from core.utils.util import audio_to_data
 
 TAG = __name__
 
@@ -24,14 +25,14 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
     # 当前片段是否有人说话
     have_voice = conn.vad.is_vad(conn, pcm_frame)
     # 如果设备刚刚被唤醒，短暂忽略VAD检测
-    if hasattr(conn, "just_woken_up") and conn.just_woken_up:
+    if getattr(conn, "just_woken_up", False) and not getattr(conn, "bian_moving", False):
         have_voice = False
         # 设置一个短暂延迟后恢复VAD检测
         if not hasattr(conn, "vad_resume_task") or conn.vad_resume_task.done():
             conn.vad_resume_task = asyncio.create_task(resume_vad_detection(conn))
         return
     # 服务端AEC功能需要实时触发打断
-    if conn.client_aec and have_voice:
+    if conn.client_aec and have_voice and not getattr(conn, "bian_echo", False):
         if conn.client_is_speaking and conn.client_listen_mode != "manual":
             await handleAbortMessage(conn)
     # 设备长时间空闲检测，用于say goodbye
@@ -48,6 +49,8 @@ async def resume_vad_detection(conn: "ConnectionHandler"):
 
 async def startToChat(conn: "ConnectionHandler", text):
     speaker = None
+    if not isinstance(text, str):
+        return
     if text.lstrip().startswith("{"):
         try:
             obj = json.loads(text)
@@ -195,7 +198,7 @@ async def check_bind_device(conn: "ConnectionHandler"):
     else:
         # 播放未绑定提示
         conn.client_abort = False
-        text = f"没有找到该设备的版本信息，请正确配置 OTA地址，然后重新编译固件。"
+        text = "没有找到该设备的版本信息，请正确配置 OTA地址，然后重新编译固件。"
         await send_stt_message(conn, text)
         music_path = "config/assets/bind_not_found.wav"
         opus_packets = await audio_to_data(music_path)

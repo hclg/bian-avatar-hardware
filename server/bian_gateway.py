@@ -1,4 +1,5 @@
 """Single-rover Xiaozhi gateway. The reader always stays free for abort and MCP."""
+
 import asyncio
 import hashlib
 import hmac
@@ -8,10 +9,9 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
-from aiohttp import WSMsgType, web
-
 import bian_apps
-from addressee_detector import command, route
+from addressee_detector import command, direct_stop, route
+from aiohttp import ClientError, WSMsgType, web
 from bian_link import Broker, authenticated, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
@@ -24,7 +24,7 @@ class Gateway:
         self.token = secret("BIAN_ROVER_TOKEN")
         self.device = os.environ["BIAN_DEVICE_ID"].lower()
         self.client = os.environ["BIAN_CLIENT_ID"]
-        if not self.device or not self.client:
+        if not self.device or not self.client or not self.device.isascii() or not self.client.isascii():
             raise ValueError("empty rover identity")
         self.alias = hashlib.sha256(self.device.encode()).hexdigest()[:12]
         self.link = Broker(secret("BIAN_LINK_TOKEN") if config.get("bridge") is True else None)
@@ -32,8 +32,14 @@ class Gateway:
             raise ValueError("use separate credentials")
         self.endpoint = config["advertise"]
         u = urlsplit(self.endpoint)
-        if (not u.hostname or u.username or u.password or u.query or u.fragment or
-                not (u.scheme == "wss" or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1")))):
+        if (
+            not u.hostname
+            or u.username
+            or u.password
+            or u.query
+            or u.fragment
+            or not (u.scheme == "wss" or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1")))
+        ):
             raise ValueError("advertise a wss endpoint or ws loopback")
         self.version = config.get("version", 1)
         if self.version not in (1, 2, 3):
@@ -49,16 +55,22 @@ class Gateway:
     def identify(self, request):
         device = request.headers.get("Device-Id", "").lower()
         client = request.headers.get("Client-Id", "")
-        return (device.isascii() and client.isascii() and
-                hmac.compare_digest(device, self.device) and hmac.compare_digest(client, self.client))
+        return (
+            device.isascii()
+            and client.isascii()
+            and hmac.compare_digest(device, self.device)
+            and hmac.compare_digest(client, self.client)
+        )
 
     async def ota(self, request):
         if not self.identify(request):
             raise web.HTTPForbidden()
         await request.read()
         # Preserve the provisioned WS credential in NVS. OTA identifiers are not secrets.
-        response = {"websocket": {"url": self.endpoint, "version": self.version},
-                    "server_time": {"timestamp": int(time.time() * 1000), "timezone_offset": 0}}
+        response = {
+            "websocket": {"url": self.endpoint, "version": self.version},
+            "server_time": {"timestamp": int(time.time() * 1000), "timezone_offset": 0},
+        }
         return web.json_response(response, headers={"Cache-Control": "no-store"})
 
     def duplicate(self, key, period):
@@ -117,7 +129,8 @@ class Voice:
         self.calls = {}
         self.tools = set()
         self.history = []
-        self.epoch = None
+        self.epoch = self.speaker = None
+        self.block_shared = False
         self.last_reply = self.wake_until = self.moving_until = 0
         self.manual = self.playing = self.listening = False
 
@@ -126,15 +139,24 @@ class Voice:
 
     async def hello(self, data):
         params = data["audio_params"]
-        if (data["type"] != "hello" or data.get("transport", "websocket") != "websocket"
-                or data.get("version", self.version) != self.version
-                or params["format"] != "opus" or params["sample_rate"] != 16000
-                or params["channels"] != 1):
+        if (
+            data["type"] != "hello"
+            or data.get("transport", "websocket") != "websocket"
+            or data.get("version", self.version) != self.version
+            or params["format"] != "opus"
+            or params["sample_rate"] != 16000
+            or params["channels"] != 1
+        ):
             raise ValueError("unsupported client")
         self.codec = Codec(self.g.cfg.get("libopus"), params["frame_duration"])
-        await self.send("hello", version=self.version, transport="websocket",
-                        audio_params=dict(format="opus", channels=1, sample_rate=24000,
-                                          frame_duration=self.codec.duration))
+        await self.send(
+            "hello",
+            version=self.version,
+            transport="websocket",
+            audio_params=dict(
+                format="opus", channels=1, sample_rate=24000, frame_duration=self.codec.duration
+            ),
+        )
         self.discovery = asyncio.create_task(self.discover(data.get("features", {}).get("mcp")))
 
     async def rpc(self, method, **params):
@@ -153,8 +175,12 @@ class Voice:
             if not mcp:
                 return
             try:
-                init = await self.rpc("initialize", capabilities={}, protocolVersion="2024-11-05",
-                                      clientInfo=dict(name="bian", version="1"))
+                init = await self.rpc(
+                    "initialize",
+                    capabilities={},
+                    protocolVersion="2024-11-05",
+                    clientInfo=dict(name="bian", version="1"),
+                )
                 if not init.get("protocolVersion"):
                     return
                 page = {}
@@ -169,13 +195,17 @@ class Voice:
                     page = {"cursor": result["nextCursor"]}
             except (TimeoutError, TypeError, AttributeError, ConnectionError):
                 return
+
         await asyncio.gather(self.g.link.call(self.g.alias, "hello"), tools())
 
     async def motion(self, action):
         if "self.chassis.move" not in self.tools:
             return False
-        result = await self.rpc("tools/call", name="self.chassis.move",
-                                arguments=dict(action=action, speed=35, duration_ms=300))
+        result = await self.rpc(
+            "tools/call",
+            name="self.chassis.move",
+            arguments=dict(action=action, speed=35, duration_ms=300),
+        )
         if result.get("isError"):
             return False
         payload = json.loads(result["content"][0]["text"])
@@ -206,7 +236,7 @@ class Voice:
         while not self.ws.closed and self.g.active is self:
             msg = await self.ws.receive(timeout=120)
             if msg.type == WSMsgType.BINARY:
-                if self.listening and not self.playing:
+                if self.listening and (not self.playing or time.monotonic() < self.moving_until):
                     pcm = self.codec.decode(unframe(self.version, msg.data))
                     if self.segment.push(pcm) and not self.manual:
                         await self.submit(audio=self.segment.flush())
@@ -244,7 +274,7 @@ class Voice:
     async def submit(self, audio=b"", text="", event=None):
         if not audio and not text:
             return
-        if event is not None:
+        if event is not None and not direct_stop(text):
             if not isinstance(event, str) or not 0 < len(event) <= 64:
                 raise ValueError()
             if self.g.duplicate("event:" + event, 120):
@@ -256,13 +286,29 @@ class Voice:
         turn = self.g.meter.turn()
         status = "failed"
         try:
+            evidence = {}
             if audio:
-                text = await self.g.providers.transcribe(audio, turn)
+                text, evidence = await self.g.providers.transcribe(audio, turn)
+            speaker = evidence.pop("speaker", None)
+            if speaker and self.speaker and speaker != self.speaker:
+                self.history.clear()
+                self.last_reply = 0
+                self.block_shared = True
+                evidence["changed"] = True
+            if speaker:
+                self.speaker = speaker
             now = time.monotonic()
-            choice = route(text, wake=now < self.wake_until, manual=self.manual,
-                           age=now - self.last_reply, moving=now < self.moving_until,
-                           mode=self.g.mode, turn=turn,
-                           grants={name for name in ("move", "app") if self.g.cfg.get(name) is True})
+            choice = route(
+                text,
+                wake=now < self.wake_until,
+                manual=self.manual,
+                age=now - self.last_reply,
+                moving=now < self.moving_until,
+                mode=self.g.mode,
+                turn=turn,
+                **evidence,
+                grants={name for name in ("move", "app") if self.g.cfg.get(name) is True},
+            )
             self.wake_until = 0
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
                 status = "cancelled" if choice.intent == "silence" else "ignored"
@@ -273,7 +319,11 @@ class Voice:
                     await self.ws.close()
                 return
             reply, status = await self.respond(text, choice, turn)
-            await self.say(reply, turn)
+            try:
+                await self.say(reply, turn)
+            except (ClientError, Unavailable, TimeoutError, OSError, ValueError, KeyError):
+                # A synthesis fault must not repeat an action or hide its actual result.
+                await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
         except asyncio.CancelledError:
             status = "cancelled"
@@ -300,41 +350,53 @@ class Voice:
                 ok = await self.motion("brake")
             finally:
                 turn.record(k, "local", calls=1)
-            return ("收到刹车回执，请现场确认。" if ok else "没有刹车回执，请现场停机。",
-                    "accepted" if ok else "failed")
-        if not choice.allowed and choice.intent != "chat":
+            return (
+                "收到刹车回执，请现场确认。" if ok else "没有刹车回执，请现场停机。",
+                "accepted" if ok else "failed",
+            )
+        if (not choice.allowed or self.block_shared) and choice.intent != "chat":
             return "没有执行，请在电脑确认。", "denied"
         cmd = command(text)
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
         if cmd in ("系统状态", "机器人状态", "硬件状态"):
-            return ("语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
-                    "verified")
+            return (
+                "语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
+                "verified",
+            )
         state = await g.link.call(g.alias, "hello")
         epoch = state.get("epoch") if state.get("paired") else None
         if epoch != self.epoch:
             self.history.clear()
             self.epoch = epoch
         if choice.intent in ("app", "move"):
-            if not epoch or g.duplicate("action:" + choice.target, 5):
+            if not epoch or (choice.intent == "app" and g.duplicate("action:" + choice.target, 5)):
                 return "尚未配对或指令重复，未执行。", "denied"
             key = turn.attempt("tool", "local")
             try:
                 if choice.intent == "move":
                     permit = await g.link.call(g.alias, "permit", epoch=epoch, action=choice.target)
-                    if permit.get("allow") is not True or g.active is not self:
+                    if (
+                        permit.get("allow") is not True
+                        or g.active is not self
+                        or g.duplicate("action:" + choice.target, 5)
+                    ):
                         return "需要电脑端本次动作授权。", "denied"
                     self.moving_until = time.monotonic() + 1
                     ok = await self.motion(choice.target)
                     return ("底盘收到指令。" if ok else "未确认移动。", "accepted" if ok else "failed")
                 result = await g.link.call(g.alias, "app", epoch=epoch, app=choice.target)
                 return bian_apps.report(choice.target, result), (
-                    "verified" if result.get("running") and result.get("ok")
-                    else "accepted" if result.get("ok") else "failed")
+                    "verified"
+                    if result.get("running") and result.get("ok")
+                    else "accepted"
+                    if result.get("ok")
+                    else "failed"
+                )
             finally:
                 turn.record(key, "local", calls=1)
         shared = {}
-        if epoch and g.cfg.get("share_context") is True:
+        if epoch and not self.block_shared and g.cfg.get("share_context") is True:
             shared = await g.link.call(g.alias, "context", epoch=epoch)
         if cmd == "我叫什么":
             return shared.get("alias") or "没有可用的共享称呼。", "replied"
@@ -351,9 +413,9 @@ class Voice:
             self.history = [*self.history[-1:], dict(user=text, reply=reply)]
         return reply, "replied"
 
-    async def say(self, reply, turn):
+    async def say(self, reply, turn, display_only=False):
         pcm = b""
-        if self.g.cfg.get("tts"):
+        if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
         self.playing = True
         await self.send("tts", state="start")

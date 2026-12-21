@@ -19,6 +19,8 @@ public static class DesktopClient
 {
     static readonly HttpClient Client=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
         BaseAddress=new Uri("http://127.0.0.1:8010/api/v4/"),Timeout=TimeSpan.FromSeconds(3)};
+    static readonly HttpClient ChatClient=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
+        BaseAddress=Client.BaseAddress,Timeout=TimeSpan.FromSeconds(38)};
     static string RobotBase => Environment.GetEnvironmentVariable("BIAN_ROVER_URL") is {Length:>0} addr
         ? addr.TrimEnd('/')+"/api/" : string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN"))
         ? Robot : throw new InvalidOperationException("请配置小车地址");
@@ -79,7 +81,7 @@ public static class DesktopClient
         if(hub){
             using var req=Request(HttpMethod.Post,"stream");
             req.Content=Body(new{message=text});
-            using var response=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
+            using var response=await ChatClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
             response.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true);

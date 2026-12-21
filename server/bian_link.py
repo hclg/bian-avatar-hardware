@@ -1,4 +1,5 @@
 """One authenticated outbound Hub connection. No generic PC RPC or URL proxy."""
+
 import asyncio
 import hmac
 import os
@@ -17,8 +18,11 @@ def secret(name):
 
 def authenticated(request, token):
     header = request.headers.get("Authorization", "")
-    return (not request.headers.get("Origin") and header.isascii() and
-            hmac.compare_digest(header, "Bearer " + token))
+    return (
+        not request.headers.get("Origin")
+        and header.isascii()
+        and hmac.compare_digest(header, "Bearer " + token)
+    )
 
 
 class Broker:
@@ -60,8 +64,7 @@ class Broker:
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
             async with asyncio.timeout(4 if op == "app" else 1):
-                await ws.send_json(dict(id=key, device=device, op=op, **fields,
-                                        expires=time.time() + 2))
+                await ws.send_json(dict(id=key, device=device, op=op, **fields, expires=time.time() + 2))
                 return await future
         except (TimeoutError, ConnectionError, RuntimeError):
             return {}

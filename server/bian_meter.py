@@ -1,20 +1,24 @@
 """Content-free turn journal. Rates are currency per unit (tokens per million)."""
+
 import argparse
-from collections import Counter
-from contextvars import ContextVar
 import json
 import math
 import os
-from pathlib import Path
 import threading
 import time
 import uuid
-
+from collections import Counter
+from contextvars import ContextVar
+from pathlib import Path
 
 current = ContextVar("bian_turn", default=None)
 _lock = threading.Lock()
-UNITS = {"asr": ("seconds",), "tts": ("characters",),
-         "llm": ("input", "cached", "output"), "tool": ("calls",)}
+UNITS = {
+    "asr": ("seconds",),
+    "tts": ("characters",),
+    "llm": ("input", "cached", "output"),
+    "tool": ("calls",),
+}
 SOURCES = {"measured", "estimated", "missing", "local"}
 
 
@@ -60,8 +64,15 @@ class Turn:
         if stage not in UNITS or route not in ("primary", "fallback", "local"):
             raise ValueError("invalid stage or route")
         key = str(len(self.events))
-        self.events[key] = dict(stage=stage, route=route, start=self.elapsed(),
-                                source="missing", cost=None, units={}, ms=None)
+        self.events[key] = dict(
+            stage=stage,
+            route=route,
+            start=self.elapsed(),
+            source="missing",
+            cost=None,
+            units={},
+            ms=None,
+        )
         return key
 
     def record(self, key, source, **units):
@@ -100,13 +111,33 @@ class Turn:
     def finish(self, status):
         if self.closed:
             return
-        if status not in ("verified", "replied", "accepted", "ignored", "cancelled",
-                          "denied", "unavailable", "failed", "clarify"):
+        if status not in (
+            "verified",
+            "replied",
+            "accepted",
+            "ignored",
+            "cancelled",
+            "denied",
+            "unavailable",
+            "failed",
+            "clarify",
+        ):
             raise ValueError("invalid result")
         self.closed = True
-        self.meter.write(dict(turn=self.id, at=int(time.time()), status=status,
-                              ms=self.elapsed(), first_audio_ms=self.first_audio_ms,
-                              shadow=self.shadow, attempts=self.events))
+        for event in self.events.values():
+            if event["ms"] is None:
+                event["ms"] = self.elapsed() - event["start"]
+        self.meter.write(
+            dict(
+                turn=self.id,
+                at=int(time.time()),
+                status=status,
+                ms=self.elapsed(),
+                first_audio_ms=self.first_audio_ms,
+                shadow=self.shadow,
+                attempts=self.events,
+            )
+        )
 
 
 def summarize(lines):
@@ -114,6 +145,7 @@ def summarize(lines):
     totals = Counter()
     units = Counter()
     outcomes = Counter()
+    by_stage = {}
     latency = []
     first = []
     for line in lines:
@@ -134,6 +166,13 @@ def summarize(lines):
             totals["disagree"] += int(row["shadow"])
         for e in row["attempts"].values():
             units.update(e["units"])
+            group = by_stage.setdefault(e["stage"] + "." + e["route"], Counter())
+            group[e["source"]] += 1
+            group["ms"] += e["ms"] or 0
+            if e["cost"] is None:
+                group["unpriced"] += 1
+            else:
+                group["known_cost"] += e["cost"]
             totals[e["stage"] + "_attempts"] += 1
             totals["fallbacks"] += int(e["route"] == "fallback")
             if e["cost"] is None:
@@ -141,14 +180,24 @@ def summarize(lines):
             else:
                 totals[e["source"] + "_cost"] += e["cost"]
                 totals["known_cost"] += e["cost"]
+
     def p95(values):
-        return sorted(values)[math.ceil(.95 * len(values)) - 1] if values else None
+        return sorted(values)[math.ceil(0.95 * len(values)) - 1] if values else None
+
     valid = outcomes["verified"]
-    return dict(turns=len(seen), outcomes=dict(outcomes), units=dict(units),
-                costs_and_counts=dict(totals), p95_ms=p95(latency),
-                first_audio_send_p95_ms=p95(first), first_audio_samples=len(first),
-                cost_per_verified=totals["known_cost"] / valid
-                if valid and not totals["unpriced_attempts"] else None)
+    return dict(
+        turns=len(seen),
+        by_stage=by_stage,
+        outcomes=dict(outcomes),
+        units=dict(units),
+        costs_and_counts=dict(totals),
+        p95_ms=p95(latency),
+        first_audio_send_p95_ms=p95(first),
+        first_audio_samples=len(first),
+        cost_per_verified=totals["known_cost"] / valid
+        if valid and not totals["unpriced_attempts"]
+        else None,
+    )
 
 
 if __name__ == "__main__":
