@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlsplit
 
 import bian_apps
+import bian_agent
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, secret
@@ -35,9 +36,13 @@ class Hub:
                 raise ValueError("bridge requires wss or loopback")
             if token == link_token:
                 raise ValueError("use separate credentials")
+        if config.get("agent") is True:
+            if not re.fullmatch("[a-z0-9_-]{1,40}",config.get("profile","")):
+                raise ValueError("set an opaque profile for local tasks")
+            bian_agent.Mirror(config)
         return token, address, link_token
 
-    def __init__(self, config, launch=bian_apps.launch):
+    def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
         self.connected = False
         self.launch = launch
@@ -46,7 +51,8 @@ class Hub:
         self.seen = {}
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
-        self.session = Session(config["database"])
+        self.session = Session(config["database"], autowatch=False)
+        self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
 
     async def dispatch(self, data):
@@ -69,6 +75,9 @@ class Hub:
             return {"allow": False}
         if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
             return {}
+        if op == "agent" and self.agent and isinstance(data.get("cmd"), str) and isinstance(data.get("trace"), str):
+            reply, outcome = await self.agent.handle(data["cmd"], data.get("trace",""), device)
+            return dict(reply=reply, outcome=outcome)
         if op == "app" and data["app"] in self.allowed:
             _, result = await asyncio.to_thread(self.launch, data["app"])
             return result
@@ -106,6 +115,8 @@ class Hub:
                     pass
                 finally:
                     self.connected = False
+                    if self.agent:
+                        self.agent.expire(all_pending=True, voice_only=True)
                 await asyncio.sleep(3)
 
     async def desktop(self, text):
@@ -115,6 +126,8 @@ class Hub:
             return "没有可用运动许可，自动运动已禁用。"
         if direct_stop(text):
             return "请使用桌面直达刹车，当前未确认，请现场停机。"
+        if self.agent and clean(text) == "取消任务":
+            return (await self.agent.handle("取消任务", "0"*32))[0]
         if self.busy:
             return "上一句话还没结束。"
         self.busy = True
@@ -124,6 +137,16 @@ class Hub:
         status = "failed"
         try:
             cmd = clean(text)
+            if bian_agent.matches(cmd):
+                if not self.agent:
+                    status = "denied"
+                    return "本机任务与记忆未开启。"
+                key = turn.attempt("tool", "local")
+                try:
+                    reply, status = await self.agent.handle(cmd, turn.id)
+                    return reply
+                finally:
+                    turn.record(key, "local", calls=1)
             if cmd in ("在吗", "你好", "你在吗"):
                 status = "replied"
                 return "我在。"
@@ -181,7 +204,7 @@ class Hub:
             raise web.HTTPUnauthorized()
         name = request.match_info["name"]
         if request.method == "GET" and name == "state":
-            return web.json_response(dict(self.session.state(), local=True))
+            return web.json_response(dict(self.session.state(), local=True, reminder=bool(self.agent and self.agent.due())))
         if request.method != "POST":
             raise web.HTTPNotFound()
         try:
@@ -189,14 +212,17 @@ class Hub:
             if name == "revoke":
                 return web.json_response(dict(ok=True, motion=False))
             if name == "update":
-                return web.json_response(self.session.update(data))
+                result = self.session.update(data)
+                if self.agent and data.get("op") in ("pair","clear"):
+                    self.agent.expire(all_pending=True)
+                return web.json_response(result)
             if name == "claim":
-                return web.json_response(self.session.claim("pc"))
+                return web.json_response((self.agent and self.agent.claim()) or self.session.claim("pc"))
             if name == "build":
                 return web.json_response(self.session.build(data))
             if name in ("chat", "stream"):
                 reply = await self.desktop(data["message"])
-                return web.json_response(dict(ok=True, reply=reply))
+                return web.json_response(dict(ok=True, reply=reply, private=bian_agent.matches(clean(data["message"]))))
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None
         raise web.HTTPNotFound()

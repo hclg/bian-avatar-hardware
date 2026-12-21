@@ -9,9 +9,10 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+import bian_agent
 import bian_apps
 import bian_identity as identity
-from addressee_detector import command, direct_stop, route
+from addressee_detector import NAME, command, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
 from bian_link import Broker, authenticated, secret
 from bian_media import Codec, Segment, frame, unframe
@@ -568,6 +569,18 @@ class Voice:
         if epoch != self.epoch:
             self.history.clear()
             self.epoch = epoch
+        if bian_agent.matches(cmd):
+            if (not epoch or not g.cfg.get("agent") is True or self.block_shared
+                    or not NAME.match(text.strip()) or choice.reason != "direct"):
+                return "请明确叫我，并在已配对电脑确认。", "denied"
+            key = turn.attempt("tool","local")
+            try:
+                result = await g.link.call(g.alias,"agent",epoch=epoch,cmd=cmd,trace=turn.id)
+                if result.get("outcome") in ("clarify","denied","cancelled","accepted","replied") and isinstance(result.get("reply"),str):
+                    return result["reply"],result["outcome"]
+                return "电脑未确认，请在本机查看任务。","unavailable"
+            finally:
+                turn.record(key,"local",calls=1)
         if choice.intent == "app":
             if not epoch or g.duplicate("action:" + choice.target, 5):
                 return "尚未配对或指令重复，未执行。", "denied"

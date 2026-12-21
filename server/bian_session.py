@@ -66,7 +66,7 @@ def action(text, pc, rover):
 
 
 class Session:
-    def __init__(self, path):
+    def __init__(self, path, *, autowatch=True):
         self.changed = threading.Condition()
         self.turn_lock = threading.Lock()
         self.messages = []
@@ -81,7 +81,7 @@ class Session:
             id TEXT PRIMARY KEY, kind TEXT, status TEXT, started INTEGER, ended INTEGER,
             notify TEXT, delivery TEXT, code INTEGER)""")
         self.db.row_factory = sqlite3.Row
-        self.prefs = {"mode": "talk", "alias": "", "voice": False, "paired": "", "autowatch": True}
+        self.prefs = {"mode": "talk", "alias": "", "voice": False, "paired": "", "autowatch": autowatch}
         for row in self.db.execute("SELECT * FROM settings"):
             self.prefs[row["name"]] = json.loads(row["value"])
         self.db.commit()

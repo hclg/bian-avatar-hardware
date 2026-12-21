@@ -106,12 +106,13 @@ public static class DesktopClient
             return response.IsSuccessStatusCode;
         }catch{return false;}
     }
-    static async Task<string> Read(StreamReader reader,Action<string> change,CancellationToken ct,bool needResult)
+    static async Task<string> Read(StreamReader reader,Action<string> change,CancellationToken ct,bool needResult,Action? markPrivate)
     {
         var output=new StringBuilder();
         while(await reader.ReadLineAsync(ct) is string line){
             if(string.IsNullOrWhiteSpace(line))continue;
             var obj=JsonNode.Parse(line)!;
+            if(obj["private"]?.GetValue<bool>()==true)markPrivate?.Invoke();
             if(obj["delta"] is JsonNode piece){
                 output.Append(piece.ToString());change(output.ToString());
             }
@@ -120,7 +121,7 @@ public static class DesktopClient
         if(needResult||output.Length==0)throw new IOException();
         return output.ToString();
     }
-    public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct)
+    public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct,Action? markPrivate=null)
     {
         if(hub){
             using var req=Request(HttpMethod.Post,"stream");
@@ -128,7 +129,7 @@ public static class DesktopClient
             using var response=await ChatClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
             response.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
-            return await Read(reader,change,ct,true);
+            return await Read(reader,change,ct,true,markPrivate);
         }
         return ScopedHub ? "本机中枢离线。" : "未配置桌面令牌。";
     }

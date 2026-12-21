@@ -74,3 +74,10 @@ def report(app, result):
         "unknown_app": f"电脑中枢暂不支持打开{name}。",
         "unauthorized": "电脑中枢未通过身份验证。",
     }.get(result.get("error"), f"还没收到电脑打开{name}的确认。")
+
+
+def probe(app):
+    """Read-only reconciliation of an explicitly approved launch, including after restart."""
+    if app not in NAMES:
+        return False
+    return any(exe.is_file() and _running(exe) for exe in _installed(app))

@@ -18,7 +18,7 @@ NUGET = {
     "microsoft.netcore.app.host.win-x64.8.0.34.nupkg": "8ce8729f8acad25ec331e810a31fd54761cc76d9c073bcd65bc2cbe4eb4e9eee",
     "microsoft.windowsdesktop.app.ref.8.0.34.nupkg": "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0",
 }
-MODULES = "apps gateway hub link media meter providers runtime session limits speech identity".split()
+MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent".split()
 TARGETS = {"windows": "win_amd64", "linux": "manylinux_2_28_x86_64", "host": None}
 
 
