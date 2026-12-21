@@ -78,6 +78,14 @@ class AddressReplay(unittest.TestCase):
         if __name__ == "__main__":
             print("old → expected", len(cases), dict(report))
 
+    def test_stop_is_unambiguous(self):
+        for mode in ("enforce", "legacy", "shadow"):
+            for phrase in ("快停下", "彼岸快停下", "彼岸先停一下", "停车", "急停"):
+                self.assertEqual(route(phrase, mode=mode, moving=True).intent, "brake", phrase)
+            for phrase in ("不要停车", "别停下", "他说彼岸先停一下", "“快停下”", "说说急停是什么"):
+                self.assertNotEqual(route(phrase, mode=mode, moving=True).intent, "brake", phrase)
+            self.assertEqual(route("停止播报", mode=mode, moving=True).intent, "silence")
+
     def test_modes_never_authorize_side_effects(self):
         for mode in ("shadow", "legacy", "enforce"):
             for text in ("后退", "关机", "妈妈让彼岸左转", "他说前进", "打开QQ音乐"):

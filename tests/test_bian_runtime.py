@@ -227,6 +227,23 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertIn("授权", await self.answer(new))
         self.assertIsNone(self.hub.arm)
 
+    async def test_no_brake_ack_is_not_success(self):
+        sock = await self.connect(mcp=True)
+        await self.mcp(sock, "initialize", dict(protocolVersion="2024-11-05"))
+        await self.mcp(sock, "tools/list", dict(tools=[dict(name="self.chassis.move")]))
+        await self.text(sock, "急停")
+        request = (await sock.receive_json(timeout=1))["payload"]
+        self.assertEqual(request["params"]["arguments"]["action"],"brake")
+        message = await asyncio.wait_for(self.answer_slow(sock), 4)
+        self.assertIn("现场停机",message)
+        self.assertIn("未确认",message)
+
+    async def answer_slow(self, sock):
+        self.assertEqual((await sock.receive_json())["state"],"start")
+        msg = await sock.receive_json()
+        self.assertEqual((await sock.receive_json())["state"],"stop")
+        return msg["text"]
+
     async def test_audio_wire_and_abort(self):
         requests = []
 
