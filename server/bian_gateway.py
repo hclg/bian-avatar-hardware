@@ -10,6 +10,7 @@ import uuid
 from urllib.parse import urlsplit
 
 import bian_apps
+import bian_identity as identity
 from addressee_detector import command, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
 from bian_link import Broker, authenticated, secret
@@ -21,15 +22,41 @@ from bian_providers import Providers, Unavailable
 class Gateway:
     def __init__(self, config):
         self.cfg = config
-        self.token = secret("BIAN_ROVER_TOKEN")
+        self.registry = config.get("registry")
+        if "registry" in config and not self.registry:
+            raise ValueError("missing device registry")
+        self.token = None if self.registry else secret("BIAN_ROVER_TOKEN")
         self.device = os.environ["BIAN_DEVICE_ID"].lower()
         self.client = os.environ["BIAN_CLIENT_ID"]
-        if not self.device or not self.client or not self.device.isascii() or not self.client.isascii():
+        if (
+            not self.device
+            or not self.client
+            or not self.device.isascii()
+            or not self.client.isascii()
+        ):
             raise ValueError("empty rover identity")
+        self.ident = identity.key(self.device, self.client)
+        if self.registry and not identity.active(self.registry, self.ident):
+            raise ValueError("register the device before startup")
         self.alias = hashlib.sha256(self.device.encode()).hexdigest()[:12]
-        self.link = Broker(secret("BIAN_LINK_TOKEN") if config.get("bridge") is True else None)
-        if self.link.token == self.token:
+        self.link = Broker(
+            secret("BIAN_LINK_TOKEN") if config.get("bridge") is True else None
+        )
+        if self.link.token and (
+            self.link.token == self.token
+            or (
+                self.registry
+                and identity.digest(self.link.token)
+                == identity.active(self.registry, self.ident)
+            )
+        ):
             raise ValueError("use separate credentials")
+        if config.get("offer_release"):
+            if not self.registry or config.get("legacy_discovery"):
+                raise ValueError("updates require signed-board registry mode")
+            identity.route(config["offer_release"]["url"], "https")
+            if not isinstance(config["offer_release"]["version"], str):
+                raise ValueError("invalid release version")
         self.endpoint = config["advertise"]
         u = urlsplit(self.endpoint)
         if (
@@ -38,7 +65,10 @@ class Gateway:
             or u.password
             or u.query
             or u.fragment
-            or not (u.scheme == "wss" or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1")))
+            or not (
+                u.scheme == "wss"
+                or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1"))
+            )
         ):
             raise ValueError("advertise a wss endpoint or ws loopback")
         self.version = config.get("version", 1)
@@ -63,7 +93,11 @@ class Gateway:
         )
 
     async def ota(self, request):
-        if not self.identify(request):
+        if not self.identify(request) or (
+            self.registry
+            and not identity.authorize(request, self.registry, self.ident)
+            and not self.cfg.get("legacy_discovery") is True
+        ):
             raise web.HTTPForbidden()
         await request.read()
         # Preserve the provisioned WS credential in NVS. OTA identifiers are not secrets.
@@ -71,6 +105,16 @@ class Gateway:
             "websocket": {"url": self.endpoint, "version": self.version},
             "server_time": {"timestamp": int(time.time() * 1000), "timezone_offset": 0},
         }
+        if (
+            self.registry
+            and self.cfg.get("offer_release")
+            and identity.authorize(request, self.registry, self.ident)
+        ):
+            item = self.cfg["offer_release"]
+            response["firmware"] = {
+                "version": item["version"],
+                "url": identity.route(item["url"], "https"),
+            }
         return web.json_response(response, headers={"Cache-Control": "no-store"})
 
     def duplicate(self, key, period):
@@ -82,7 +126,12 @@ class Gateway:
         return False
 
     async def socket(self, request):
-        if not self.identify(request) or not authenticated(request, self.token):
+        proof = (
+            identity.authorize(request, self.registry, self.ident)
+            if self.registry
+            else authenticated(request, self.token)
+        )
+        if not self.identify(request) or not proof:
             raise web.HTTPUnauthorized()
         version = request.headers.get("Protocol-Version", "1")
         if version not in ("1", "2", "3"):
@@ -90,6 +139,17 @@ class Gateway:
         ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=20, compress=False)
         await ws.prepare(request)
         peer = Voice(self, ws, int(version))
+        peer.proof = proof
+
+        async def watch():
+            while not ws.closed:
+                await asyncio.sleep(0.5)
+                if not peer.valid():
+                    peer.cancel()
+                    await ws.close(code=1008)
+                    return
+
+        watcher = asyncio.create_task(watch()) if self.registry else None
         try:
             await peer.hello(await ws.receive_json(timeout=6))
             previous, self.active = self.active, peer
@@ -102,6 +162,9 @@ class Gateway:
         except (ConnectionError, OSError):
             await ws.close(code=1011)
         finally:
+            if watcher:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
             if self.active is peer:
                 self.active = None
             await peer.close()
@@ -111,7 +174,11 @@ class Gateway:
         async def health(request):
             voice = bool(self.cfg.get("asr") and self.cfg.get("tts"))
             bridge = self.link.socket is not None and not self.link.socket.closed
-            ready = (voice or not self.cfg.get("require_voice")) and (not self.link.token or bridge)
+            ready = (voice or not self.cfg.get("require_voice")) and (
+                not self.link.token or bridge
+            )
+            if self.registry and not identity.active(self.registry, self.ident):
+                ready = False
             return web.json_response(
                 dict(
                     ok=True,
@@ -153,7 +220,14 @@ class Voice:
         self.last_reply = self.wake_until = 0
         self.manual = self.playing = self.listening = False
 
+    def valid(self):
+        return not self.g.registry or self.proof == identity.active(
+            self.g.registry, self.g.ident
+        )
+
     async def send(self, kind, **fields):
+        if not self.valid():
+            raise ConnectionError("registration expired")
         await self.ws.send_json(dict(type=kind, session_id=self.session, **fields))
 
     async def hello(self, data):
@@ -173,10 +247,15 @@ class Voice:
             version=self.version,
             transport="websocket",
             audio_params=dict(
-                format="opus", channels=1, sample_rate=24000, frame_duration=self.codec.duration
+                format="opus",
+                channels=1,
+                sample_rate=24000,
+                frame_duration=self.codec.duration,
             ),
         )
-        self.discovery = asyncio.create_task(self.discover(data.get("features", {}).get("mcp")))
+        self.discovery = asyncio.create_task(
+            self.discover(data.get("features", {}).get("mcp"))
+        )
 
     async def rpc(self, method, **params):
         self.serial += 1
@@ -185,7 +264,8 @@ class Voice:
         try:
             async with asyncio.timeout(2):
                 await self.send(
-                    "mcp", payload=dict(jsonrpc="2.0", id=key, method=method, params=params)
+                    "mcp",
+                    payload=dict(jsonrpc="2.0", id=key, method=method, params=params),
                 )
                 return await result
         finally:
@@ -208,7 +288,10 @@ class Voice:
                 for _ in range(12):
                     result = await self.rpc("tools/list", **page)
                     for tool in result.get("tools", []):
-                        if tool.get("name") in {"self.chassis.move", "self.chassis.get_status"}:
+                        if tool.get("name") in {
+                            "self.chassis.move",
+                            "self.chassis.get_status",
+                        }:
                             self.tools.add(tool["name"])
                     if not result.get("nextCursor"):
                         break
@@ -234,7 +317,11 @@ class Voice:
                 arguments=dict(action="brake", speed=35, duration_ms=300),
             )
             data = json.loads(result["content"][0]["text"])
-            if result.get("isError") or data.get("ok") is not True or data.get("action") != "brake":
+            if (
+                result.get("isError")
+                or data.get("ok") is not True
+                or data.get("action") != "brake"
+            ):
                 return unknown
         except (
             TimeoutError,
@@ -249,17 +336,28 @@ class Voice:
         if "self.chassis.get_status" in self.tools:
             try:
                 async with asyncio.timeout(0.6):
-                    result = await self.rpc("tools/call", name="self.chassis.get_status", arguments={})
+                    result = await self.rpc(
+                        "tools/call", name="self.chassis.get_status", arguments={}
+                    )
                 state = json.loads(result["content"][0]["text"])
                 if (
                     not result.get("isError")
                     and state.get("moving") is False
+                    and state.get("pwm_off", True) is True
                     and all(
                         type(state[k]) is int and state[k] == 0
                         for k in ("cur_left_pct", "cur_right_pct")
                     )
                 ):
-                    return "刹车已受理，左右轮输出均为零，请现场确认静止。", "accepted"
+                    source = (
+                        "PWM 寄存器确认关闭"
+                        if state.get("pwm_off")
+                        else "旧车仅反馈软件状态"
+                    )
+                    return (
+                        f"刹车已受理，{source}，左右轮输出均为零，请现场确认静止。",
+                        "accepted",
+                    )
             except (
                 TimeoutError,
                 ConnectionError,
@@ -282,7 +380,9 @@ class Voice:
         self.cancel()
         if self.discovery:
             self.discovery.cancel()
-        await asyncio.gather(*(t for t in (self.task, self.discovery) if t), return_exceptions=True)
+        await asyncio.gather(
+            *(t for t in (self.task, self.discovery) if t), return_exceptions=True
+        )
         if self.codec:
             self.codec.close()
 
@@ -297,6 +397,8 @@ class Voice:
     async def read(self):
         while not self.ws.closed and self.g.active is self:
             msg = await self.ws.receive(timeout=120)
+            if not self.valid():
+                return
             if msg.type == WSMsgType.BINARY:
                 if self.listening and not self.playing:
                     pcm = self.codec.decode(unframe(self.version, msg.data))
@@ -319,7 +421,11 @@ class Voice:
             if kind == "mcp":
                 data = obj["payload"]
                 future = self.calls.get(data.get("id"))
-                if future and not future.done() and isinstance(data.get("result", {}), dict):
+                if (
+                    future
+                    and not future.done()
+                    and isinstance(data.get("result", {}), dict)
+                ):
                     future.set_result(data.get("result", {}))
             elif kind == "abort":
                 await self.interrupt()
@@ -406,7 +512,14 @@ class Voice:
                 return
             try:
                 await self.say(reply, turn)
-            except (ClientError, Unavailable, TimeoutError, OSError, ValueError, KeyError):
+            except (
+                ClientError,
+                Unavailable,
+                TimeoutError,
+                OSError,
+                ValueError,
+                KeyError,
+            ):
                 # A synthesis fault must not repeat an action or hide its actual result.
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
@@ -419,7 +532,9 @@ class Voice:
                 status = "unavailable"
             if not self.ws.closed:
                 await self.send("tts", state="start")
-                await self.send("tts", state="sentence_start", text="本次服务未确认，请检查设备。")
+                await self.send(
+                    "tts", state="sentence_start", text="本次服务未确认，请检查设备。"
+                )
                 await self.send("tts", state="stop")
                 self.playing = False
         finally:
@@ -444,7 +559,8 @@ class Voice:
             return "我在。", "replied"
         if cmd in ("系统状态", "机器人状态", "硬件状态"):
             return (
-                "语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
+                "语音连接正常，"
+                + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
                 "verified",
             )
         state = await self.sync_hub()
@@ -457,7 +573,9 @@ class Voice:
                 return "尚未配对或指令重复，未执行。", "denied"
             key = turn.attempt("tool", "local")
             try:
-                result = await g.link.call(g.alias, "app", epoch=epoch, app=choice.target)
+                result = await g.link.call(
+                    g.alias, "app", epoch=epoch, app=choice.target
+                )
                 return bian_apps.report(choice.target, result), (
                     "verified"
                     if result.get("running") and result.get("ok")
@@ -485,7 +603,9 @@ class Voice:
         except Unavailable:
             return "暂时只能使用本地指令。", "unavailable"
         if "history" in shared:
-            saved = await g.link.call(g.alias, "record", epoch=epoch, text=text, reply=reply)
+            saved = await g.link.call(
+                g.alias, "record", epoch=epoch, text=text, reply=reply
+            )
             if not saved.get("paired"):
                 return "会话已变化，未共享。", "cancelled"
         else:
@@ -501,6 +621,8 @@ class Voice:
             await self.send("tts", state="start")
         await self.send("tts", state="sentence_start", text=reply)
         for packet in self.codec.encode(pcm):
+            if not self.valid():
+                raise ConnectionError("registration expired")
             await self.ws.send_bytes(frame(self.version, packet))
             if turn.first_audio_ms is None:
                 turn.first_audio_ms = turn.elapsed()

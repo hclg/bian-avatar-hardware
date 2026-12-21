@@ -83,7 +83,7 @@ public static class DesktopClient
         try {
             var c=(await Rover())?["chassis"];
             if(c?["moving"]?.GetValue<bool>()==false && c["cur_left_pct"]?.GetValue<int>()==0 && c["cur_right_pct"]?.GetValue<int>()==0)
-                return "刹车已受理，左右轮输出均为零，请现场确认静止。";
+                return "刹车已受理，旧车软件报告左右轮输出均为零，请现场确认静止。";
         }catch{}
         return "刹车已受理，轮输出未确认，请现场停机检查。";
     }
