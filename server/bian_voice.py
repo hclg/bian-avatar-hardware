@@ -1,5 +1,7 @@
 """Optional Windows Hub bridge. The local Xiaozhi connection works without it."""
 import asyncio
+import os
+from urllib.parse import urlparse
 import hashlib
 import json
 from pathlib import Path
@@ -18,7 +20,11 @@ def request(device_id, op, **kwargs):
         return {}
     device = hashlib.sha256(device_id.lower().encode()).hexdigest()[:12]
     try:
-        req = urllib.request.Request("http://192.168.1.6:8010/api/v4/bridge",
+        base = os.environ.get("BIAN_LEGACY_HUB", "").rstrip("/")
+        url = urlparse(base)
+        if not (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))):
+            return {}
+        req = urllib.request.Request(base + "/api/v4/bridge",
             data=json.dumps(dict(device=device, op=op, **kwargs)).encode(),
             headers={"Content-Type": "application/json",
                      "Authorization": "Bearer " + _TOKEN.read_text("utf-8").strip()})
@@ -46,6 +52,9 @@ async def _notices(conn, speak):
 
 async def context(conn, text, speak):
     conn._bian_activity = time.monotonic()
+    hello = await asyncio.to_thread(request, conn.device_id, "hello")
+    if not hello.get("paired"):
+        return {}
     state = await asyncio.to_thread(request, conn.device_id, "context", text=text[:2000])
     if not state.get("paired"):
         return {}

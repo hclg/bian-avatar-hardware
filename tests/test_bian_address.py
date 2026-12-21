@@ -1,0 +1,66 @@
+"""Synthetic transcripts only. Labels specify desired behavior, not model outputs."""
+from collections import Counter
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from addressee_detector import decide, legacy, route
+
+
+def examples():
+    for verb in ("前进", "左转", "后退", "右转", "往前走", "打开QQ音乐", "启动WeGame"):
+        kind = "app" if verb.startswith(("打开", "启动")) else "move"
+        for intro in ("妈妈，", "爸爸请", "老师，帮我", "宝宝，", "同事说", "刚才说", "她说",
+                      "他说", "有人说", "电视说", "如果", "比如", "直播间里", "台词是", "复述一下"):
+            yield intro + "彼岸，" + verb, dict(wake=True), "NO", "none", False
+        for neg in ("别", "不要", "不能", "请不要", "别再", "不准"):
+            yield "彼岸，" + neg + verb, {}, "YES", "deny", False
+        for cue in ("media", "echo", "overlap"):
+            yield "你好彼岸，" + verb, {cue: True}, "NO", "none", False
+        for call in ("彼岸，", "你好彼岸，", "彼岸请", "彼岸帮我"):
+            yield call + verb, {}, "YES", kind, True
+        yield verb, dict(age=3), "YES", kind, False
+        yield verb, dict(age=7), "NO", "none", False
+        yield verb, dict(changed=True, age=2), "STANDBY", "none", False
+        yield verb, dict(manual=True), "YES", kind, True
+    for topic in ("晚饭", "天气", "明天", "音乐", "今天", "刚才的问题", "电影", "火锅"):
+        yield "那" + topic + "呢", dict(age=2), "YES", "chat", False
+        yield "那" + topic + "呢", dict(age=10), "NO", "none", False
+        yield "彼岸，聊聊" + topic, {}, "YES", "chat", False
+    for text in ("急停", "停车", "别动", "停止移动", "停下", "马上刹车"):
+        yield text, {}, "YES", "brake", True
+    for text in ("停止朗读", "停止播报", "别念了"):
+        yield text, dict(age=1), "YES", "silence", True
+    for text in ("那个", "刚才那个", "打开它", "就它", "再来一次"):
+        yield text, dict(age=3), "ASK", "none", False
+
+
+class AddressReplay(unittest.TestCase):
+    def test_replay(self):
+        cases = list(examples())
+        self.assertGreaterEqual(len({(text, repr(context)) for text, context, *_ in cases}), 200)
+        report = Counter()
+        for text, context, expected, intent, permitted in cases:
+            with self.subTest(text=text, context=context):
+                result = decide(text, grants={"app", "move"}, **context)
+                self.assertEqual((result.address, result.intent, result.allowed),
+                                 (expected, intent, permitted))
+                old = legacy(text, context.get("age", 999))
+                report[old, expected] += 1
+                if intent in {"app", "move"}:
+                    self.assertFalse(decide(text, **context).allowed)
+        self.assertGreater(report["YES", "NO"], 0)
+        if __name__ == "__main__":
+            print("old → expected", len(cases), dict(report))
+
+    def test_modes_never_authorize_side_effects(self):
+        for mode in ("shadow", "legacy", "enforce"):
+            for text in ("后退", "关机", "妈妈让彼岸左转", "他说前进", "打开QQ音乐"):
+                self.assertFalse(route(text, mode=mode, grants={"move", "app"}).allowed)
+        self.assertTrue(decide("停车", moving=True, overlap=True).allowed)
+        self.assertFalse(decide("彼岸，打开QQ音乐", changed=True, grants={"app"}).allowed)
+
+
+if __name__ == "__main__":
+    unittest.main()

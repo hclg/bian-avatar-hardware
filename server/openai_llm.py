@@ -234,7 +234,7 @@ class LLMProvider(LLMProviderBase):
             "model": self.model_name,
             "messages": dialogue,
             "stream": True,
-            "tools": functions,
+            **({"tools": functions} if current_turn.get() is None and functions else {}),
         }
 
         optional_params = {
@@ -287,7 +287,7 @@ class LLMProvider(LLMProviderBase):
                 if getattr(chunk, "choices", None):
                     delta = chunk.choices[0].delta
                     content = getattr(delta, "content", "")
-                    tool_calls = getattr(delta, "tool_calls", None)
+                    tool_calls = getattr(delta, "tool_calls", None) if current_turn.get() is None else None
                     yield content, tool_calls
                 elif isinstance(getattr(chunk, "usage", None), CompletionUsage):
                     usage_info = getattr(chunk, "usage", None)

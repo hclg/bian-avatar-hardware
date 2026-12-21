@@ -1,7 +1,11 @@
 """Zero-LLM-latency voice fast-path for Bian Rover V1.5 physical commands."""
 
 import asyncio
+import os
 from pathlib import Path
+from urllib.parse import urlparse
+from addressee_detector import direct_stop, on_connection
+from bian_meter import current
 import json
 import re
 import urllib.error
@@ -24,10 +28,6 @@ _QUESTION_MARKERS = ("为什么", "怎么", "能不能", "可以吗", "是什么
 
 def _clean(text: str) -> str:
     return re.sub(r"[\s，。！？、,.!?~～…“”\"'：:;；\-—]+", "", text or "").strip()
-
-
-def direct_stop(text):
-    return _clean(text).removeprefix("彼岸") in {"停下", "停车", "急停", "别动", "立定", "停止", "停止移动"}
 
 
 def unsafe_reference(text):
@@ -125,8 +125,12 @@ def _match_pc_command(text: str) -> Optional[Tuple[Dict[str, Any], str, str]]:
 
 
 def _call_pc_agent(payload: Dict[str, Any]) -> str:
+    base = os.environ.get("BIAN_LEGACY_HUB", "").rstrip("/")
+    url = urlparse(base)
+    if not (url.scheme == "https" or (url.scheme == "http" and url.hostname in ("localhost", "127.0.0.1"))):
+        raise ValueError("configure a trusted Hub URL")
     req = urllib.request.Request(
-        "http://192.168.1.6:8010/",
+        base + "/",
         data=json.dumps(payload).encode("utf-8"),
         method="POST",
         headers={
@@ -147,12 +151,19 @@ async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, sp
     If `text` matches a clear Bian Rover physical/power/OTA or PC-control command,
     execute immediately (~15ms) without waiting for 2 LLM turns.
     """
-    if unsafe_reference(text):
+    verdict = on_connection(conn, text)
+    if not verdict.allowed or verdict.intent not in ("move", "app", "brake"):
         return False
-    pc = _match_pc_command(text)
-    matched = None if pc else _match_rover_command(text)
+    pc = _match_pc_command(text) if verdict.intent == "app" else None
+    matched = None
+    if verdict.intent in ("move", "brake"):
+        action = "brake" if verdict.intent == "brake" else verdict.target
+        matched = ("self_chassis_move", {"action": action, "duration_ms": 300,
+                                         "speed": 35}, "happy", "")
     if not pc and not matched:
         return False
+    turn = current.get()
+    key = turn.attempt("tool", "local") if turn else None
     await send_stt_message(conn, text)
     conn.client_abort = False
     conn.sentence_id = uuid.uuid4().hex
@@ -185,6 +196,8 @@ async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, sp
                     reply = "收到刹车回执。" if args.get("action") == "brake" else "底盘收到指令了。"
     except Exception as exc:
         conn.logger.bind(tag=TAG).warning(f"直通操作未确认: {type(exc).__name__}")
+    if turn:
+        turn.record(key, "local", calls=1)
     if not conn.client_abort:
         await conn.websocket.send(json.dumps({"type": "llm", "text": reply,
             "emotion": emotion, "session_id": conn.session_id}))

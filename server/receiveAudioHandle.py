@@ -8,12 +8,14 @@ if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from core.utils.util import audio_to_data
 from core.handle.abortHandle import handleAbortMessage
-from core.handle.intentHandler import handle_user_intent, speak_txt
+from core.handle.intentHandler import speak_txt
 from core.utils import bian_voice
-from core.utils.rover_fast_cmd import direct_stop, unsafe_reference
+from core.utils.rover_fast_cmd import try_handle_rover_fast_command
+from bian_meter import Meter, current
+from contextvars import copy_context
 from core.utils.output_counter import check_device_output_limit
 from core.handle.sendAudioHandle import send_stt_message, SentenceType
-from core.utils.addressee_detector import check_addressed_to_bian
+from addressee_detector import on_connection
 
 TAG = __name__
 
@@ -45,147 +47,83 @@ async def resume_vad_detection(conn: "ConnectionHandler"):
 
 
 async def startToChat(conn: "ConnectionHandler", text):
-    # 检查输入是否是JSON格式（包含说话人信息）
-    speaker_name = None
-    actual_text = text
-
+    speaker = None
+    if text.lstrip().startswith("{"):
+        try:
+            obj = json.loads(text)
+            speaker, text = obj.get("speaker"), obj.get("content", "")
+        except (ValueError, AttributeError):
+            return
+    if not isinstance(text, str) or not text or len(text) > 2000:
+        return
+    conn.current_speaker = speaker
+    config = getattr(conn, "config", {})
+    turn = Meter(config.get("bian_journal"), config.get("bian_prices")).turn()
+    turn.attempt("asr")  # the external provider does not report billable seconds here
+    token = current.set(turn)
+    outcome = "failed"
     try:
-        # 尝试解析JSON格式的输入
-        if text.strip().startswith("{") and text.strip().endswith("}"):
-            data = json.loads(text)
-            if "speaker" in data and "content" in data:
-                speaker_name = data["speaker"]
-                actual_content = data["content"]
-                conn.logger.bind(tag=TAG).info("收到说话人标记")
-
-                # 仅在该说话人首次出现时保留 {"speaker":...} JSON，让模型自然称呼一次；
-                # 后续轮降为纯文本，避免每轮重复出现名字诱导模型反复称呼
-                if speaker_name not in conn.introduced_speakers:
-                    conn.introduced_speakers.add(speaker_name)
-                    actual_text = text
-                else:
-                    actual_text = actual_content
-            elif "content" in data:
-                # FunASR 等返回 {"content","language","emotion"}：只把识别正文交给 LLM，
-                # 否则整段 JSON 会进入对话历史
-                actual_text = data["content"]
-    except (json.JSONDecodeError, KeyError):
-        # 如果解析失败，继续使用原始文本
-        pass
-
-    # 保存说话人信息到连接对象
-    if speaker_name:
-        conn.current_speaker = speaker_name
-    else:
-        conn.current_speaker = None
-
-    if conn.need_bind:
-        await check_bind_device(conn)
-        return
-
-    # 如果当日的输出字数大于限定的字数
-    if conn.max_output_size > 0:
-        if check_device_output_limit(
-            conn.headers.get("device-id"), conn.max_output_size
-        ):
-            await max_out_size(conn)
-            return
-
-    # manual 模式下不打断正在播放的内容
-    if conn.client_is_speaking and conn.client_listen_mode != "manual":
-        await handleAbortMessage(conn)
-
-    if direct_stop(actual_text):
-        await handle_user_intent(conn, actual_text)
-        return
-
-    # 智能对话对象判断：区分用户是否在跟“彼岸”说话（仅自动连续拾音模式启用，刚唤醒/手动按键直接放行）
-    is_wakeup_greeting = getattr(conn, "just_woken_up", False) or actual_text == "嘿，你好呀"
-    is_manual_ptt = getattr(conn, "client_listen_mode", "auto") == "manual"
-    if not is_wakeup_greeting and not is_manual_ptt and not getattr(conn, "close_after_chat", False):
-        decision, reason = await check_addressed_to_bian(conn, actual_text)
-        conn.logger.bind(tag=TAG).info(
-            f"[对话对象判断] {decision}"
-        )
-        if decision == "STANDBY":
-            conn._ignored_non_addressed_count = 0
-            try:
-                await conn.websocket.send(
-                    json.dumps(
-                        {
-                            "type": "llm",
-                            "text": "😶",
-                            "emotion": "neutral",
-                            "session_id": conn.session_id,
-                        }
-                    )
-                )
-            except Exception:
-                pass
-            await conn.close()
-            return
-        elif decision == "NO":
-            ignored_cnt = getattr(conn, "_ignored_non_addressed_count", 0) + 1
-            conn._ignored_non_addressed_count = ignored_cnt
-            if ignored_cnt >= 2:
-                conn.logger.bind(tag=TAG).info(
-                    f"[对话对象判断] 连续 {ignored_cnt} 句非对彼岸说话，静默退回待机模式"
-                )
-                conn._ignored_non_addressed_count = 0
-                try:
-                    await conn.websocket.send(
-                        json.dumps(
-                            {
-                                "type": "llm",
-                                "text": "😶",
-                                "emotion": "neutral",
-                                "session_id": conn.session_id,
-                            }
-                        )
-                    )
-                except Exception:
-                    pass
+        choice = on_connection(conn, text, turn)
+        if choice.address in ("NO", "STANDBY"):
+            outcome = "ignored"
+            if choice.address == "STANDBY":
                 await conn.close()
-            else:
-                try:
-                    await conn.websocket.send(
-                        json.dumps(
-                            {
-                                "type": "llm",
-                                "text": "😌",
-                                "emotion": "relaxed",
-                                "session_id": conn.session_id,
-                            }
-                        )
-                    )
-                except Exception:
-                    pass
             return
-        else:
-            conn._ignored_non_addressed_count = 0
-
-    if unsafe_reference(actual_text):
-        await send_stt_message(conn, actual_text)
+        if conn.client_is_speaking:
+            await handleAbortMessage(conn)
+        if choice.intent == "silence":
+            outcome = "cancelled"
+            return
+        if choice.intent == "brake":
+            await try_handle_rover_fast_command(conn, text, speak_txt)
+            outcome = "replied"
+            return
+        if conn.need_bind:
+            await check_bind_device(conn)
+            outcome = "denied"
+            return
+        if conn.max_output_size > 0 and check_device_output_limit(
+                conn.headers.get("device-id"), conn.max_output_size):
+            await max_out_size(conn)
+            outcome = "denied"
+            return
+        if choice.intent in ("move", "app") and choice.allowed:
+            if await try_handle_rover_fast_command(conn, text, speak_txt):
+                outcome = "replied"
+                return
+        await send_stt_message(conn, text)
         conn.client_abort = False
         conn.sentence_id = uuid.uuid4().hex
-        speak_txt(conn, "我没执行这个操作。")
-        return
-    if await handle_user_intent(conn, actual_text):
-        return
-    state = await bian_voice.context(conn, actual_text, speak_txt)
-    if state.get("reply"):
-        await send_stt_message(conn, actual_text)
-        conn.client_abort = False
-        conn.sentence_id = uuid.uuid4().hex
-        speak_txt(conn, state["reply"])
-        return
-
-    await send_stt_message(conn, actual_text)
-
-    # 准备开始新会话
-    conn.client_abort = False
-
-    conn.executor.submit(bian_voice.shared_chat, conn, actual_text, state)
+        turn.attempt("tts")  # actual synthesis is outside this mirror
+        if choice.address == "ASK":
+            speak_txt(conn, "你指的是哪一个？")
+            outcome = "clarify"
+            return
+        if choice.intent != "chat":
+            speak_txt(conn, "未执行，请在控制台确认。")
+            outcome = "denied"
+            return
+        state = await bian_voice.context(conn, text, speak_txt)
+        if state.get("reply"):
+            speak_txt(conn, state["reply"])
+            outcome = "replied"
+            return
+        ctx = copy_context()
+        future = conn.executor.submit(ctx.run, bian_voice.shared_chat, conn, text, state)
+        def finished(job):
+            if job.cancelled() or conn.client_abort:
+                turn.finish("cancelled")
+            else:
+                turn.finish("failed" if job.exception() else "replied")
+        future.add_done_callback(finished)
+        outcome = None
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    finally:
+        current.reset(token)
+        if outcome:
+            turn.finish(outcome)
 
 
 async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):

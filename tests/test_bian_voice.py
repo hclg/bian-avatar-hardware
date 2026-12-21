@@ -32,6 +32,7 @@ class TestVoice(unittest.TestCase):
         self.fast = module("rover_fast_cmd")
         self.voice = module("bian_voice")
         self.conn = SimpleNamespace(device_id="fake", client_abort=False,
+            bian_authenticated=True, bian_grants={"move", "app"}, client_listen_mode="manual",
             mcp_client=SimpleNamespace(has_tool=lambda name: True),
             websocket=SimpleNamespace(send=AsyncMock()), session_id="test",
             dialogue=SimpleNamespace(dialogue=[]),logger=Mock())
