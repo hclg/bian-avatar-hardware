@@ -141,6 +141,7 @@ class Voice:
     def __init__(self, gateway, ws, version):
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
+        self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450))
         self.codec = self.task = self.discovery = None
         self.serial = 0
@@ -275,6 +276,7 @@ class Voice:
         if self.task and not self.task.done():
             self.task.cancel()
         self.segment.clear()
+        self.recognition = None
 
     async def close(self):
         self.cancel()
@@ -298,8 +300,15 @@ class Voice:
             if msg.type == WSMsgType.BINARY:
                 if self.listening and not self.playing:
                     pcm = self.codec.decode(unframe(self.version, msg.data))
-                    if self.segment.push(pcm) and not self.manual:
-                        await self.submit(audio=self.segment.flush())
+                    done = self.segment.push(pcm)
+                    model = self.g.providers.recognizer
+                    if model and self.segment.voice_ms:
+                        if self.recognition is None:
+                            self.recognition = await asyncio.to_thread(model.stream)
+                            pcm = bytes(self.segment.audio)
+                        await asyncio.to_thread(self.recognition.feed, pcm)
+                    if done and not self.manual:
+                        await self.finish_segment()
                 continue
             if msg.type != WSMsgType.TEXT:
                 break
@@ -323,7 +332,7 @@ class Voice:
                     if state == "detect":
                         self.wake_until = time.monotonic() + 6
                 elif state == "stop":
-                    await self.submit(audio=self.segment.flush())
+                    await self.finish_segment()
                     self.listening = False
                 elif state == "text" and self.g.cfg.get("text_input") is True:
                     text = obj["text"]
@@ -331,7 +340,13 @@ class Voice:
                         raise ValueError()
                     await self.submit(text=text, event=obj.get("event_id"))
 
-    async def submit(self, audio=b"", text="", event=None):
+    async def finish_segment(self):
+        audio = self.segment.flush()
+        recognition, self.recognition = self.recognition, None
+        if audio:
+            await self.submit(audio=audio, recognition=recognition)
+
+    async def submit(self, audio=b"", text="", event=None, recognition=None):
         if not audio and not text:
             return
         if event is not None and not direct_stop(text):
@@ -340,14 +355,20 @@ class Voice:
             if self.g.duplicate("event:" + event, 120):
                 return
         await self.interrupt()
-        self.task = asyncio.create_task(self.process(audio, text))
+        self.task = asyncio.create_task(self.process(audio, text, recognition))
 
-    async def process(self, audio, text):
+    async def process(self, audio, text, recognition=None):
         turn = self.g.meter.turn()
         status = "failed"
         try:
             evidence = {}
-            if audio:
+            if recognition:
+                key = turn.attempt("asr", "local")
+                text = await asyncio.to_thread(recognition.finish)
+                turn.record(key, "local", seconds=len(audio) / 32000)
+                if len(text) > 500:
+                    raise ValueError()
+            elif audio:
                 text, evidence = await self.g.providers.transcribe(audio, turn)
             speaker = evidence.pop("speaker", None)
             if speaker and self.speaker and speaker != self.speaker:
@@ -378,6 +399,11 @@ class Voice:
                     await self.ws.close()
                 return
             reply, status = await self.respond(text, choice, turn)
+            if self.playing:
+                await self.send("tts", state="stop")
+                self.playing = False
+                self.last_reply = time.monotonic()
+                return
             try:
                 await self.say(reply, turn)
             except (ClientError, Unavailable, TimeoutError, OSError, ValueError, KeyError):
@@ -448,7 +474,14 @@ class Voice:
             return shared.get("alias") or "没有可用的共享称呼。", "replied"
         history = shared.get("history", self.history)
         try:
-            reply = await g.providers.chat(text, history, turn)
+            if g.cfg.get("llm", {}).get("stream") and "history" not in shared:
+
+                async def sentence(chunk):
+                    await self.say(chunk, turn, stream=True)
+
+                reply = await g.providers.chat(text, history, turn, sentence)
+            else:
+                reply = await g.providers.chat(text, history, turn)
         except Unavailable:
             return "暂时只能使用本地指令。", "unavailable"
         if "history" in shared:
@@ -459,17 +492,20 @@ class Voice:
             self.history = [*self.history[-1:], dict(user=text, reply=reply)]
         return reply, "replied"
 
-    async def say(self, reply, turn, display_only=False):
+    async def say(self, reply, turn, display_only=False, stream=False):
         pcm = b""
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
-        self.playing = True
-        await self.send("tts", state="start")
+        if not self.playing:
+            self.playing = True
+            await self.send("tts", state="start")
         await self.send("tts", state="sentence_start", text=reply)
         for packet in self.codec.encode(pcm):
             await self.ws.send_bytes(frame(self.version, packet))
             if turn.first_audio_ms is None:
                 turn.first_audio_ms = turn.elapsed()
             await asyncio.sleep(self.codec.duration / 1000)
+        if stream:
+            return
         await self.send("tts", state="stop")
         self.playing = False

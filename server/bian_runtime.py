@@ -33,17 +33,23 @@ def check(config):
     for key in ("journal", "database", "budget_database"):
         if config.get(key) and not os.access(Path(config[key]).parent, os.W_OK):
             raise ValueError("missing or read-only data directory")
-    Providers(config)
     for name in ("asr", "tts", "llm", "fallback"):
         if name not in config:
             continue
         item = config[name]
-        if not item.get("model") or not (item.get("binary") or item.get("url")):
+        if name == "asr" and item.get("engine") == "vosk":
+            if item.get("cloud") or item.get("url") or item.get("binary"):
+                raise ValueError("conflicting ASR mode")
+            continue
+        if item.get("cloud") and not config.get("cloud_calls_per_day"):
+            raise ValueError("configure a daily cloud request limit")
+        espeak = name == "tts" and item.get("engine") == "espeak-ng"
+        if (not item.get("model") and not espeak) or not (item.get("binary") or item.get("url")):
             raise ValueError("missing provider parameters")
         if item.get("key_env") and not os.getenv(item["key_env"]):
             raise ValueError("missing provider credential")
         if item.get("binary"):
-            for key in ("binary", "model"):
+            for key in ("binary",) if espeak else ("binary", "model"):
                 path = Path(item[key])
                 if (
                     not path.is_absolute()
@@ -60,6 +66,7 @@ def check(config):
         if not config.get("database"):
             raise ValueError("missing database")
         Hub.validate(config)
+        Providers(config)
 
 
 def applications(config):

@@ -323,6 +323,26 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(stats["outcomes"]["cancelled"], 3)
         self.assertEqual(stats["first_audio_samples"], 3)
 
+    async def test_native_streaming_boundaries(self):
+        from unittest.mock import Mock
+
+        recognizer = Mock()
+        recognizer.finish.return_value = "彼岸，能举例吗"
+        self.g.providers.recognizer = Mock()
+        self.g.providers.recognizer.stream.return_value = recognizer
+        sock = await self.connect()
+        await sock.send_json(dict(type="listen", state="start", mode="auto"))
+        codec = Codec(OPUS, 60)
+        try:
+            pcm = b"".join(struct.pack("<h", (n % 60 - 30) * 400) for n in range(7200))
+            for pkt in codec.encode(pcm + bytes(24 * 2 * 840)):
+                await sock.send_bytes(pkt)
+            self.assertIn("本地指令", await self.answer(sock))
+            self.assertGreater(recognizer.feed.call_count, 3)
+            recognizer.finish.assert_called_once()
+        finally:
+            codec.close()
+
     async def test_timeout_no_external_model(self):
         async def slow(request):
             await asyncio.sleep(0.08)

@@ -197,7 +197,7 @@ SILENCE = {"停止播报", "停一下播报", "停止朗读", "别念了", "不�
 NAME = re.compile(r"^(?:你好|嘿|嗨)?(?:小彼岸|彼岸|阿岸)")
 QUOTED = re.compile(
     r"[“”「」『』《》\"'‘’]|(?:他|她|我|老师|刚才|别人|有人|电视|视频|小孩)说|"
-    r"转述|台词|如果|假如|比如|举例|复述|直播间|小黄车|点赞关注|下一集"
+    r"转述|台词|如果|假如|比如|复述|直播间|小黄车|点赞关注|下一集"
 )
 SIDE = re.compile(r"^(?:妈|爸|哥|姐|弟|妹|老师|老公|老婆|同事|老板|宝贝|宝宝|快递|外卖|小王|小李|大家)")
 NEGATIVE = re.compile(r"不要|不许|不用|别再|别动|别|禁止|不准|取消|没让|没有让")
@@ -268,6 +268,10 @@ def decide(
         return Decision("YES", "interrupt", "silence", True)
     if any(w in raw for w in EXPLICIT_DISMISS_PATTERNS) or raw.startswith("喂你好"):
         return Decision("STANDBY", "dismiss")
+    if re.match(r"^(?:你好|嘿|嗨)?(?:小)?彼岸花",raw) and not re.search(r"彼岸[，,！! ]",text):
+        return Decision("NO","aside")
+    if "举例" in raw and CONTROL.search(cmd):
+        return Decision("NO","aside")
     if QUOTED.search(raw) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):
         return Decision("NO", "aside")
     if changed and not (manual or named):
@@ -291,6 +295,7 @@ def decide(
         )
     if CONTROL.search(cmd):
         return Decision("YES", "not_exact", "deny")
+    if not direct and raw in SHORT_NOISE_WORDS:return Decision("NO","noise")
     if not direct and not re.search(
         r"^(那|再|继续|还有|然后|为什么|怎么|好|是|不对|嗯|对|可以|谢谢|你)|[吗呢？?]$", raw
     ):

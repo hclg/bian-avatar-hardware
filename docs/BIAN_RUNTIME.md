@@ -69,6 +69,8 @@ WPF 沿用目标框架 net8.0-windows 和回环端口 BIAN_HUB_PORT（默认 801
 
 ## 4. 语音、模型和费用
 
+[本地流式语音、CPU 文本推理及云调用上限](LOCAL_VOICE.md)。云调用还须配置持久日限额，默认零。
+
 示例未启用任何模型。无 ASR 时只有协议和显示降级，不能识别真实语音；无 TTS 仅发屏幕文字与结束事件；无 LLM 仅提供状态、简答、允许的确定性技能和不可用提示。需要先准备下面任一组适配器，系统不会下载模型、推测线上地址或自动选择外网。
 
 - 本地 `[asr]` 对接支持标准输入 WAV 的 [whisper.cpp CLI](https://github.com/ggml-org/whisper.cpp/blob/master/examples/cli/cli.cpp)，参数 `-m 模型 -l zh -nt -np -f -`。本地 `[tts]` 对接支持 `--model 模型 --output_file -` 的 [Piper CLI](https://github.com/rhasspy/piper/blob/master/src/cpp/main.cpp)，标准输入 UTF-8，输出单声道 PCM16 WAV。使用批准的本地二进制与模型绝对路径。按轮启动可能增加冷启动开销，不同版本的标准流需现场验证。

@@ -3,11 +3,14 @@
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiohttp
+from bian_limits import DailyLimit
 from bian_media import mono24, wav
+from bian_speech import Vosk
 
 
 class Unavailable(Exception):
@@ -53,7 +56,7 @@ def endpoint(cfg):
     return base
 
 
-async def request(cfg, path, **kwargs):
+async def request(cfg, path, on_event=None, **kwargs):
     base = endpoint(cfg)
     headers = {}
     if cfg.get("key_env"):
@@ -61,6 +64,19 @@ async def request(cfg, path, **kwargs):
     async with aiohttp.ClientSession(trust_env=False) as client:
         async with client.post(base + path, headers=headers, allow_redirects=False, **kwargs) as r:
             if r.status != 200:
+                raise Unavailable()
+            if on_event:
+                size = 0
+                async for line in r.content:
+                    size += len(line)
+                    if size > 1_000_000:
+                        raise Unavailable()
+                    if not line.startswith(b"data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == b"[DONE]":
+                        return
+                    await on_event(json.loads(data))
                 raise Unavailable()
             buf = bytearray()
             async for chunk in r.content.iter_chunked(65536):
@@ -73,6 +89,8 @@ async def request(cfg, path, **kwargs):
 class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
+        self.budget = DailyLimit(cfg)
+        self.recognizer = Vosk(cfg["asr"]) if cfg.get("asr", {}).get("engine") == "vosk" else None
         self.timeout = float(cfg.get("timeout", 10))
         if not 0 < self.timeout <= 60:
             raise ValueError("provider timeout must be in (0,60] seconds")
@@ -90,6 +108,8 @@ class Providers:
         if not cfg:
             raise Unavailable()
         cloud = cfg.get("cloud") is True
+        if cloud and not self.budget.reserve():
+            raise Unavailable()
         k = turn.attempt("asr", "primary" if cloud else "local")
         seconds = len(pcm) / 32000
         turn.record(k, "estimated" if cloud else "local", seconds=seconds)
@@ -124,11 +144,17 @@ class Providers:
         if not cfg:
             raise Unavailable()
         cloud = cfg.get("cloud") is True
+        if cloud and not self.budget.reserve():
+            raise Unavailable()
         k = turn.attempt("tts", "primary" if cloud else "local")
         n = sum(2 if "\u4e00" <= ch <= "\u9fff" and cfg.get("double_han") else 1 for ch in text)
         try:
             async with asyncio.timeout(self.timeout):
-                if "binary" in cfg:
+                if cfg.get("engine") == "espeak-ng":
+                    data = await run(
+                        [cfg["binary"], "--stdout", "-v", "cmn", "--stdin"], (text + "\n").encode()
+                    )
+                elif "binary" in cfg:
                     data = await run(
                         [cfg["binary"], "--model", cfg["model"], "--output_file", "-"],
                         (text + "\n").encode(),
@@ -145,7 +171,7 @@ class Providers:
         finally:
             turn.record(k, "estimated" if cloud else "local", characters=n)
 
-    async def chat(self, text, history, turn):
+    async def chat(self, text, history, turn, sentence=None):
         messages = [dict(role="system", content="中文简短回答。只有对话权限，不能声称已执行任何操作。")]
         for old in history[-2:]:
             messages.extend(
@@ -160,8 +186,52 @@ class Providers:
             if not cfg:
                 continue
             cloud = cfg.get("cloud") is True
+            if cloud and not self.budget.reserve():
+                continue
             key = turn.attempt("llm", "fallback" if name == "fallback" else "primary")
+            emitted = False
             try:
+                if cfg.get("stream") is True:
+                    answer = pending = ""
+
+                    async def receive(event):
+                        nonlocal answer, pending, emitted
+                        turn.tokens(key, event.get("usage"))
+                        for choice in event.get("choices", [])[:1]:
+                            part = choice.get("delta", {}).get("content") or ""
+                            if not isinstance(part, str):
+                                raise Unavailable()
+                            part = part[: 180 - len(answer)]
+                            answer += part
+                            pending += part
+                            if (
+                                sentence
+                                and pending.strip()
+                                and (re.search("[。！？!?\n]", pending) or len(pending) >= 50)
+                            ):
+                                emitted = True
+                                await sentence(pending.strip())
+                                pending = ""
+
+                    async with asyncio.timeout(self.timeout):
+                        await request(
+                            cfg,
+                            "/chat/completions",
+                            on_event=receive,
+                            json=dict(
+                                model=cfg["model"],
+                                messages=messages,
+                                max_tokens=128,
+                                stream=True,
+                                stream_options={"include_usage": True},
+                            ),
+                        )
+                    if not answer.strip():
+                        raise Unavailable()
+                    if sentence and pending.strip():
+                        emitted = True
+                        await sentence(pending.strip())
+                    return answer.strip()
                 async with asyncio.timeout(self.timeout):
                     data = json.loads(
                         await request(
@@ -184,7 +254,11 @@ class Providers:
                 TypeError,
                 KeyError,
                 Unavailable,
+                OSError,
+                AttributeError,
             ):
+                if emitted:
+                    raise Unavailable() from None
                 continue
             finally:
                 if not cloud:
