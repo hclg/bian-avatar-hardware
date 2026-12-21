@@ -243,7 +243,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             "tools/list",
             dict(tools=[dict(name="self.chassis.move"), dict(name="self.chassis.get_status")]),
         )
-        for moving in (False, True):
+        for moving, off in ((False, None), (False, True), (True, True), (False, False)):
             await self.text(sock, "彼岸先停一下")
 
             def result(**data):
@@ -252,11 +252,12 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             op = await self.mcp(sock, "tools/call", result(ok=True, action="brake"))
             self.assertEqual(op["arguments"]["action"], "brake")
             read = await self.mcp(
-                sock, "tools/call", result(moving=moving, cur_left_pct=0, cur_right_pct=0)
+                sock, "tools/call", result(moving=moving, cur_left_pct=0, cur_right_pct=0, **({} if off is None else {"pwm_off": off}))
             )
             self.assertEqual(read["name"], "self.chassis.get_status")
             text = await self.answer(sock)
-            self.assertEqual("输出均为零" in text, not moving)
+            self.assertEqual("输出均为零" in text, not moving and off is not False)
+            self.assertEqual("寄存器" in text, not moving and off is True)
             self.assertNotIn("已停止", text)
 
     async def test_no_brake_ack_is_not_success(self):
