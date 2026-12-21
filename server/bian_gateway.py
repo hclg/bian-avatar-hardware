@@ -108,7 +108,25 @@ class Gateway:
         return ws
 
     def application(self, side="both"):
+        async def health(request):
+            voice = bool(self.cfg.get("asr") and self.cfg.get("tts"))
+            bridge = self.link.socket is not None and not self.link.socket.closed
+            ready = (voice or not self.cfg.get("require_voice")) and (not self.link.token or bridge)
+            return web.json_response(
+                dict(
+                    ok=True,
+                    ready=ready,
+                    voice_configured=voice,
+                    bridge=bridge,
+                    device=self.active is not None,
+                    motion=False,
+                ),
+                status=503 if request.path == "/ready" and not ready else 200,
+            )
+
         app = web.Application(client_max_size=65536)
+        app.router.add_get("/health", health)
+        app.router.add_get("/ready", health)
         if side != "ota":
             app.router.add_get("/xiaozhi/v1/", self.socket)
             if self.link.token:

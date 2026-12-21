@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -17,18 +15,29 @@ public record Turn(string user,string reply);
 
 public static class DesktopClient
 {
+    static Uri HubAddress() {
+        var raw=Environment.GetEnvironmentVariable("BIAN_HUB_PORT")??"8010";
+        if(!int.TryParse(raw,out var port)||port<1||port>65535) throw new InvalidOperationException("中枢端口错误");
+        return new Uri($"http://127.0.0.1:{port}/api/v4/");
+    }
     static readonly HttpClient Client=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
-        BaseAddress=new Uri("http://127.0.0.1:8010/api/v4/"),Timeout=TimeSpan.FromSeconds(3)};
+        BaseAddress=HubAddress(),Timeout=TimeSpan.FromSeconds(3)};
     static readonly HttpClient ChatClient=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
         BaseAddress=Client.BaseAddress,Timeout=TimeSpan.FromSeconds(38)};
     public static bool ScopedHub=>!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN"));
-    static string RobotBase => Environment.GetEnvironmentVariable("BIAN_ROVER_URL") is {Length:>0} addr
-        ? addr.TrimEnd('/')+"/api/" : !ScopedHub
-        ? Robot : throw new InvalidOperationException("请配置小车地址");
-    const string Robot="http://192.168.1.144/api/";
+    static string RobotBase {
+        get {
+            var value=Environment.GetEnvironmentVariable("BIAN_ROVER_URL");
+            if(!Uri.TryCreate(value,UriKind.Absolute,out var uri) || uri.Scheme is not ("https" or "http")
+                || uri.UserInfo!="" || uri.PathAndQuery!="/" || uri.Fragment!="")
+                throw new InvalidOperationException("请配置小车基地址");
+            return uri.AbsoluteUri+"api/";
+        }
+    }
     // A scoped desktop credential must never accompany a direct request to the rover.
     static HttpRequestMessage Request(HttpMethod method,string name)
     {
+        if(!ScopedHub && !name.Contains('/'))throw new InvalidOperationException("缺少桌面令牌");
         var req=new HttpRequestMessage(method,name);
         var token=Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN");
         if(!string.IsNullOrEmpty(token) && !name.Contains('/') && !name.Contains(':'))
@@ -121,25 +130,6 @@ public static class DesktopClient
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true);
         }
-        if(ScopedHub)
-            return "本机中枢离线，未调用旧版服务。";
-        // No web page or local server is required. Supply only the private user's text over stdin.
-        var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Projects","xiaozhi-server");
-        var psi=new ProcessStartInfo(Path.Combine(folder,".venv","Scripts","python.exe")){
-            CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=folder,
-            RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
-            StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=Encoding.UTF8};
-        using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("Bian.companion")!;
-        psi.ArgumentList.Add("-c");psi.ArgumentList.Add(new StreamReader(resource).ReadToEnd());
-        using var process=Process.Start(psi)!;
-        try{
-            var errors=process.StandardError.ReadToEndAsync(ct);
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{text,history,prefs=new{alias,mode}}));
-            process.StandardInput.Close();
-            var result=await Read(process.StandardOutput,change,ct,false);
-            await process.WaitForExitAsync(ct);
-            if(process.ExitCode!=0)throw new IOException();
-            return result;
-        }finally{if(!process.HasExited)process.Kill(true);}
+        return ScopedHub ? "本机中枢离线。" : "未配置桌面令牌。";
     }
 }

@@ -16,7 +16,4 @@
     <DebugType>none</DebugType>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="companion.py" LogicalName="Bian.companion" />
-  </ItemGroup>
 </Project>

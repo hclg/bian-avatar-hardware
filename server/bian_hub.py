@@ -1,6 +1,7 @@
 """Loopback-only WPF v4 API and a narrow Windows-to-gateway reverse bridge."""
 
 import asyncio
+import os
 import re
 import time
 from urllib.parse import urlsplit
@@ -15,12 +16,13 @@ from bian_session import Session, clean
 
 
 class Hub:
-    def __init__(self, config, launch=bian_apps.launch):
-        self.token = secret("BIAN_DESKTOP_TOKEN")
-        self.address = config.get("bridge_url")
-        self.link_token = secret("BIAN_LINK_TOKEN") if self.address else None
-        if self.address:
-            url = urlsplit(self.address)
+    @staticmethod
+    def validate(config):
+        token = secret("BIAN_DESKTOP_TOKEN")
+        address = config.get("bridge_url")
+        link_token = secret("BIAN_LINK_TOKEN") if address else None
+        if address:
+            url = urlsplit(address)
             if (
                 url.username
                 or url.password
@@ -31,8 +33,13 @@ class Hub:
                 )
             ):
                 raise ValueError("bridge requires wss or loopback")
-            if self.token == self.link_token:
+            if token == link_token:
                 raise ValueError("use separate credentials")
+        return token, address, link_token
+
+    def __init__(self, config, launch=bian_apps.launch):
+        self.token, self.address, self.link_token = self.validate(config)
+        self.connected = False
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
@@ -88,6 +95,7 @@ class Hub:
                         max_msg_size=8192,
                         headers={"Authorization": "Bearer " + self.link_token},
                     ) as ws:
+                        self.connected = True
                         async for msg in ws:
                             if msg.type != WSMsgType.TEXT:
                                 break
@@ -96,6 +104,8 @@ class Hub:
                             await ws.send_json({"id": data["id"], "result": result})
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
+                finally:
+                    self.connected = False
                 await asyncio.sleep(3)
 
     async def desktop(self, text):
@@ -203,10 +213,22 @@ class Hub:
 
     def application(self):
         async def health(request):
-            return web.json_response(dict(ok=True, agent="Bian-Hub-V4", runtime="standalone"))
+            ready = not self.address or self.connected
+            return web.json_response(
+                dict(
+                    ok=True,
+                    ready=ready,
+                    bridge=self.connected,
+                    agent="Bian-Hub-V4",
+                    runtime="standalone",
+                    launch=os.getenv("BIAN_LAUNCH_ID", ""),
+                ),
+                status=503 if request.path == "/ready" and not ready else 200,
+            )
 
         app = web.Application(client_max_size=65536)
         app.cleanup_ctx.append(self.lifecycle)
         app.router.add_get("/health", health)
+        app.router.add_get("/ready", health)
         app.router.add_route("*", "/api/v4/{name}", self.api)
         return app

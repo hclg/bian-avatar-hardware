@@ -2,6 +2,8 @@
 
 import argparse
 import asyncio
+import os
+import sys
 import tomllib
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -9,6 +11,55 @@ from pathlib import Path
 from aiohttp import web
 from bian_gateway import Gateway
 from bian_hub import Hub
+from bian_media import Codec
+from bian_providers import Providers
+
+
+def check(config):
+    role = config["role"]
+    if role not in ("gateway", "hub"):
+        raise ValueError("invalid role")
+    ports = (
+        [config.get("hub_port", 8010)]
+        if role == "hub"
+        else [config.get("voice_port", 8000), config.get("ota_port", 8003)]
+    )
+    if any(type(n) is not int or not 1 <= n <= 65535 for n in ports) or len(set(ports)) != len(ports):
+        raise ValueError("invalid or duplicate ports")
+    if config.get("move") is not False and "move" in config:
+        raise ValueError("automatic motion is disabled")
+    if config.get("require_voice") and not (config.get("asr") and config.get("tts")):
+        raise ValueError("missing ASR or TTS")
+    for key in ("journal", "database", "budget_database"):
+        if config.get(key) and not os.access(Path(config[key]).parent, os.W_OK):
+            raise ValueError("missing or read-only data directory")
+    Providers(config)
+    for name in ("asr", "tts", "llm", "fallback"):
+        if name not in config:
+            continue
+        item = config[name]
+        if not item.get("model") or not (item.get("binary") or item.get("url")):
+            raise ValueError("missing provider parameters")
+        if item.get("key_env") and not os.getenv(item["key_env"]):
+            raise ValueError("missing provider credential")
+        if item.get("binary"):
+            for key in ("binary", "model"):
+                path = Path(item[key])
+                if (
+                    not path.is_absolute()
+                    or not path.is_file()
+                    or not os.access(path, os.X_OK if key == "binary" else os.R_OK)
+                ):
+                    raise ValueError("missing provider binary or model")
+        elif name == "tts" and not item.get("voice"):
+            raise ValueError("missing voice")
+    if role == "gateway":
+        Gateway(config)
+        Codec(config.get("libopus"), 60).close()
+    else:
+        if not config.get("database"):
+            raise ValueError("missing database")
+        Hub.validate(config)
 
 
 def applications(config):
@@ -36,9 +87,30 @@ async def serve(config):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("config", type=Path)
-    with parser.parse_args().config.open("rb") as file:
-        settings = tomllib.load(file)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--hub-port", action="store_true")
+    args = parser.parse_args()
     try:
-        asyncio.run(serve(settings))
+        with args.config.open("rb") as file:
+            settings = tomllib.load(file)
+        check(settings)
+        if args.hub_port:
+            if settings["role"] != "hub":
+                raise ValueError("wrong role")
+            print(settings.get("hub_port", 8010))
+        elif args.check:
+            print("configuration OK; providers not contacted")
+        else:
+            asyncio.run(serve(settings))
     except KeyboardInterrupt:
         pass
+    except (ValueError, RuntimeError, TypeError, KeyError, OSError) as error:
+        print(
+            "Startup failed:",
+            type(error).__name__,
+            str(error)
+            if type(error) in (RuntimeError, ValueError)
+            else "check credentials, config, paths and runtime dependencies",
+            file=sys.stderr,
+        )
+        sys.exit(2)

@@ -306,7 +306,7 @@ public partial class MainWindow : Window
             Heading("Windows 原生桌面   ·   4.1");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
             Command(Orb.Still?"恢复动态光环":"减少动态效果",()=>{Orb.Still=!Orb.Still;Orb.InvalidateVisual();Save();Go(5);});
-            Heading("连接");Line(Connection.Text);Line(ScopedHub?"对话需要本机中枢。查看机器人和急停还需配置小车地址。":"独立模式可直接聊天、查看机器人和操作本机媒体。共享会话与任务提醒需要本机中枢。");
+            Heading("连接");Line(Connection.Text);Line(ScopedHub?"对话需要本机中枢。查看机器人和急停还需配置小车地址。":"未配置中枢，聊天不可用。查看机器人和急停需要小车地址。");
             Command("退出桌面程序",Quit);
         }
     }
@@ -319,8 +319,7 @@ public partial class MainWindow : Window
             var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(w);
             var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));
             using(var f=File.Create(Path.Combine(dir,"native.png")))enc.Save(f);
-            var result=await Chat("只回复两个字：收到",false,"测试","talk",Array.Empty<Turn>(),_=>{},new CancellationTokenSource(35000).Token);
-            File.WriteAllText(Path.Combine(dir,"verified.txt"),"WPF OK; text length="+result.Length);
+            File.WriteAllText(Path.Combine(dir,"verified.txt"),"WPF render OK");
             Application.Current.Shutdown(0);
         }catch(Exception ex){File.WriteAllText(Path.Combine(dir,"failed.txt"),ex.GetType().Name+" "+ex.StackTrace);Application.Current.Shutdown(1);}
     }

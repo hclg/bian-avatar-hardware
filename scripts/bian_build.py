@@ -1,23 +1,37 @@
 """Run an explicit build target. Reports only build ID, target and exit status."""
+
 import argparse
 import json
-from pathlib import Path
-import shutil
+import os
 import subprocess
 import sys
 import urllib.request
 import uuid
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+from bian_kit import check_nuget
+
+
+class LocalOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), LocalOnly())
 
 
 def report(payload):
     try:
-        token = (ROOT.parent / "xiaozhi-server/data/pc_agent_token.txt").read_text("utf-8").strip()
-        req = urllib.request.Request("http://127.0.0.1:8010/api/v4/build",
-            data=json.dumps(payload).encode(), headers={"Authorization": "Bearer " + token,
-                                                       "Content-Type": "application/json"})
+        token = os.getenv("BIAN_DESKTOP_TOKEN")
+        if not token:
+            return
+        port = int(os.getenv("BIAN_HUB_PORT", "8010"))
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/v4/build",
+            data=json.dumps(payload).encode(),
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
         with OPENER.open(req, timeout=3) as r:
             if not json.load(r)["ok"]:
                 raise ValueError()
@@ -28,16 +42,30 @@ def report(payload):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("kind", choices=["firmware", "desktop"])
-    kind = parser.parse_args().kind
+    parser.add_argument("--source", type=Path, help="offline NuGet folder")
+    parser.add_argument("--output", type=Path, default=ROOT / "dist" / "desktop")
+    options = parser.parse_args()
+    kind = options.kind
+    cwd = ROOT
     if kind == "firmware":
-        cwd = ROOT.parent / "xiaozhi-esp32"
-        if not (cwd / "sdkconfig").exists():
-            parser.error("Missing sdkconfig. Configure and verify the Rover board before building.")
-        command = ["wsl", "-d", "Ubuntu", "bash", "-c",
-                   "source /opt/esp/esp-idf/export.sh && idf.py build"]
+        command = [sys.executable, str(ROOT / "scripts" / "build_rover.py")]
+        if not Path(command[1]).exists():
+            parser.error("firmware build tool unavailable")
     else:
-        cwd = ROOT / "bian-app/desktop"
-        command = [shutil.which("npm.cmd") or "npm", "run", "build"]
+        command = [
+            "dotnet",
+            "publish",
+            "bian-app/native/Bian.csproj",
+            "-c",
+            "Release",
+            "-p:EnableWindowsTargeting=true",
+            "--disable-build-servers",
+            "-o",
+            str(options.output.resolve()),
+        ]
+        if options.source:
+            check_nuget(options.source)
+            command.extend(["--source", str(options.source.resolve())])
     ident = uuid.uuid4().hex
     report({"op": "begin", "id": ident, "kind": kind})
     code = 1

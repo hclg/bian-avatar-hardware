@@ -63,7 +63,7 @@ mkdir -p data
 dotnet build bian-app/native/Bian.csproj -c Release
 ```
 
-WPF 沿用目标框架 net8.0-windows 和默认回环端口 8010。使用已有受控的 .NET SDK 和匹配桌面运行时。[微软支持周期](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)列出维护期限，正式投产前应单独评估迁移。启动生成的 `Bian_Desktop_V4.exe` 前给 WPF 注入桌面令牌，这样本机 Hub 不可用时不会启动旧相邻目录的 Python。设置令牌后桌面使用独立的 `hub-settings.json`，称呼只保存在 Hub，旧版桌面已保存的设置、称呼和历史数据不会自动删除。未设置令牌时保留原桌面回退。WPF 本机固有快捷键与应用入口仍在本机处理。`/api/v4/stream` 返回兼容客户端的单条最终 JSON，暂无逐字增量。旧管理网页、高权限控制、整套旧插件未开放。
+WPF 沿用目标框架 net8.0-windows 和回环端口 BIAN_HUB_PORT（默认 8010）。使用已有受控的 .NET SDK 和匹配桌面运行时。[微软支持周期](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)列出维护期限，正式投产前应单独评估迁移。启动生成的 `Bian_Desktop_V4.exe` 前给 WPF 注入桌面令牌，这样本机 Hub 不可用时不会启动旧相邻目录的 Python。设置令牌后桌面使用独立的 `hub-settings.json`，称呼只保存在 Hub，旧版桌面已保存的设置、称呼和历史数据不会自动删除。未设置令牌时暂停中枢访问，不启动其他工程。WPF 本机固有快捷键与应用入口仍在本机处理。`/api/v4/stream` 返回兼容客户端的单条最终 JSON，暂无逐字增量。旧管理网页、高权限控制、整套旧插件未开放。
 
 **配对和记忆**　网关握手后发候选标识，Windows 主动出站连接断开时每 3 秒尝试重连。设备页确认本人设备再配对，解除配对使旧 epoch 失效。可在桌面输入“记住我叫小山”“我叫什么”“忘掉我的称呼”。只有显式称呼与 Hub 原有偏好、配对和任务信息持久化至 SQLite，近期对话只在内存，桌面命令“忘掉我的称呼”同时清当次 Hub 会话。此功能用于单人家庭，不是声纹验证。私密环境优先关闭共享。桥断开时网关仍可独立对话，Windows 应用不可用。
 

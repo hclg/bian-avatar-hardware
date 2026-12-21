@@ -1,0 +1,276 @@
+"""Offline bundle creator. Never harvest a working directory or execute imported installers."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import venv
+import zipfile
+from email.parser import BytesParser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+NUGET = {
+    "microsoft.netcore.app.host.win-x64.8.0.34.nupkg": "8ce8729f8acad25ec331e810a31fd54761cc76d9c073bcd65bc2cbe4eb4e9eee",
+    "microsoft.windowsdesktop.app.ref.8.0.34.nupkg": "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0",
+}
+MODULES = "apps gateway hub link media meter providers runtime session".split()
+TARGETS = {"windows": "win_amd64", "linux": "manylinux_2_28_x86_64", "host": None}
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def check_nuget(folder):
+    if {p.name for p in folder.iterdir()} != set(NUGET):
+        raise ValueError("unexpected or missing NuGet package")
+    for name, expected in NUGET.items():
+        p = folder / name
+        if p.is_symlink() or digest(p) != expected:
+            raise ValueError("invalid NuGet package")
+
+
+def index(root):
+    files = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_symlink():
+            raise ValueError("links not allowed")
+        if p.is_file() and p != root / "manifest.json":
+            files[p.relative_to(root).as_posix()] = digest(p)
+    return files
+
+
+def verify(folder, expected):
+    path = folder / "manifest.json"
+    if path.is_symlink() or digest(path) != expected:
+        raise ValueError("untrusted manifest")
+    record = json.loads(path.read_text("utf8"))
+    if index(folder) != record["files"]:
+        raise ValueError("missing, changed or unexpected file")
+    return record
+
+
+def wheels(folder, target):
+    cmd = [
+        sys.executable,
+        "-m",
+        "pip",
+        "--isolated",
+        "--disable-pip-version-check",
+        "download",
+        "--no-cache-dir",
+        "--only-binary=:all:",
+        "--require-hashes",
+        "-r",
+        str(ROOT / "runtime/requirements.lock"),
+        "--dest",
+        str(folder),
+    ]
+    if TARGETS[target]:
+        cmd += [
+            "--platform",
+            TARGETS[target],
+            "--implementation",
+            "cp",
+            "--abi",
+            "cp312",
+            "--python-version",
+            "3.12",
+        ]
+    subprocess.run(cmd, check=True)
+
+
+def copy_approved(spec, out):
+    meta = {}
+    for row in json.loads(spec.read_text("utf8")):
+        name = row["name"]
+        if (
+            not re.fullmatch("[a-z0-9][a-z0-9_.-]+", name)
+            or name in meta
+            or not row.get("license")
+            or not row.get("version")
+            or row.get("approved") is not True
+            or not re.fullmatch(r"https://[a-zA-Z0-9.-]+/[a-zA-Z0-9/_.~+-]+", row["source"])
+        ):
+            raise ValueError("need approved file, version, public source and license")
+        path = spec.parent / row["file"]
+        if path.is_symlink() or not path.is_file() or digest(path) != row["sha256"]:
+            raise ValueError("asset mismatch: " + name)
+        dest = out / "assets" / name
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(path, dest)
+        meta[name] = {k: row[k] for k in ("version", "source", "license", "sha256")}
+    return meta
+
+
+def build(args):
+    out = args.folder.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    role = args.role
+    assets = copy_approved(args.assets, out) if args.assets else {}
+    if args.full:
+        required = (
+            {"python", "opus", "asr", "tts", "voice", "llm", "inference"}
+            if role == "gateway"
+            else {"python", "desktop-runtime", "dotnet-sdk"}
+        )
+        missing = required - assets.keys()
+        if missing:
+            raise ValueError("missing approved archives: " + ", ".join(sorted(missing)))
+        if role == "hub" and not args.nuget:
+            raise ValueError("supply NuGet packages")
+    files = [
+        "server/addressee_detector.py",
+        "scripts/bian_kit.py",
+        "scripts/bian_build.py",
+        "runtime/requirements.lock",
+        f"runtime/{role}.example.toml",
+        "docs/BIAN_RUNTIME.md",
+        "docs/OPERATIONS.md",
+        "global.json",
+    ]
+    files += ["server/bian_" + m + ".py" for m in MODULES]
+    files += [
+        "runtime/ops/" + name
+        for name in (["windows.ps1"] if role == "hub" else ["bian.service", "Caddyfile"])
+    ]
+    if role == "hub":
+        files += [
+            "bian-app/native/" + n
+            for n in (
+                "App.xaml",
+                "App.xaml.cs",
+                "MainWindow.xaml",
+                "MainWindow.xaml.cs",
+                "DesktopClient.cs",
+                "Bian.csproj",
+                "Orbit.cs",
+            )
+        ]
+        if args.nuget:
+            check_nuget(args.nuget)
+            shutil.copytree(args.nuget, out / "nuget")
+    for name in files:
+        if (ROOT / name).is_symlink():
+            raise ValueError("source link")
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, out / name)
+    if args.wheels:
+        shutil.copytree(args.wheels, out / "wheels", symlinks=True)
+    else:
+        wheels(out / "wheels", args.target)
+    licenses = {}
+    for whl in (out / "wheels").iterdir():
+        if (
+            whl.is_symlink()
+            or whl.suffix != ".whl"
+            or digest(whl) not in (ROOT / "runtime/requirements.lock").read_text()
+        ):
+            raise ValueError("unlocked wheel")
+        with zipfile.ZipFile(whl) as z:
+            data = BytesParser().parsebytes(
+                z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA")))
+            )
+            licenses[whl.name] = dict(
+                name=data["Name"],
+                version=data["Version"],
+                license=data.get("License-Expression")
+                or data.get("License")
+                or "inspect embedded metadata",
+            )
+    if not licenses:
+        raise ValueError("empty wheelhouse")
+    manifest = out / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            dict(
+                role=role,
+                target=args.target,
+                assets=assets,
+                python=licenses,
+                nuget={
+                    k: "see embedded LICENSE and notices" for k in NUGET if (out / "nuget" / k).exists()
+                },
+                files=index(out),
+            ),
+            ensure_ascii=False,
+            sort_keys=True,
+            indent=2,
+        )
+        + "\n",
+        "utf8",
+    )
+    print("manifest SHA256", digest(manifest))
+
+
+def install(args):
+    record = verify(args.folder, args.digest)
+    dest = args.destination.resolve()
+    if dest.exists() or dest.is_relative_to(args.folder.resolve()):
+        raise ValueError("choose a new external version directory")
+    shutil.copytree(args.folder, dest)
+    verify(dest, args.digest)
+    venv.create(dest / ".venv", with_pip=True, symlinks=os.name != "nt")
+    python = dest / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    subprocess.run(
+        [
+            str(python),
+            "-I",
+            "-m",
+            "pip",
+            "--isolated",
+            "--disable-pip-version-check",
+            "install",
+            "--no-index",
+            "--no-cache-dir",
+            "--only-binary=:all:",
+            "--find-links",
+            "wheels",
+            "--require-hashes",
+            "-r",
+            "runtime/requirements.lock",
+        ],
+        cwd=dest,
+        check=True,
+    )
+    subprocess.run(
+        [str(python), "-I", "-m", "pip", "--isolated", "--disable-pip-version-check", "check"],
+        cwd=dest,
+        check=True,
+    )
+    subprocess.run([str(python), "-B", "server/bian_runtime.py", "--help"], cwd=dest, check=True)
+    (dest / "data").mkdir(mode=0o700)
+    print("staged", record["role"], "only; import approved prerequisites and check config separately")
+
+
+if __name__ == "__main__":
+    if sys.version_info[:2] != (3, 12):
+        raise SystemExit("use Python 3.12")
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    for cmd in ("prepare", "verify", "install"):
+        p = commands.add_parser(cmd)
+        p.add_argument("folder", type=Path)
+        if cmd == "prepare":
+            p.add_argument("--role", required=True, choices=("gateway", "hub"))
+            p.add_argument("--target", choices=TARGETS, required=True)
+            for flag in ("assets", "nuget", "wheels"):
+                p.add_argument("--" + flag, type=Path)
+            p.add_argument("--full", action="store_true")
+        else:
+            p.add_argument("--digest", required=True)
+        if cmd == "install":
+            p.add_argument("destination", type=Path)
+    args = parser.parse_args()
+    if args.cmd == "prepare":
+        build(args)
+    elif args.cmd == "install":
+        install(args)
+    else:
+        print("verified", verify(args.folder, args.digest)["role"])
