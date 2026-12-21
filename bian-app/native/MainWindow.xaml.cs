@@ -236,7 +236,7 @@ public partial class MainWindow : Window
     }
     async void Submit(object sender,RoutedEventArgs e){
         var text=Input.Text.Trim();
-        if(text is "急停" or "停车" or "停下"){Input.Clear();Interrupt();Toast(await Brake());return;}
+        if(IsStop(text)){Input.Clear();Interrupt();Toast(await Brake());return;}
         if(request!=null){Interrupt();return;}
         if(text=="")return;
         Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="…";
@@ -284,7 +284,7 @@ public partial class MainWindow : Window
             Heading("跨端续聊");
             Line(VoiceStatus());
             var consent=ScopedHub
-                ?"仅确认刚才唤醒的机器人。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，移动还需单次授权。确认配对？"
+                ?"仅确认刚才唤醒的机器人。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，自动运动禁用。确认配对？"
                 :"仅确认刚才唤醒的机器人。配对会清空中枢历史，之后两端可共享最近 6 轮对话。确认配对？";
             if(hub&&state?["candidate"] is JsonNode device)Command("配对语音设备 "+device,async()=>{
                 if(MessageBox.Show(consent,"彼岸",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await Update("pair",device.ToString());

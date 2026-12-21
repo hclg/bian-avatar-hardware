@@ -55,13 +55,47 @@ public static class DesktopClient
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
+    public static bool IsStop(string text)
+    {
+        var cmd=System.Text.RegularExpressions.Regex.Replace(text, @"[\s，,。！!、：:~～]", "");
+        cmd=System.Text.RegularExpressions.Regex.Replace(cmd, @"^(?:你好|嘿|嗨)?(?:小彼岸|彼岸|阿岸)", "");
+        cmd=System.Text.RegularExpressions.Regex.Replace(cmd, @"^(?:(?:请|帮我|给我|麻烦你|马上|赶紧))+", "");
+        return cmd is "急停" or "停车" or "停下" or "刹车" or "停止移动" or "别动" or "立定"
+            or "立刻停车" or "别往前了" or "不要动" or "快停" or "快停下" or "先停一下"
+            or "停一下" or "立刻停下" or "停止" or "停";
+    }
+    static async Task<string> DirectBrake()
+    {
+        const string unknown="刹车未确认，请立即现场停机。";
+        try {
+            var r=await Post(RobotBase+"move",new {action="brake",duration_ms=200,speed=0});
+            if(r["ok"]?.GetValue<bool>()!=true)return unknown;
+        }catch{return unknown;}
+        try {
+            var c=(await Rover())?["chassis"];
+            if(c?["moving"]?.GetValue<bool>()==false && c["cur_left_pct"]?.GetValue<int>()==0 && c["cur_right_pct"]?.GetValue<int>()==0)
+                return "刹车已受理，左右轮输出均为零，请现场确认静止。";
+        }catch{}
+        return "刹车已受理，轮输出未确认，请现场停机检查。";
+    }
     public static async Task<string> Stop()
     {
-        var r=await Post(RobotBase+"move",new {action="brake",duration_ms=200,speed=0});
-        if(r["ok"]?.GetValue<bool>()!=true)return "未收到有效刹车回执，请现场检查。";
-        var c=(await Rover())?["chassis"];
-        return c?["moving"]?.GetValue<bool>()==false && c["cur_left_pct"]?.ToString()=="0" && c["cur_right_pct"]?.ToString()=="0"
-            ?"底盘回报已停，左右轮输出均为零。":"刹车已受理，停车状态待确认。";
+        // Never queue the direct brake behind the Hub or a conversation.
+        var brake=DirectBrake();
+        var revoke=NotifyRevoke();
+        var answer=await brake;
+        return answer+(await revoke ? "" : "中枢撤权未确认。");
+    }
+    static async Task<bool> NotifyRevoke()
+    {
+        if(!ScopedHub)return false;
+        try {
+            using var req=Request(HttpMethod.Post,"revoke");
+            req.Content=Body(new{});
+            using var deadline=new CancellationTokenSource(500);
+            using var response=await Client.SendAsync(req,deadline.Token);
+            return response.IsSuccessStatusCode;
+        }catch{return false;}
     }
     static async Task<string> Read(StreamReader reader,Action<string> change,CancellationToken ct,bool needResult)
     {

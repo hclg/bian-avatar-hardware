@@ -123,7 +123,6 @@ class Voice:
     def __init__(self, gateway, ws, version):
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
-        self.motion_id = uuid.uuid4().hex
         self.segment = Segment(gateway.cfg.get("threshold", 450))
         self.codec = self.task = self.discovery = None
         self.serial = 0
@@ -132,7 +131,7 @@ class Voice:
         self.history = []
         self.epoch = self.speaker = None
         self.block_shared = False
-        self.last_reply = self.wake_until = self.moving_until = 0
+        self.last_reply = self.wake_until = 0
         self.manual = self.playing = self.listening = False
 
     async def send(self, kind, **fields):
@@ -166,7 +165,9 @@ class Voice:
         result = self.calls[key] = asyncio.get_running_loop().create_future()
         try:
             async with asyncio.timeout(2):
-                await self.send("mcp", payload=dict(jsonrpc="2.0", id=key, method=method, params=params))
+                await self.send(
+                    "mcp", payload=dict(jsonrpc="2.0", id=key, method=method, params=params)
+                )
                 return await result
         finally:
             self.calls.pop(key, None)
@@ -188,9 +189,8 @@ class Voice:
                 for _ in range(12):
                     result = await self.rpc("tools/list", **page)
                     for tool in result.get("tools", []):
-                        if tool.get("name") == "self.chassis.move":
+                        if tool.get("name") in {"self.chassis.move", "self.chassis.get_status"}:
                             self.tools.add(tool["name"])
-                            return
                     if not result.get("nextCursor"):
                         break
                     page = {"cursor": result["nextCursor"]}
@@ -200,20 +200,58 @@ class Voice:
         await asyncio.gather(self.sync_hub(), tools())
 
     async def sync_hub(self):
-        return await self.g.link.call(self.g.alias, "hello", motion_id=self.motion_id)
+        return await self.g.link.call(self.g.alias, "hello")
 
-    async def motion(self, action):
+    async def brake(self):
+        # Never accept a direction from the caller. The V1.5 board has no
+        # device-side fencing for already issued commands or delayed packets.
+        unknown = ("刹车未确认，请立即现场停机。", "failed")
         if "self.chassis.move" not in self.tools:
-            return False
-        result = await self.rpc(
-            "tools/call",
-            name="self.chassis.move",
-            arguments=dict(action=action, speed=35, duration_ms=300),
-        )
-        if result.get("isError"):
-            return False
-        payload = json.loads(result["content"][0]["text"])
-        return payload.get("ok") is True and payload.get("action") == action
+            return unknown
+        try:
+            result = await self.rpc(
+                "tools/call",
+                name="self.chassis.move",
+                arguments=dict(action="brake", speed=35, duration_ms=300),
+            )
+            data = json.loads(result["content"][0]["text"])
+            if result.get("isError") or data.get("ok") is not True or data.get("action") != "brake":
+                return unknown
+        except (
+            TimeoutError,
+            ConnectionError,
+            TypeError,
+            AttributeError,
+            KeyError,
+            IndexError,
+            ValueError,
+        ):
+            return unknown
+        if "self.chassis.get_status" in self.tools:
+            try:
+                async with asyncio.timeout(0.6):
+                    result = await self.rpc("tools/call", name="self.chassis.get_status", arguments={})
+                state = json.loads(result["content"][0]["text"])
+                if (
+                    not result.get("isError")
+                    and state.get("moving") is False
+                    and all(
+                        type(state[k]) is int and state[k] == 0
+                        for k in ("cur_left_pct", "cur_right_pct")
+                    )
+                ):
+                    return "刹车已受理，左右轮输出均为零，请现场确认静止。", "accepted"
+            except (
+                TimeoutError,
+                ConnectionError,
+                TypeError,
+                AttributeError,
+                KeyError,
+                IndexError,
+                ValueError,
+            ):
+                pass
+        return "刹车已受理，轮输出未确认，请现场停机检查。", "accepted"
 
     def cancel(self):
         if self.task and not self.task.done():
@@ -240,7 +278,7 @@ class Voice:
         while not self.ws.closed and self.g.active is self:
             msg = await self.ws.receive(timeout=120)
             if msg.type == WSMsgType.BINARY:
-                if self.listening and (not self.playing or time.monotonic() < self.moving_until):
+                if self.listening and not self.playing:
                     pcm = self.codec.decode(unframe(self.version, msg.data))
                     if self.segment.push(pcm) and not self.manual:
                         await self.submit(audio=self.segment.flush())
@@ -307,11 +345,10 @@ class Voice:
                 wake=now < self.wake_until,
                 manual=self.manual,
                 age=now - self.last_reply,
-                moving=now < self.moving_until,
                 mode=self.g.mode,
                 turn=turn,
                 **evidence,
-                grants={name for name in ("move", "app") if self.g.cfg.get(name) is True},
+                grants={"app"} if self.g.cfg.get("app") is True else (),
             )
             self.wake_until = 0
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
@@ -349,18 +386,13 @@ class Voice:
         if choice.address == "ASK":
             return "你指的是哪一个？", "clarify"
         if choice.intent == "brake":
-            # Retire every unused authorization immediately, even without a brake ACK.
-            self.motion_id = uuid.uuid4().hex
-            k = turn.attempt("tool", "local")
+            key = turn.attempt("tool", "local")
             try:
-                ok = await self.motion("brake")
+                return await self.brake()
             finally:
-                turn.record(k, "local", calls=1)
-            await self.sync_hub()
-            return (
-                "收到刹车回执，请现场确认。" if ok else "没有刹车回执，请现场停机。",
-                "accepted" if ok else "failed",
-            )
+                turn.record(key, "local", calls=1)
+        if choice.intent == "move":
+            return "当前底盘不支持撤销在途指令，自动运动授权已关闭。", "denied"
         if (not choice.allowed or self.block_shared) and choice.intent != "chat":
             return "没有执行，请在电脑确认。", "denied"
         cmd = command(text)
@@ -376,26 +408,11 @@ class Voice:
         if epoch != self.epoch:
             self.history.clear()
             self.epoch = epoch
-        if choice.intent in ("app", "move"):
-            if not epoch or (choice.intent == "app" and g.duplicate("action:" + choice.target, 5)):
+        if choice.intent == "app":
+            if not epoch or g.duplicate("action:" + choice.target, 5):
                 return "尚未配对或指令重复，未执行。", "denied"
             key = turn.attempt("tool", "local")
             try:
-                if choice.intent == "move":
-                    if "self.chassis.move" not in self.tools:
-                        return "没有发现底盘能力，未执行。", "denied"
-                    permit = await g.link.call(
-                        g.alias, "permit", epoch=epoch, action=choice.target, motion_id=self.motion_id
-                    )
-                    if (
-                        permit.get("allow") is not True
-                        or g.active is not self
-                        or g.duplicate("action:" + choice.target, 5)
-                    ):
-                        return "需要电脑端本次动作授权。", "denied"
-                    self.moving_until = time.monotonic() + 1
-                    ok = await self.motion(choice.target)
-                    return ("底盘收到指令。" if ok else "未确认移动。", "accepted" if ok else "failed")
                 result = await g.link.call(g.alias, "app", epoch=epoch, app=choice.target)
                 return bian_apps.report(choice.target, result), (
                     "verified"

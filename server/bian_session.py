@@ -6,6 +6,7 @@ import threading
 import time
 import uuid
 import bian_apps
+from addressee_detector import direct_stop
 
 MODES = {"talk": "陪伴", "focus": "专注", "meeting": "会议静默"}
 BUILDS = {"desktop": "桌面应用", "firmware": "机器人固件"}
@@ -24,8 +25,10 @@ def clean(text):
 def action(text, pc, rover):
     """No arbitrary model-generated actions. Only direct, unambiguous requests."""
     cmd = clean(text)
-    if cmd in STOP or cmd in MOVES:
-        move = MOVES.get(cmd, "brake")
+    if cmd in MOVES:
+        return {"ok": False, "reply": "当前底盘未启用自动运动。"}
+    if direct_stop(text):
+        move = "brake"
         try:
             status, raw, _ = rover("POST", "move", json.dumps({
                 "action": move, "speed": 35, "duration_ms": 320
@@ -35,7 +38,7 @@ def action(text, pc, rover):
                 code, data, _ = rover("GET", "status")
                 ch = json.loads(data).get("chassis", {})
                 if code == 200 and ch.get("moving") is False and ch.get("cur_left_pct") == ch.get("cur_right_pct") == 0:
-                    return {"ok": True, "reply": "底盘回报已停止，左右轮输出均为零。"}
+                    return {"ok": True, "reply": "左右轮输出均为零，请现场确认静止。"}
                 return {"ok": False, "reply": "已收到刹车回执，尚未确认停车，请现场检查。"}
             if accepted:
                 return {"ok": True, "reply": f"底盘收到了{cmd}指令。"}

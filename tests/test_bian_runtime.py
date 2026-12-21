@@ -91,7 +91,9 @@ class Offline(unittest.IsolatedAsyncioTestCase):
 
         address = str(self.server.make_url("/bian/hub")).replace("http:", "ws:")
         self.hub = Hub(
-            dict(database=":memory:", bridge_url=address, move=True, apps=["qqmusic"], share_context=True),
+            dict(
+                database=":memory:", bridge_url=address, move=True, apps=["qqmusic"], share_context=True
+            ),
             launch,
         )
         self.pc = await self.client(self.hub.application())
@@ -181,7 +183,9 @@ class Offline(unittest.IsolatedAsyncioTestCase):
     async def mcp(self, sock, method, result):
         request = (await sock.receive_json(timeout=2))["payload"]
         self.assertEqual(request["method"], method)
-        await sock.send_json(dict(type="mcp", payload=dict(jsonrpc="2.0", id=request["id"], result=result)))
+        await sock.send_json(
+            dict(type="mcp", payload=dict(jsonrpc="2.0", id=request["id"], result=result))
+        )
         return request["params"]
 
     async def test_only_authorized_motion_and_stop(self):
@@ -197,11 +201,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.text(sock, "彼岸不要前进")
         self.assertIn("没有执行", await self.answer(sock))
         await self.text(sock, "彼岸前进")
-        result = dict(content=[dict(type="text", text=json.dumps(dict(ok=True, action="forward")))])
-        params = await self.mcp(sock, "tools/call", result)
-        self.assertEqual(params["arguments"], dict(action="forward", speed=35, duration_ms=300))
-        self.assertIn("收到", await self.answer(sock))
-        self.assertIsNone(self.hub.arm)
+        self.assertIn("授权已关闭", await self.answer(sock))
         await self.text(sock, "停止播报")
         await self.text(sock, "停车")
         params = await self.mcp(sock, "tools/call", dict(isError=True))
@@ -212,20 +212,52 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.add_hub()
         sock = await self.connect()
         await self.pair()
-        await self.post("stream", message="仅授权一次前进")
-        self.assertIsNotNone(self.hub.arm)
+        self.assertIn("授权已关闭", (await self.post("stream", message="仅授权一次前进"))["reply"])
         await self.text(sock, "停车")
         self.assertIn("现场停机", await self.answer(sock))
-        self.assertIsNone(self.hub.arm)
-        await self.post("stream", message="仅授权一次前进")
-        self.assertIsNotNone(self.hub.arm)
+        self.assertEqual(
+            await self.hub.dispatch(
+                dict(id=uuid.uuid4().hex, op="permit", device=self.g.alias, expires=time.time() + 1)
+            ),
+            {"allow": False},
+        )
+        self.assertIn("授权已关闭", (await self.post("stream", message="仅授权一次前进"))["reply"])
         await sock.close()
         new = await self.connect(mcp=True)
         await self.mcp(new, "initialize", dict(protocolVersion="2024-11-05"))
         await self.mcp(new, "tools/list", dict(tools=[dict(name="self.chassis.move")]))
         await self.text(new, "彼岸前进")
         self.assertIn("授权", await self.answer(new))
-        self.assertIsNone(self.hub.arm)
+        self.assertEqual(
+            await self.hub.dispatch(
+                dict(id=uuid.uuid4().hex, op="permit", device=self.g.alias, expires=time.time() + 1)
+            ),
+            {"allow": False},
+        )
+
+    async def test_brake_telemetry_does_not_prove_stationary(self):
+        sock = await self.connect(mcp=True)
+        await self.mcp(sock, "initialize", dict(protocolVersion="2024-11-05"))
+        await self.mcp(
+            sock,
+            "tools/list",
+            dict(tools=[dict(name="self.chassis.move"), dict(name="self.chassis.get_status")]),
+        )
+        for moving in (False, True):
+            await self.text(sock, "彼岸先停一下")
+
+            def result(**data):
+                return dict(content=[dict(type="text", text=json.dumps(data))])
+
+            op = await self.mcp(sock, "tools/call", result(ok=True, action="brake"))
+            self.assertEqual(op["arguments"]["action"], "brake")
+            read = await self.mcp(
+                sock, "tools/call", result(moving=moving, cur_left_pct=0, cur_right_pct=0)
+            )
+            self.assertEqual(read["name"], "self.chassis.get_status")
+            text = await self.answer(sock)
+            self.assertEqual("输出均为零" in text, not moving)
+            self.assertNotIn("已停止", text)
 
     async def test_no_brake_ack_is_not_success(self):
         sock = await self.connect(mcp=True)
@@ -233,15 +265,15 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.mcp(sock, "tools/list", dict(tools=[dict(name="self.chassis.move")]))
         await self.text(sock, "急停")
         request = (await sock.receive_json(timeout=1))["payload"]
-        self.assertEqual(request["params"]["arguments"]["action"],"brake")
+        self.assertEqual(request["params"]["arguments"]["action"], "brake")
         message = await asyncio.wait_for(self.answer_slow(sock), 4)
-        self.assertIn("现场停机",message)
-        self.assertIn("未确认",message)
+        self.assertIn("现场停机", message)
+        self.assertIn("未确认", message)
 
     async def answer_slow(self, sock):
-        self.assertEqual((await sock.receive_json())["state"],"start")
+        self.assertEqual((await sock.receive_json())["state"], "start")
         msg = await sock.receive_json()
-        self.assertEqual((await sock.receive_json())["state"],"stop")
+        self.assertEqual((await sock.receive_json())["state"], "stop")
         return msg["text"]
 
     async def test_audio_wire_and_abort(self):

@@ -6,7 +6,7 @@ import time
 from urllib.parse import urlsplit
 
 import bian_apps
-from addressee_detector import MOVES
+from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, secret
 from bian_meter import Meter
@@ -39,8 +39,6 @@ class Hub:
         self.seen = {}
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
-        self.arm = self.motion_id = None
-        self.motion = config.get("move") is True
         self.session = Session(config["database"])
         self.busy = False
 
@@ -58,26 +56,12 @@ class Hub:
         self.seen = {k: v for k, v in self.seen.items() if v > now}
         self.seen[key] = data["expires"]
         if op == "hello":
-            state = session.bridge(dict(device=device, op=op))
-            motion_id = data.get("motion_id", "")
-            if not re.fullmatch("[0-9a-f]{32}", motion_id):
-                motion_id = None
-            if motion_id != self.motion_id:
-                self.arm = None
-                self.motion_id = motion_id
-            return state
+            return session.bridge(dict(device=device, op=op))
+        if op == "permit":
+            # Reject late requests from gateways that still speak the old protocol.
+            return {"allow": False}
         if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
             return {}
-        if op == "permit" and self.arm:
-            target, epoch, motion_id, deadline = self.arm
-            self.arm = None
-            return dict(
-                allow=self.motion
-                and data["action"] == target
-                and motion_id == self.motion_id == data.get("motion_id")
-                and epoch == session.epoch
-                and time.monotonic() < deadline
-            )
         if op == "app" and data["app"] in self.allowed:
             _, result = await asyncio.to_thread(self.launch, data["app"])
             return result
@@ -112,13 +96,15 @@ class Hub:
                             await ws.send_json({"id": data["id"], "result": result})
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
-                finally:
-                    self.arm = self.motion_id = None
                 await asyncio.sleep(3)
 
     async def desktop(self, text):
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
             raise ValueError()
+        if clean(text) == "撤销运动授权":
+            return "没有可用运动许可，自动运动已禁用。"
+        if direct_stop(text):
+            return "请使用桌面直达刹车，当前未确认，请现场停机。"
         if self.busy:
             return "上一句话还没结束。"
         self.busy = True
@@ -132,17 +118,8 @@ class Hub:
                 status = "replied"
                 return "我在。"
             if cmd.startswith("仅授权一次"):
-                target = MOVES.get(cmd.removeprefix("仅授权一次"))
-                if self.motion and self.motion_id and target and s.prefs["paired"]:
-                    self.arm = target, s.epoch, self.motion_id, time.monotonic() + 10
-                    status = "verified"
-                    return "已授权此方向一次，十秒后失效。"
                 status = "denied"
-                return "请先确认配对、方向和运动开关。"
-            if cmd == "撤销运动授权":
-                self.arm = None
-                status = "verified"
-                return "已撤销未消费的授权。"
+                return "当前底盘无法撤销在途指令，自动运动授权已关闭。"
             app = bian_apps.requested_app(text)
             match = re.fullmatch(r"记住我叫([\w\-]{1,16})", cmd)
             if match or cmd == "忘掉我的称呼":
@@ -161,7 +138,11 @@ class Hub:
                 _, result = await asyncio.to_thread(self.launch, app)
                 turn.record(k, "local", calls=1)
                 status = (
-                    "verified" if result.get("running") else "accepted" if result.get("ok") else "failed"
+                    "verified"
+                    if result.get("running")
+                    else "accepted"
+                    if result.get("ok")
+                    else "failed"
                 )
                 return bian_apps.report(app, result)
             with s.changed:
@@ -195,6 +176,8 @@ class Hub:
             raise web.HTTPNotFound()
         try:
             data = await request.json()
+            if name == "revoke":
+                return web.json_response(dict(ok=True, motion=False))
             if name == "update":
                 return web.json_response(self.session.update(data))
             if name == "claim":

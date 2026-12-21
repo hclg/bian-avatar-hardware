@@ -32,9 +32,8 @@ def _match_rover_command(text: str) -> Optional[Tuple[str, Dict[str, Any], str, 
     Returns (mcp_tool_name, args, emotion, cute_reply) if text is a clear direct Rover command,
     else None (fall through to normal LLM chat).
     """
-    from addressee_detector import MOVES, command
-    action = "brake" if direct_stop(text) else MOVES.get(command(text))
-    if action:
+    if direct_stop(text):
+        action = "brake"
         return ("self_chassis_move", {"action": action, "duration_ms": 300,
                                       "speed": 35}, "happy", "")
 
@@ -67,13 +66,15 @@ def _call_pc_agent(payload: Dict[str, Any]) -> str:
 async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, speak_fn) -> bool:
     """Only a scoped, authenticated legacy host may enable non-stop effects."""
     verdict = on_connection(conn, text)
-    if not verdict.allowed or verdict.intent not in ("move", "app", "brake"):
+    if not verdict.allowed or verdict.intent not in ("app", "brake"):
         return False
     turn = current.get()
     key = turn.attempt("tool", "local") if turn else None
     conn.client_abort = False
     conn.sentence_id = uuid.uuid4().hex
     emotion, reply = "neutral", "没有确认执行结果，请检查设备。"
+    if verdict.intent == "brake":
+        reply = "刹车未确认，请立即现场停机。"
     try:
         if verdict.intent == "app":
             payload, _, _ = _match_pc_command(text)
@@ -85,9 +86,9 @@ async def try_handle_rover_fast_command(conn: "ConnectionHandler", text: str, sp
             if client and client.has_tool(tool_name):
                 raw = await call_mcp_tool(conn, client, tool_name, args, timeout=2)
                 res = json.loads(raw) if isinstance(raw, str) else raw
-                if res.get("ok") is True:
+                if res.get("ok") is True and res.get("action") == "brake":
                     emotion = mood
-                    reply = "收到刹车回执。" if args["action"] == "brake" else "底盘收到指令了。"
+                    reply = "刹车已受理，请现场确认静止。"
     except Exception as exc:
         conn.logger.bind(tag=TAG).warning(f"直通操作未确认: {type(exc).__name__}")
     if turn:
