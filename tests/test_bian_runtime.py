@@ -84,7 +84,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hello["audio_params"]["sample_rate"], 24000)
         return sock
 
-    async def add_hub(self):
+    async def add_hub(self, **options):
         def launch(app):
             self.launches.append(app)
             return 200, {"ok": True, "running": True}
@@ -92,7 +92,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         address = str(self.server.make_url("/bian/hub")).replace("http:", "ws:")
         self.hub = Hub(
             dict(
-                database=":memory:", bridge_url=address, move=True, apps=["qqmusic"], share_context=True
+                database=":memory:", bridge_url=address, move=True, apps=["qqmusic"], share_context=True, **options
             ),
             launch,
         )
@@ -151,6 +151,42 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             Gateway(dict(self.cfg, advertise="ws://gateway.invalid/x"))
         with self.assertRaises(ValueError):
             Providers(dict(llm={"url": "https://provider.invalid/v1"}))
+
+    async def test_voice_agent_requires_local_review_and_never_relaunches(self):
+        self.g.cfg["agent"] = True
+        await self.add_hub(agent=True,profile="account01")
+        sock = await self.connect()
+        await self.text(sock, "彼岸安排听歌并核对")
+        self.assertIn("配对",await self.answer(sock))
+        await self.pair()
+        await self.text(sock, "彼岸安排听歌并核对")
+        trace = (await self.answer(sock)).split()[1]
+        review = await self.post("stream",message="查看任务")
+        self.assertTrue(review["private"])
+        detail = review["reply"]
+        self.assertIn(trace,detail)
+        self.assertIn("QQ音乐",detail)
+        consent = "确认任务"+detail.split("确认任务")[1][:6]
+        await self.text(sock, "彼岸"+consent)
+        self.assertIn("本机",await self.answer(sock))
+        self.assertFalse(self.launches)
+        checks = []
+        self.hub.agent.probe = lambda app: checks.append(app) or False
+        self.assertIn("未知",(await self.post("chat",message=consent))["reply"])
+        self.assertEqual(checks,["qqmusic","qqmusic"])
+        await self.post("chat",message=consent)
+        self.hub.agent.probe = lambda app: True
+        self.assertIn("正在运行",(await self.post("chat",message="继续任务"))["reply"])
+        self.assertEqual(self.launches,["qqmusic"])
+        await self.text(sock,"彼岸记住我的饮品是茉莉茶然后核对")
+        self.assertIn("待确认",await self.answer(sock))
+        detail = (await self.post("chat",message="查看任务"))["reply"]
+        self.assertIn("茉莉茶",detail)
+        consent = "确认任务"+detail.split("确认任务")[1][:6]
+        await self.post("update",op="pair",value="")
+        self.assertIn("有效",(await self.post("chat",message=consent))["reply"])
+        self.assertIsNone(self.hub.agent.fact("饮品"))
+        self.assertNotIn("茉莉茶",self.journal.read_text())
 
     async def test_pairing_app_dedupe_reconnect_and_forget(self):
         await self.add_hub()

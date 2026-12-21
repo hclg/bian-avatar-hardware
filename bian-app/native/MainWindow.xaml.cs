@@ -212,7 +212,7 @@ public partial class MainWindow : Window
                         if(last["source"]?.ToString()=="rover"){Question.Text=last["user"]!.ToString();Answer.Text=last["reply"]!.ToString();}
                     }
                 }
-                if(mode=="talk"&&state["tasks"] is JsonArray tasks&&tasks.Any(t=>t?["delivery"]?.ToString()=="pending")){
+                if(mode=="talk"&&(state["reminder"]?.GetValue<bool>()==true || (state["tasks"] is JsonArray tasks&&tasks.Any(t=>t?["delivery"]?.ToString()=="pending")))){
                     var info=await Post("claim",new{});
                     if(info["notice"] is JsonNode v){Toast(v.ToString());Read(v.ToString());}
                 }
@@ -242,8 +242,11 @@ public partial class MainWindow : Window
         Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="…";
         request=new CancellationTokenSource(TimeSpan.FromSeconds(40));ShowState();
         try{
-            var reply=Local(text)??await Chat(text,hub,alias,mode,turns.TakeLast(6).ToArray(),x=>{Answer.Text=x;AnswerScroll.ScrollToBottom();},request.Token);
-            Answer.Text=reply;turns.Add(new(text,reply));if(turns.Count>24)turns.RemoveAt(0);RenderSide();Read(reply);
+            bool sensitive=false;
+            var reply=Local(text)??await Chat(text,hub,alias,mode,turns.TakeLast(6).ToArray(),x=>{Answer.Text=x;AnswerScroll.ScrollToBottom();},request.Token,()=>sensitive=true);
+            Answer.Text=reply;
+            if(sensitive){ Question.Text="\u672c\u673a\u4efb\u52a1";return; }
+            turns.Add(new(text,reply));if(turns.Count>24)turns.RemoveAt(0);RenderSide();Read(reply);
         }catch(OperationCanceledException){Answer.Text="回复已停止。";}
         catch{Answer.Text="没有收到完整回复，请检查网络和对话配置。";Input.Text=text;}
         finally{request.Dispose();request=null;ShowState();Input.Focus();}

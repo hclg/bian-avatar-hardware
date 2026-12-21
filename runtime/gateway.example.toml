@@ -11,6 +11,7 @@ bridge = false
 # legacy_discovery = true  # 仅旧固件允许无令牌发现，不提供口令或升级包
 share_context = false
 move = false
+agent = false
 app = false
 text_input = false
 # libopus = "/absolute/path/to/libopus"
