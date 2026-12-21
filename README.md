@@ -1,5 +1,7 @@
 # 彼岸 · 赋身实体工程 (Avatar Genesis)
 
+> [单仓语音网关与 Windows Hub](docs/BIAN_RUNTIME.md) 提供分端配置、离线回放和切换验收步骤。新入口默认关闭运动和远程应用，旧运行方式仍可保留。
+
 > **造物主工程 #001** —— 专为玄冥打造的桌面微型智能数字守护灵与伴侣实体终端。
 
 > **开发与分支合入规范**：本项目所有研发严格遵循「从 `origin/main` 创建独立 `codex/<任务名>` 分支 ➔ 验证 ➔ 推送分支 ➔ 通过 PR 或合并提交合入 `main`」流程，禁止直接在 `main` 上开发或强推。详见 [AGENTS.md](./AGENTS.md)、[DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md) 与新会话一键交接手册 [AI_SESSION_HANDOFF.md](./AI_SESSION_HANDOFF.md)。

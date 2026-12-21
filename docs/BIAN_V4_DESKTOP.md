@@ -1,5 +1,7 @@
 # 彼岸 Windows 原生桌面 4.1
 
+> [单仓语音网关与 Windows Hub](BIAN_RUNTIME.md) 提供分端配置、离线回放和切换验收步骤。新入口默认关闭运动和远程应用，旧运行方式仍可保留。
+
 ## Windows 客户端
 
 桌面入口为 `Bian_Desktop_V4.exe`，使用 .NET 8 WPF，主窗、小窗、动态图形和托盘均直接使用 Windows 桌面组件。无需浏览器、WebView 或网页服务器。程序关闭按钮收至托盘，右键托盘可退出。Ctrl + Alt + B 恢复主窗口，Ctrl + Alt + J 切换至置顶小窗。Esc 取消当前回复和朗读，Ctrl + K 聚焦输入。麦克风按钮调用 Windows 系统听写，请在系统中管理语音权限。
