@@ -19,22 +19,42 @@ public static class DesktopClient
 {
     static readonly HttpClient Client=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
         BaseAddress=new Uri("http://127.0.0.1:8010/api/v4/"),Timeout=TimeSpan.FromSeconds(3)};
+    static string RobotBase => Environment.GetEnvironmentVariable("BIAN_ROVER_URL") is {Length:>0} addr
+        ? addr.TrimEnd('/')+"/api/" : string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN"))
+        ? Robot : throw new InvalidOperationException("请配置小车地址");
     const string Robot="http://192.168.1.144/api/";
-    public static Task<JsonObject?> Get(string name)=>Client.GetFromJsonAsync<JsonObject>(name);
-    public static Task<JsonObject?> Rover()=>Get(Robot+"status");
+    // A scoped desktop credential must never accompany a direct request to the rover.
+    static HttpRequestMessage Request(HttpMethod method,string name)
+    {
+        var req=new HttpRequestMessage(method,name);
+        var token=Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN");
+        if(!string.IsNullOrEmpty(token) && !name.Contains('/') && !name.Contains(':'))
+            req.Headers.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",token);
+        return req;
+    }
+    public static async Task<JsonObject?> Get(string name)
+    {
+        using var req=Request(HttpMethod.Get,name);
+        using var response=await Client.SendAsync(req);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonObject>();
+    }
+    public static async Task<JsonObject?> Rover()=>await Get(RobotBase+"status");
     // Both the Hub and ESP32 read a fixed Content-Length. JsonContent streams
     // chunked JSON and can appear as an empty request on these endpoints.
     static StringContent Body(object value)=>new(JsonSerializer.Serialize(value),Encoding.UTF8,"application/json");
     public static async Task<JsonObject> Post(string name,object body)
     {
         using var payload=Body(body);
-        using var response=await Client.PostAsync(name,payload);
+        using var req=Request(HttpMethod.Post,name);
+        req.Content=payload;
+        using var response=await Client.SendAsync(req);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
     public static async Task<string> Stop()
     {
-        var r=await Post(Robot+"move",new {action="brake",duration_ms=200,speed=0});
+        var r=await Post(RobotBase+"move",new {action="brake",duration_ms=200,speed=0});
         if(r["ok"]?.GetValue<bool>()!=true)return "未收到有效刹车回执，请现场检查。";
         var c=(await Rover())?["chassis"];
         return c?["moving"]?.GetValue<bool>()==false && c["cur_left_pct"]?.ToString()=="0" && c["cur_right_pct"]?.ToString()=="0"
@@ -57,12 +77,15 @@ public static class DesktopClient
     public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct)
     {
         if(hub){
-            using var req=new HttpRequestMessage(HttpMethod.Post,"stream"){Content=Body(new{message=text})};
+            using var req=Request(HttpMethod.Post,"stream");
+            req.Content=Body(new{message=text});
             using var response=await Client.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
             response.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true);
         }
+        if(!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN")))
+            return "本机中枢离线，未调用旧版服务。";
         // No web page or local server is required. Supply only the private user's text over stdin.
         var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Projects","xiaozhi-server");
         var psi=new ProcessStartInfo(Path.Combine(folder,".venv","Scripts","python.exe")){

@@ -1,0 +1,367 @@
+"""Single-rover Xiaozhi gateway. The reader always stays free for abort and MCP."""
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import time
+import uuid
+from urllib.parse import urlsplit
+
+from aiohttp import WSMsgType, web
+
+import bian_apps
+from addressee_detector import command, route
+from bian_link import Broker, authenticated, secret
+from bian_media import Codec, Segment, frame, unframe
+from bian_meter import Meter
+from bian_providers import Providers, Unavailable
+
+
+class Gateway:
+    def __init__(self, config):
+        self.cfg = config
+        self.token = secret("BIAN_ROVER_TOKEN")
+        self.device = os.environ["BIAN_DEVICE_ID"].lower()
+        self.client = os.environ["BIAN_CLIENT_ID"]
+        if not self.device or not self.client:
+            raise ValueError("empty rover identity")
+        self.alias = hashlib.sha256(self.device.encode()).hexdigest()[:12]
+        self.link = Broker(secret("BIAN_LINK_TOKEN") if config.get("bridge") is True else None)
+        if self.link.token == self.token:
+            raise ValueError("use separate credentials")
+        self.endpoint = config["advertise"]
+        u = urlsplit(self.endpoint)
+        if (not u.hostname or u.username or u.password or u.query or u.fragment or
+                not (u.scheme == "wss" or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1")))):
+            raise ValueError("advertise a wss endpoint or ws loopback")
+        self.version = config.get("version", 1)
+        if self.version not in (1, 2, 3):
+            raise ValueError("unsupported protocol")
+        self.mode = config.get("address", "enforce")
+        if self.mode not in ("legacy", "shadow", "enforce"):
+            raise ValueError("invalid addressing mode")
+        self.providers = Providers(config)
+        self.meter = Meter(config.get("journal"), config.get("prices"))
+        self.active = None
+        self.seen = {}
+
+    def identify(self, request):
+        device = request.headers.get("Device-Id", "").lower()
+        client = request.headers.get("Client-Id", "")
+        return (device.isascii() and client.isascii() and
+                hmac.compare_digest(device, self.device) and hmac.compare_digest(client, self.client))
+
+    async def ota(self, request):
+        if not self.identify(request):
+            raise web.HTTPForbidden()
+        await request.read()
+        # Preserve the provisioned WS credential in NVS. OTA identifiers are not secrets.
+        response = {"websocket": {"url": self.endpoint, "version": self.version},
+                    "server_time": {"timestamp": int(time.time() * 1000), "timezone_offset": 0}}
+        return web.json_response(response, headers={"Cache-Control": "no-store"})
+
+    def duplicate(self, key, period):
+        now = time.monotonic()
+        self.seen = {k: exp for k, exp in self.seen.items() if exp > now}
+        if key in self.seen or len(self.seen) >= 1024:
+            return True
+        self.seen[key] = now + period
+        return False
+
+    async def socket(self, request):
+        if not self.identify(request) or not authenticated(request, self.token):
+            raise web.HTTPUnauthorized()
+        version = request.headers.get("Protocol-Version", "1")
+        if version not in ("1", "2", "3"):
+            raise web.HTTPBadRequest()
+        ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=20, compress=False)
+        await ws.prepare(request)
+        peer = Voice(self, ws, int(version))
+        try:
+            await peer.hello(await ws.receive_json(timeout=6))
+            previous, self.active = self.active, peer
+            if previous:
+                previous.cancel()
+                await previous.ws.close()
+            await peer.read()
+        except (ValueError, TypeError, KeyError, TimeoutError, AttributeError):
+            await ws.close(code=1002)
+        except (ConnectionError, OSError):
+            await ws.close(code=1011)
+        finally:
+            if self.active is peer:
+                self.active = None
+            await peer.close()
+        return ws
+
+    def application(self, side="both"):
+        app = web.Application(client_max_size=65536)
+        if side != "ota":
+            app.router.add_get("/xiaozhi/v1/", self.socket)
+            if self.link.token:
+                app.router.add_get("/bian/hub", self.link.connect)
+        if side != "voice":
+            for method in ("GET", "POST"):
+                app.router.add_route(method, "/xiaozhi/ota/", self.ota)
+        return app
+
+
+class Voice:
+    def __init__(self, gateway, ws, version):
+        self.g, self.ws, self.version = gateway, ws, version
+        self.session = uuid.uuid4().hex
+        self.segment = Segment(gateway.cfg.get("threshold", 450))
+        self.codec = self.task = self.discovery = None
+        self.serial = 0
+        self.calls = {}
+        self.tools = set()
+        self.history = []
+        self.epoch = None
+        self.last_reply = self.wake_until = self.moving_until = 0
+        self.manual = self.playing = self.listening = False
+
+    async def send(self, kind, **fields):
+        await self.ws.send_json(dict(type=kind, session_id=self.session, **fields))
+
+    async def hello(self, data):
+        params = data["audio_params"]
+        if (data["type"] != "hello" or data.get("transport", "websocket") != "websocket"
+                or data.get("version", self.version) != self.version
+                or params["format"] != "opus" or params["sample_rate"] != 16000
+                or params["channels"] != 1):
+            raise ValueError("unsupported client")
+        self.codec = Codec(self.g.cfg.get("libopus"), params["frame_duration"])
+        await self.send("hello", version=self.version, transport="websocket",
+                        audio_params=dict(format="opus", channels=1, sample_rate=24000,
+                                          frame_duration=self.codec.duration))
+        self.discovery = asyncio.create_task(self.discover(data.get("features", {}).get("mcp")))
+
+    async def rpc(self, method, **params):
+        self.serial += 1
+        key = self.serial
+        result = self.calls[key] = asyncio.get_running_loop().create_future()
+        try:
+            async with asyncio.timeout(2):
+                await self.send("mcp", payload=dict(jsonrpc="2.0", id=key, method=method, params=params))
+                return await result
+        finally:
+            self.calls.pop(key, None)
+
+    async def discover(self, mcp):
+        async def tools():
+            if not mcp:
+                return
+            try:
+                init = await self.rpc("initialize", capabilities={}, protocolVersion="2024-11-05",
+                                      clientInfo=dict(name="bian", version="1"))
+                if not init.get("protocolVersion"):
+                    return
+                page = {}
+                for _ in range(12):
+                    result = await self.rpc("tools/list", **page)
+                    for tool in result.get("tools", []):
+                        if tool.get("name") == "self.chassis.move":
+                            self.tools.add(tool["name"])
+                            return
+                    if not result.get("nextCursor"):
+                        break
+                    page = {"cursor": result["nextCursor"]}
+            except (TimeoutError, TypeError, AttributeError, ConnectionError):
+                return
+        await asyncio.gather(self.g.link.call(self.g.alias, "hello"), tools())
+
+    async def motion(self, action):
+        if "self.chassis.move" not in self.tools:
+            return False
+        result = await self.rpc("tools/call", name="self.chassis.move",
+                                arguments=dict(action=action, speed=35, duration_ms=300))
+        if result.get("isError"):
+            return False
+        payload = json.loads(result["content"][0]["text"])
+        return payload.get("ok") is True and payload.get("action") == action
+
+    def cancel(self):
+        if self.task and not self.task.done():
+            self.task.cancel()
+        self.segment.clear()
+
+    async def close(self):
+        self.cancel()
+        if self.discovery:
+            self.discovery.cancel()
+        await asyncio.gather(*(t for t in (self.task, self.discovery) if t), return_exceptions=True)
+        if self.codec:
+            self.codec.close()
+
+    async def interrupt(self):
+        self.cancel()
+        if self.task:
+            await asyncio.gather(self.task, return_exceptions=True)
+        if self.playing:
+            await self.send("tts", state="stop")
+            self.playing = False
+
+    async def read(self):
+        while not self.ws.closed and self.g.active is self:
+            msg = await self.ws.receive(timeout=120)
+            if msg.type == WSMsgType.BINARY:
+                if self.listening and not self.playing:
+                    pcm = self.codec.decode(unframe(self.version, msg.data))
+                    if self.segment.push(pcm) and not self.manual:
+                        await self.submit(audio=self.segment.flush())
+                continue
+            if msg.type != WSMsgType.TEXT:
+                break
+            obj = msg.json()
+            kind = obj["type"]
+            if obj.get("session_id", self.session) != self.session:
+                continue
+            if kind == "mcp":
+                data = obj["payload"]
+                future = self.calls.get(data.get("id"))
+                if future and not future.done() and isinstance(data.get("result", {}), dict):
+                    future.set_result(data.get("result", {}))
+            elif kind == "abort":
+                await self.interrupt()
+            elif kind == "listen":
+                state = obj["state"]
+                if state in ("start", "detect"):
+                    await self.interrupt()
+                    self.listening = True
+                    self.manual = state == "start" and obj.get("mode") == "manual"
+                    if state == "detect":
+                        self.wake_until = time.monotonic() + 6
+                elif state == "stop":
+                    await self.submit(audio=self.segment.flush())
+                    self.listening = False
+                elif state == "text" and self.g.cfg.get("text_input") is True:
+                    text = obj["text"]
+                    if not isinstance(text, str) or not 0 < len(text) <= 500:
+                        raise ValueError()
+                    await self.submit(text=text, event=obj.get("event_id"))
+
+    async def submit(self, audio=b"", text="", event=None):
+        if not audio and not text:
+            return
+        if event is not None:
+            if not isinstance(event, str) or not 0 < len(event) <= 64:
+                raise ValueError()
+            if self.g.duplicate("event:" + event, 120):
+                return
+        await self.interrupt()
+        self.task = asyncio.create_task(self.process(audio, text))
+
+    async def process(self, audio, text):
+        turn = self.g.meter.turn()
+        status = "failed"
+        try:
+            if audio:
+                text = await self.g.providers.transcribe(audio, turn)
+            now = time.monotonic()
+            choice = route(text, wake=now < self.wake_until, manual=self.manual,
+                           age=now - self.last_reply, moving=now < self.moving_until,
+                           mode=self.g.mode, turn=turn,
+                           grants={name for name in ("move", "app") if self.g.cfg.get(name) is True})
+            self.wake_until = 0
+            if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
+                status = "cancelled" if choice.intent == "silence" else "ignored"
+                if choice.address == "STANDBY":
+                    self.last_reply = 0
+                    self.history.clear()
+                    self.listening = False
+                    await self.ws.close()
+                return
+            reply, status = await self.respond(text, choice, turn)
+            await self.say(reply, turn)
+            self.last_reply = time.monotonic()
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
+        except Exception:
+            # Provider exceptions may contain text, request URLs and credentials.
+            if status == "failed":
+                status = "unavailable"
+            if not self.ws.closed:
+                await self.send("tts", state="start")
+                await self.send("tts", state="sentence_start", text="本次服务未确认，请检查设备。")
+                await self.send("tts", state="stop")
+                self.playing = False
+        finally:
+            turn.finish(status)
+
+    async def respond(self, text, choice, turn):
+        g = self.g
+        if choice.address == "ASK":
+            return "你指的是哪一个？", "clarify"
+        if choice.intent == "brake":
+            k = turn.attempt("tool", "local")
+            try:
+                ok = await self.motion("brake")
+            finally:
+                turn.record(k, "local", calls=1)
+            return ("收到刹车回执，请现场确认。" if ok else "没有刹车回执，请现场停机。",
+                    "accepted" if ok else "failed")
+        if not choice.allowed and choice.intent != "chat":
+            return "没有执行，请在电脑确认。", "denied"
+        cmd = command(text)
+        if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
+            return "我在。", "replied"
+        if cmd in ("系统状态", "机器人状态", "硬件状态"):
+            return ("语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
+                    "verified")
+        state = await g.link.call(g.alias, "hello")
+        epoch = state.get("epoch") if state.get("paired") else None
+        if epoch != self.epoch:
+            self.history.clear()
+            self.epoch = epoch
+        if choice.intent in ("app", "move"):
+            if not epoch or g.duplicate("action:" + choice.target, 5):
+                return "尚未配对或指令重复，未执行。", "denied"
+            key = turn.attempt("tool", "local")
+            try:
+                if choice.intent == "move":
+                    permit = await g.link.call(g.alias, "permit", epoch=epoch, action=choice.target)
+                    if permit.get("allow") is not True or g.active is not self:
+                        return "需要电脑端本次动作授权。", "denied"
+                    self.moving_until = time.monotonic() + 1
+                    ok = await self.motion(choice.target)
+                    return ("底盘收到指令。" if ok else "未确认移动。", "accepted" if ok else "failed")
+                result = await g.link.call(g.alias, "app", epoch=epoch, app=choice.target)
+                return bian_apps.report(choice.target, result), (
+                    "verified" if result.get("running") and result.get("ok")
+                    else "accepted" if result.get("ok") else "failed")
+            finally:
+                turn.record(key, "local", calls=1)
+        shared = {}
+        if epoch and g.cfg.get("share_context") is True:
+            shared = await g.link.call(g.alias, "context", epoch=epoch)
+        if cmd == "我叫什么":
+            return shared.get("alias") or "没有可用的共享称呼。", "replied"
+        history = shared.get("history", self.history)
+        try:
+            reply = await g.providers.chat(text, history, turn)
+        except Unavailable:
+            return "暂时只能使用本地指令。", "unavailable"
+        if "history" in shared:
+            saved = await g.link.call(g.alias, "record", epoch=epoch, text=text, reply=reply)
+            if not saved.get("paired"):
+                return "会话已变化，未共享。", "cancelled"
+        else:
+            self.history = [*self.history[-1:], dict(user=text, reply=reply)]
+        return reply, "replied"
+
+    async def say(self, reply, turn):
+        pcm = b""
+        if self.g.cfg.get("tts"):
+            pcm = await self.g.providers.synthesize(reply, turn)
+        self.playing = True
+        await self.send("tts", state="start")
+        await self.send("tts", state="sentence_start", text=reply)
+        for packet in self.codec.encode(pcm):
+            await self.ws.send_bytes(frame(self.version, packet))
+            if turn.first_audio_ms is None:
+                turn.first_audio_ms = turn.elapsed()
+            await asyncio.sleep(self.codec.duration / 1000)
+        await self.send("tts", state="stop")
+        self.playing = False

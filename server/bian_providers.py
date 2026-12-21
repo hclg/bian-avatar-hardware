@@ -1,0 +1,145 @@
+"""Explicit local binaries or opt-in OpenAI-compatible providers. No autodiscovery."""
+import asyncio
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import aiohttp
+
+from bian_media import mono24, wav
+
+
+class Unavailable(Exception):
+    pass
+
+
+async def run(argv, data):
+    if not Path(argv[0]).is_absolute():
+        raise ValueError("use an absolute binary path")
+    env = {k: v for k, v in os.environ.items()
+           if k in ("SYSTEMROOT", "SystemRoot", "PATH", "TEMP", "TMP", "HOME", "USERPROFILE")}
+    proc = await asyncio.create_subprocess_exec(
+        *argv, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL, env=env)
+    try:
+        output, _ = await proc.communicate(data)
+        if proc.returncode or len(output) > 4_000_000:
+            raise Unavailable()
+        return output
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+
+
+def endpoint(cfg):
+    base = cfg["url"].rstrip("/")
+    url = urlsplit(base)
+    if url.username or url.password or url.query or url.fragment or not url.hostname:
+        raise ValueError("invalid provider URL")
+    if cfg.get("cloud") is True:
+        if url.scheme != "https":
+            raise ValueError("cloud requires HTTPS")
+    elif url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1"):
+        raise ValueError("local provider must use loopback")
+    return base
+
+
+async def request(cfg, path, **kwargs):
+    base = endpoint(cfg)
+    headers = {}
+    if cfg.get("key_env"):
+        headers["Authorization"] = "Bearer " + os.environ[cfg["key_env"]]
+    async with aiohttp.ClientSession(trust_env=False) as client:
+        async with client.post(base + path, headers=headers, allow_redirects=False, **kwargs) as r:
+            if r.status != 200:
+                raise Unavailable()
+            buf = bytearray()
+            async for chunk in r.content.iter_chunked(65536):
+                buf.extend(chunk)
+                if len(buf) > 4_000_000:
+                    raise Unavailable()
+            return bytes(buf)
+
+
+class Providers:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.timeout = float(cfg.get("timeout", 10))
+        for section in ("asr", "tts", "llm", "fallback"):
+            item = cfg.get(section, {})
+            if item.get("url"):
+                endpoint(item)
+
+    async def transcribe(self, pcm, turn):
+        cfg = self.cfg.get("asr")
+        if not cfg:
+            raise Unavailable()
+        cloud = cfg.get("cloud") is True
+        k = turn.attempt("asr", "primary" if cloud else "local")
+        seconds = len(pcm) / 32000
+        turn.record(k, "estimated" if cloud else "local", seconds=seconds)
+        try:
+            async with asyncio.timeout(self.timeout):
+                if "binary" in cfg:
+                    data = await run([cfg["binary"], "-m", cfg["model"], "-l", "zh",
+                                      "-nt", "-np", "-f", "-"], wav(pcm))
+                    text = data.decode().strip()
+                else:
+                    form = aiohttp.FormData()
+                    form.add_field("model", cfg["model"])
+                    form.add_field("file", wav(pcm), filename="turn.wav", content_type="audio/wav")
+                    text = json.loads(await request(cfg, "/audio/transcriptions", data=form))["text"]
+                if not isinstance(text, str) or not 0 < len(text.strip()) <= 500:
+                    raise Unavailable()
+                return text.strip()
+        finally:
+            turn.record(k, "estimated" if cloud else "local", seconds=seconds)
+
+    async def synthesize(self, text, turn):
+        cfg = self.cfg.get("tts")
+        if not cfg:
+            raise Unavailable()
+        cloud = cfg.get("cloud") is True
+        k = turn.attempt("tts", "primary" if cloud else "local")
+        n = sum(2 if "\u4e00" <= ch <= "\u9fff" and cfg.get("double_han") else 1 for ch in text)
+        try:
+            async with asyncio.timeout(self.timeout):
+                if "binary" in cfg:
+                    data = await run([cfg["binary"], "--model", cfg["model"],
+                                      "--output_file", "-"], (text + "\n").encode())
+                else:
+                    data = await request(cfg, "/audio/speech", json=dict(
+                        model=cfg["model"], input=text, voice=cfg["voice"], response_format="wav"))
+                return mono24(data)
+        finally:
+            turn.record(k, "estimated" if cloud else "local", characters=n)
+
+    async def chat(self, text, history, turn):
+        messages = [dict(role="system", content="中文简短回答。只有对话权限，不能声称已执行任何操作。")]
+        for old in history[-2:]:
+            messages.extend([dict(role="user", content=old["user"][:300]),
+                             dict(role="assistant", content=old["reply"][:300])])
+        messages.append(dict(role="user", content=text))
+        for name in ("llm", "fallback"):
+            cfg = self.cfg.get(name)
+            if not cfg:
+                continue
+            cloud = cfg.get("cloud") is True
+            key = turn.attempt("llm", "fallback" if name == "fallback" else "primary")
+            try:
+                async with asyncio.timeout(self.timeout):
+                    data = json.loads(await request(cfg, "/chat/completions", json=dict(
+                        model=cfg["model"], messages=messages, max_tokens=128, stream=False)))
+                turn.tokens(key, data.get("usage"))
+                answer = data["choices"][0]["message"]["content"]
+                if isinstance(answer, str) and answer.strip():
+                    return answer.strip()[:180]
+            except (aiohttp.ClientError, TimeoutError, ValueError, IndexError, TypeError,
+                    KeyError, Unavailable):
+                continue
+            finally:
+                if not cloud:
+                    turn.record(key, "local", **turn.events[key]["units"])
+        raise Unavailable()

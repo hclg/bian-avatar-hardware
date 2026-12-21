@@ -1,0 +1,11 @@
+role = "hub"
+hub_port = 8010
+database = "data/hub.sqlite"
+share_context = false
+move = false
+apps = []
+# bridge_url = "wss://gateway.invalid/bian/hub"
+# journal = "data/desktop-usage.jsonl"
+# [llm]
+# url = "http://127.0.0.1:8080/v1"
+# model = "local"

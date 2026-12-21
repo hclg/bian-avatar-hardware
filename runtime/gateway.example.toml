@@ -1,0 +1,42 @@
+role = "gateway"
+voice_port = 8000
+ota_port = 8003
+advertise = "ws://127.0.0.1:8000/xiaozhi/v1/"
+version = 1
+address = "enforce"
+threshold = 450
+timeout = 10
+bridge = false
+share_context = false
+move = false
+app = false
+text_input = false
+# libopus = "/absolute/path/to/libopus"
+# journal = "data/usage.jsonl"
+
+# 本地 ASR 和 TTS 需要事先准备好可执行文件与授权模型
+# [asr]
+# binary = "/absolute/path/to/whisper-cli"
+# model = "/absolute/path/to/ggml.bin"
+# [tts]
+# binary = "/absolute/path/to/piper"
+# model = "/absolute/path/to/voice.onnx"
+
+# [llm]
+# url = "http://127.0.0.1:8080/v1"
+# model = "local"
+# [fallback]
+# cloud = true
+# url = "https://provider.invalid/v1"
+# key_env = "BIAN_MODEL_KEY"
+# model = "choose-model"
+
+# [prices]
+# seconds = 0.00024
+# characters = 0.0002
+# input = 0.8
+# cached = 0.16
+# output = 2.0
+# fallback_input = 0.8
+# fallback_cached = 0.16
+# fallback_output = 2.0
