@@ -238,7 +238,8 @@ class Hub:
                 return {}
             self.busy = True
             try:
-                if await self.owner_events.admit(data["event"],bridge=device)!="new" or not current():
+                if (await self.owner_events.admit(data["event"],bridge=device)!="new"
+                        or not self.authorized or not current()):
                     return {}
                 # This is stateless, unprivileged text. It must never call desktop(),
                 # the agent, the fallback provider or a private history reader.
@@ -246,7 +247,7 @@ class Hub:
                 outcome = "unavailable"
                 try:
                     answer = await self.provider.chat(data["text"],[],turn,primary_only=True)
-                    if current():
+                    if self.authorized and current():
                         outcome = "replied"
                         return dict(epoch=session.epoch,answer=answer)
                     return {}

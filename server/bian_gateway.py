@@ -1379,6 +1379,8 @@ class Voice:
             if self.trace:
                 self.trace.add("playback_on",self.rx_frames)
             await self.send("tts", state="start")
+        if continuous and not continuous():
+            raise asyncio.CancelledError()
         await self.send("tts", state="sentence_start", text=reply)
         for packet in self.codec.encode(pcm):
             if continuous and not continuous():

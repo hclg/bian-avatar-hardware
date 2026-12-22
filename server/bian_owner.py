@@ -221,6 +221,8 @@ class Console:
             raise web.HTTPBadRequest()
         try:
             data = await request.json(loads=record)
+            if not self.permitted(digest):
+                raise web.HTTPUnauthorized()
             op = data["op"]
             if data == {"op":"state"}:
                 if self.clients >= 4:

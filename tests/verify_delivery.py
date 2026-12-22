@@ -32,7 +32,9 @@ def exercise(args, temp):
 
     def gateway_files(folder):
         for name in ("docs/BOUNDED.md", "rover/UPSTREAM.md", "tests/proxy_offline.py",
-                     "runtime/ops/Caddyfile", "server/bian_identity.py"):
+                     "tests/companion_offline.py", "tests/companion_browser.py", "docs/CLOUD.md",
+                     "runtime/companion/index.html", "runtime/companion/app.js", "runtime/companion/app.css",
+                     "runtime/ops/Caddyfile.owner", "server/bian_owner.py", "runtime/ops/Caddyfile", "server/bian_identity.py"):
             if (folder/name).read_bytes() != (ROOT/name).read_bytes():
                 raise ValueError("incomplete gateway media")
 
@@ -251,6 +253,12 @@ def exercise(args, temp):
     run("-W", "error", "-m", "unittest", "discover", "-s", "tests", "-p",
         "test_bian_accounting.py", "-k", "test_cli_offline_export_with_independent_days_and_missing_file")
     print("PASS: each host kit exports its own counters and reconciles both roles")
+    if args.caddy:
+        gateway = Path(env["BIAN_TEST_GATEWAY_PACKAGE"])
+        python = gateway/".venv"/("Scripts/python.exe" if os.name=="nt" else "bin/python")
+        subprocess.run([python, "-I", "-B", "tests/companion_offline.py",
+                        "--hub", env["BIAN_TEST_HUB_PACKAGE"], "--caddy", args.caddy.resolve(),
+                        "--opus", args.opus.resolve()], env=env, cwd=gateway, timeout=65, check=True)
     suite("test_bian_process.py")
     print("PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations")
 

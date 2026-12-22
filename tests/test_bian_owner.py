@@ -278,3 +278,67 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await job)["outcome"],"unknown")
         self.assertEqual(self.g.active.brake_requests,1)
         self.assertEqual(len(self.hits),1)
+
+    async def test_mixed_versions_and_silent_bridge_timeout(self):
+        await self.connect()
+        auth={"Authorization":"Bearer "+rt.ENV["BIAN_LINK_TOKEN"]}
+        # Suppress PONG on a private fixture. Only reduce the test heartbeat.
+        original=web.WebSocketResponse
+        def accelerated(**kwargs):
+            self.assertEqual(kwargs.pop("heartbeat"),15)
+            return original(heartbeat=.15,**kwargs)
+        with patch("bian_link.web.WebSocketResponse",accelerated):
+            ws=await self.server.ws_connect("/bian/hub",headers=auth,autoping=False)
+        self.addAsyncCleanup(ws.close)
+        state=await self.state()
+        self.assertEqual(state["computer"],"incompatible")
+        self.assertIsNone(state["windows"])
+        await wait(lambda:self.g.link.socket is None)
+        self.assertEqual((await self.state())["computer"],"offline")
+        self.assertEqual((await self.server.get("/ready")).status,200)
+        await ws.close()
+        async with self.server.ws_connect("/bian/hub",headers=auth,protocols=("bian-pair-v2",)) as old:
+            # A prior pairing protocol is not consent to browser chat.
+            pending=asyncio.create_task(self.state())
+            while True:
+                data=await old.receive_json(timeout=1)
+                await old.send_json(dict(id=data["id"],result={"paired":True}))
+                if data["op"]=="capabilities":
+                    break
+            state=await pending
+            self.assertEqual(state["computer"],"unknown")
+            self.assertIsNone(state["windows"])
+
+    async def test_revoked_during_synthesis_no_audio(self):
+        with patch.dict(rt.HELLO,uplink="button-half-v1"):
+            ws=await self.connect()
+        self.cfg["tts"]={"model":"local"}
+        wait_for_release=asyncio.Event()
+        async def speech(*args):
+            self.hits.append(1)
+            await wait_for_release.wait()
+            return b"\x01\x02"*24000
+        with patch.object(self.g.providers,"synthesize",speech):
+            job=asyncio.create_task(self.raw(await self.event("speak",text="测试")))
+            await wait(lambda:self.hits)
+            self.revoke()
+            wait_for_release.set()
+            self.assertEqual((await job).status,401)
+            with self.assertRaises(TimeoutError):
+                await ws.receive(timeout=.12)
+        self.assertFalse(self.g.active.playing)
+
+    async def test_local_model_unreachable_no_automatic_handoff(self):
+        await self.add_hub(owner_chat=True,llm=await self.model())
+        await self.connect()
+        await self.pair()
+        ticket=(await self.state())["windows"]
+        unavailable=await self.client(web.Application())
+        self.cfg.update(llm={"url":str(unavailable.make_url("/")).rstrip("/"),"model":"offline"},
+                        fallback=await self.model())
+        data=await self.event("chat",text="描述白云",windows=ticket)
+        result=await self.act(data)
+        self.assertEqual(result["outcome"],"unknown")
+        self.assertIn("未转发",result["message"])
+        self.assertFalse(self.hits)
+        self.assertEqual((await self.raw(data)).status,409)

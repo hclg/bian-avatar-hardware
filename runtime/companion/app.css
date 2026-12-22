@@ -60,6 +60,7 @@ label{display:block;font-weight:600;font-size:14px}
 #stop:hover:enabled{background:#ffdfe0}
 #stop i{display:inline-block;width:11px;height:11px;background:currentColor;border-radius:2px;margin-right:8px}
 .controls .safety{font-size:13px;margin-top:10px}
+#brakeReceipt{margin-bottom:8px;color:#9a2631;font-weight:600;font-size:14px}
 #receipt{padding:10px 13px;border-radius:10px;background:#eef5ff;color:#214174;font-size:14px}
 #receipt.warn,#loginNote.warn{color:#a62633;background:#fff2ef}
 .chat{display:flex;flex-direction:column;height:clamp(555px,81vh,838px);position:sticky;top:15px}

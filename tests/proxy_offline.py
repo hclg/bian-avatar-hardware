@@ -36,7 +36,7 @@ async def child(stack, cwd, env, *cmd):
     return proc
 
 
-async def check(root, args):
+async def check(root, args, suite=None):
     env = {k:os.environ[k] for k in ("PATH","SYSTEMROOT","WINDIR") if k in os.environ}
     env.update(HOME=str(root), USERPROFILE=str(root), TMPDIR=str(root))
     with socket.socket() as a, socket.socket() as b, socket.socket() as c:
@@ -58,7 +58,8 @@ async def check(root, args):
                     "-keyout","test.key","-out","test.pem"], cwd=root, env=env, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
     cfg = json.loads(subprocess.check_output(
-        [args.caddy, "adapt", "--config", ROOT/"runtime/ops/Caddyfile"], cwd=root, timeout=10,
+        [args.caddy, "adapt", "--adapter", "caddyfile", "--config",
+         ROOT/"runtime/ops"/("Caddyfile.owner" if suite else "Caddyfile")], cwd=root, timeout=10,
         env=dict(env, BIAN_DOMAIN=domain, BIAN_CERT="test.pem", BIAN_CERT_KEY="test.key",
                  BIAN_VOICE_PORT=str(voice), BIAN_OTA_PORT=str(ota))))
     servers = list(cfg["apps"]["http"]["servers"].values())
@@ -69,6 +70,8 @@ async def check(root, args):
     (root/"test.json").write_text(json.dumps(cfg))
     tls = ssl.create_default_context(cafile=str(root/"test.pem"))
     async with AsyncExitStack() as stack:
+        if suite:
+            await suite.prepare(stack,root,env,domain,row,link,token)
         launcher = ("import sys,runpy;sys.path.insert(0,sys.argv.pop(1));"
                     "runpy.run_module('bian_runtime',run_name='__main__')")
         gw = await child(stack, root, dict(env, BIAN_DEVICE_ID=row["device"], BIAN_CLIENT_ID=row["client"],
@@ -90,6 +93,9 @@ async def check(root, args):
                             break
                     except aiohttp.ClientConnectorError:
                         await asyncio.sleep(.04)
+
+        if suite:
+            return await suite.exercise(http,public,direct)
 
         async def status(base, path, hdr, method="GET"):
             if path in ("/xiaozhi/v1/", "/bian/hub"):

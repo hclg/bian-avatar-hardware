@@ -307,13 +307,14 @@ def _build(args, out):
         "runtime/voice-local.example.toml",
         "runtime/requirements.lock",
         f"runtime/{role}.example.toml",
-        "docs/BIAN_RUNTIME.md",
+        "docs/BIAN_RUNTIME.md", "docs/CLOUD.md",
         "docs/OPERATIONS.md",
         "global.json",
     ]
     if role == "gateway":
         files.extend(["runtime/companion/" + name for name in ("index.html","app.css","app.js")])
-        files.extend(["docs/BOUNDED.md", "rover/UPSTREAM.md", "rover/LICENSE",
+        files.extend(["tests/companion_offline.py", "tests/companion_browser.py",
+                      "docs/BOUNDED.md", "rover/UPSTREAM.md", "rover/LICENSE",
                       "rover/main/display/lvgl_display/gif/LICENSE.txt", "tests/proxy_offline.py",
                       "scripts/bian_guard_bank.py", "runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md", "docs/RECOVERY.md",
