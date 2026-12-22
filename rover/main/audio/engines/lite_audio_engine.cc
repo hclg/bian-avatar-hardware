@@ -5,6 +5,8 @@
 
 #include "wake_words/esp_wake_word.h"
 
+#include "voice_path.h"
+
 #define TAG "LiteAudioEngine"
 
 LiteAudioEngine::LiteAudioEngine() = default;
@@ -32,7 +34,7 @@ bool LiteAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms, srmod
     return true;
 }
 
-void LiteAudioEngine::Feed(std::vector<int16_t>&& data) {
+void LiteAudioEngine::Feed(std::vector<int16_t>&& data, uint32_t epoch) {
     {
         std::lock_guard<std::mutex> lock(wake_word_mutex_);
         if (wake_word_enabled_ && wake_word_) {
@@ -40,7 +42,7 @@ void LiteAudioEngine::Feed(std::vector<int16_t>&& data) {
         }
     }
     if (voice_processing_enabled_) {
-        OutputRawAudio(data);
+        OutputRawAudio(data, epoch);
     }
 }
 
@@ -103,7 +105,7 @@ void LiteAudioEngine::OnWakeWordDetected(std::function<void(const std::string& w
     wake_word_detected_callback_ = std::move(callback);
 }
 
-void LiteAudioEngine::OnOutput(std::function<void(std::vector<int16_t>&& data)> callback) {
+void LiteAudioEngine::OnOutput(std::function<void(std::vector<int16_t>&& data, uint32_t epoch)> callback) {
     output_callback_ = std::move(callback);
 }
 
@@ -165,7 +167,8 @@ bool LiteAudioEngine::CreateWakeWordLocked() {
     return true;
 }
 
-void LiteAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
+void LiteAudioEngine::OutputRawAudio(const std::vector<int16_t>& data, uint32_t epoch) {
+    if (!bian::voice_path().accept(epoch, bian::audio_ms())) return;
     if (!output_callback_ || codec_ == nullptr) {
         return;
     }
@@ -182,12 +185,12 @@ void LiteAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
 
     while (output_buffer_.size() >= static_cast<size_t>(frame_samples_)) {
         if (output_buffer_.size() == static_cast<size_t>(frame_samples_)) {
-            output_callback_(std::move(output_buffer_));
+            output_callback_(std::move(output_buffer_), epoch);
             output_buffer_.clear();
             output_buffer_.reserve(frame_samples_);
         } else {
             output_callback_(std::vector<int16_t>(
-                output_buffer_.begin(), output_buffer_.begin() + frame_samples_));
+                output_buffer_.begin(), output_buffer_.begin() + frame_samples_), epoch);
             output_buffer_.erase(output_buffer_.begin(), output_buffer_.begin() + frame_samples_);
         }
     }

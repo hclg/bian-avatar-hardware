@@ -66,7 +66,7 @@ def action(text, pc, rover):
 
 
 class Session:
-    def __init__(self, path, *, autowatch=True):
+    def __init__(self, path, *, autowatch=True, profile=None):
         self.changed = threading.Condition()
         self.turn_lock = threading.Lock()
         self.messages = []
@@ -76,13 +76,17 @@ class Session:
         self.last_voice = 0
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT)")
-        self.db.execute("""CREATE TABLE IF NOT EXISTS builds (
+        # Keep the old unscoped tables for the unprofiled path only.
+        suffix = "_" + profile.encode("ascii").hex() if profile else ""
+        self.settings = "settings" + suffix
+        self.builds = "builds" + suffix
+        self.db.execute(f"CREATE TABLE IF NOT EXISTS {self.settings} (name TEXT PRIMARY KEY, value TEXT)")
+        self.db.execute(f"""CREATE TABLE IF NOT EXISTS {self.builds} (
             id TEXT PRIMARY KEY, kind TEXT, status TEXT, started INTEGER, ended INTEGER,
             notify TEXT, delivery TEXT, code INTEGER)""")
         self.db.row_factory = sqlite3.Row
         self.prefs = {"mode": "talk", "alias": "", "voice": False, "paired": "", "autowatch": autowatch}
-        for row in self.db.execute("SELECT * FROM settings"):
+        for row in self.db.execute(f"SELECT * FROM {self.settings}"):
             self.prefs[row["name"]] = json.loads(row["value"])
         self.db.commit()
 
@@ -93,7 +97,7 @@ class Session:
 
     def _set(self, name, value):
         self.prefs[name] = value
-        self.db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (name, json.dumps(value)))
+        self.db.execute(f"INSERT OR REPLACE INTO {self.settings} VALUES (?,?)", (name, json.dumps(value)))
 
     def _add(self, source, user, reply):
         self.messages.append({"id": uuid.uuid4().hex, "source": source,
@@ -103,13 +107,13 @@ class Session:
 
     def _latest(self, active=False):
         where = "WHERE status='running'" if active else ""
-        return self.db.execute(f"SELECT * FROM builds {where} ORDER BY rowid DESC LIMIT 1").fetchone()
+        return self.db.execute(f"SELECT * FROM {self.builds} {where} ORDER BY rowid DESC LIMIT 1").fetchone()
 
     def state(self, since=-1):
         with self.changed:
             if since == self.rev:
                 self.changed.wait_for(lambda: self.rev != since, timeout=12)
-            rows = self.db.execute("SELECT * FROM builds ORDER BY rowid DESC LIMIT 25")
+            rows = self.db.execute(f"SELECT * FROM {self.builds} ORDER BY rowid DESC LIMIT 25")
             return {"ok": True, "rev": self.rev, "epoch": self.epoch, "messages": list(self.messages),
                     "tasks": [dict(r) for r in rows], "prefs": dict(self.prefs),
                     "candidate": self.pending, "voiceActive": time.time() - self.last_voice < 10}
@@ -142,7 +146,7 @@ class Session:
     def _watch(self, task, how):
         if how not in ("off", "all", "failure"):
             raise ValueError()
-        cur = self.db.execute("UPDATE builds SET notify=? WHERE id=? AND status='running'", (how, task))
+        cur = self.db.execute(f"UPDATE {self.builds} SET notify=? WHERE id=? AND status='running'", (how, task))
         if not cur.rowcount:
             raise ValueError("task no longer active")
 
@@ -170,9 +174,9 @@ class Session:
             elif op == "watch":
                 self._watch(data["id"], data["value"])
             elif op == "read":
-                self.db.execute("UPDATE builds SET delivery='read' WHERE id=? AND delivery='pending'", (data["id"],))
+                self.db.execute(f"UPDATE {self.builds} SET delivery='read' WHERE id=? AND delivery='pending'", (data["id"],))
             elif op == "dismiss":
-                self.db.execute("UPDATE builds SET status='unknown', ended=? WHERE id=? AND status='running'",
+                self.db.execute(f"UPDATE {self.builds} SET status='unknown', ended=? WHERE id=? AND status='running'",
                                 (int(time.time()), data["id"]))
             else:
                 raise ValueError()
@@ -186,12 +190,12 @@ class Session:
                 raise ValueError()
             now = int(time.time())
             if data["op"] == "begin" and data["kind"] in BUILDS:
-                self.db.execute("""INSERT OR IGNORE INTO builds VALUES(?,?,'running',?,NULL,?,'none',NULL)""",
+                self.db.execute(f"""INSERT OR IGNORE INTO {self.builds} VALUES(?,?,'running',?,NULL,?,'none',NULL)""",
                                 (key, data["kind"], now, "all" if self.prefs["autowatch"] else "off"))
-                self.db.execute("DELETE FROM builds WHERE ended IS NOT NULL AND ended < ?", (now-30*86400,))
+                self.db.execute(f"DELETE FROM {self.builds} WHERE ended IS NOT NULL AND ended < ?", (now-30*86400,))
             elif data["op"] == "end":
                 code = int(data["code"])
-                self.db.execute("""UPDATE builds SET status=?,code=?,ended=?,delivery=CASE
+                self.db.execute(f"""UPDATE {self.builds} SET status=?,code=?,ended=?,delivery=CASE
                     WHEN notify='all' OR (notify='failure' AND ?!=0) THEN 'pending' ELSE 'none' END
                     WHERE id=? AND status='running'""", ("failed" if code else "passed", code, now, code, key))
             else:
@@ -203,21 +207,27 @@ class Session:
         with self.changed:
             if self.prefs["mode"] != "talk":
                 return {"ok": True}
-            row = self.db.execute("SELECT * FROM builds WHERE delivery='pending' AND ended>=? ORDER BY ended LIMIT 1",
+            row = self.db.execute(f"SELECT * FROM {self.builds} WHERE delivery='pending' AND ended>=? ORDER BY ended LIMIT 1",
                                   (int(time.time())-300,)).fetchone()
             if not row:
                 return {"ok": True}
             if source == "pc" and self.prefs["paired"] and time.time() - self.last_voice < 10 and time.time() - row["ended"] < 5:
                 return {"ok": True}
-            self.db.execute("UPDATE builds SET delivery=? WHERE id=?", (source, row["id"]))
+            self.db.execute(f"UPDATE {self.builds} SET delivery=? WHERE id=?", (source, row["id"]))
             reply = BUILDS[row["kind"]] + ("构建通过了，还没有部署。" if row["status"] == "passed" else "构建失败了，去任务页看看吧。")
             self._add("task", "", reply)
             return {"ok": True, "notice": reply, "id": row["id"]}
 
+    def voice_offline(self):
+        with self.changed:
+            self.pending = None
+            self.last_voice = 0
+            self._signal()
+
     def bridge(self, data):
         with self.changed:
             device = data["device"]
-            if not re.fullmatch("[a-f0-9]{12}", device):
+            if not re.fullmatch(r"(?:[a-f0-9]{12}|[a-f0-9]{32})", device):
                 raise ValueError()
             if self.prefs["paired"] != device:
                 if self.pending != device:

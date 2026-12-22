@@ -65,7 +65,7 @@ def mono24(data):
 
 
 class Codec:
-    def __init__(self, library, duration):
+    def __init__(self, library, duration, *, device=False):
         if duration not in (10, 20, 40, 60) or sys.byteorder != "little":
             raise ValueError("unsupported format")
         path = library or ctypes.util.find_library("opus")
@@ -82,8 +82,9 @@ class Codec:
         for destroy in (lib.opus_encoder_destroy, lib.opus_decoder_destroy):
             destroy.argtypes, destroy.restype = [ptr], None
         err = num()
-        self.dec = lib.opus_decoder_create(16000, 1, c.byref(err))
-        self.enc = lib.opus_encoder_create(24000, 1, 2048, c.byref(err))
+        self.rx, self.tx = (24, 16) if device else (16, 24)
+        self.dec = lib.opus_decoder_create(self.rx * 1000, 1, c.byref(err))
+        self.enc = lib.opus_encoder_create(self.tx * 1000, 1, 2048, c.byref(err))
         if not self.dec or not self.enc:
             self.close()
             raise RuntimeError("opus init failed")
@@ -97,7 +98,7 @@ class Codec:
             self.enc = None
 
     def decode(self, packet):
-        samples = self.duration * 16
+        samples = self.duration * self.rx
         out = c.create_string_buffer(samples * 2)
         count = self.lib.opus_decode(self.dec, packet, len(packet), out, samples, 0)
         if count != samples:
@@ -105,7 +106,7 @@ class Codec:
         return out.raw
 
     def encode(self, pcm):
-        size = self.duration * 48
+        size = self.duration * self.tx * 2
         out = c.create_string_buffer(1500)
         for i in range(0, len(pcm), size):
             part = pcm[i : i + size].ljust(size, b"\0")
@@ -118,23 +119,53 @@ class Codec:
 class Segment:
     """Energy endpointing only. No speaker recognition or acoustic echo cancellation."""
 
-    def __init__(self, threshold=450):
+    def __init__(self, threshold=450, *, fine=False, weak_stop=False):
         self.threshold = threshold
+        self.fine = fine
+        self.weak_stop = weak_stop
         self.clear()
 
     def clear(self):
+        self.first_voiced_frame = 0
         self.audio = bytearray()
+        self.weak = bytearray() if self.weak_stop else None
         self.voice_ms = self.silent_ms = 0
+        self.strong_ms = self.subframe_ms = self.since_strong = 0
 
     def push(self, pcm):
         samples = array("h", pcm)
         rms = math.sqrt(sum(s * s for s in samples) / len(samples))
         ms = len(samples) // 16
+        # A weak syllable can contain clear 10 ms voiced regions even when the
+        # average of a whole Opus packet misses them. Keep the original threshold,
+        # duration floor and silence horizon. Never count an entire packet twice.
+        active = 0
+        if self.fine and len(samples) % 160 == 0:
+            energy = self.threshold**2 * 160
+            active = 10 * sum(sum(v*v for v in samples[i:i+160]) >= energy
+                              for i in range(0, len(samples), 160))
+            self.subframe_ms += active
         if rms >= self.threshold:
-            self.silent_ms = 0
-            self.voice_ms += ms
+            self.strong_ms += ms
+        self.voice_ms = max(self.strong_ms, self.subframe_ms)
+        if rms >= self.threshold or active >= min(20, ms):
+            self.silent_ms = self.since_strong = 0
         else:
-            self.silent_ms += ms
+            self.since_strong += ms
+            # Release hysteresis only after an above-threshold onset. A quiet internal
+            # syllable can bridge a gap, but cannot start or qualify a turn.
+            if (self.fine and self.voice_ms > 0 and self.since_strong <= 900
+                    and rms >= self.threshold/2):
+                self.silent_ms = 0
+            else:
+                self.silent_ms += ms
+        # The normal 200 ms pre-roll may already have discarded a quiet onset.
+        # Preserve only an entire short utterance. Never classify a detached suffix.
+        if self.weak is not None:
+            if self.voice_ms >= 120 or len(self.weak)+len(pcm) > 96000:
+                self.weak = None
+            else:
+                self.weak.extend(pcm)
         self.audio.extend(pcm)
         if not self.voice_ms:
             self.audio = self.audio[-6400:]

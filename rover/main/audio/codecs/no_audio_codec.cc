@@ -247,7 +247,7 @@ int NoAudioCodec::Read(int16_t* dest, int samples) {
         return 0;
     }
 
-    samples = bytes_read / sizeof(int32_t);
+    if (bytes_read != samples * sizeof(int32_t)) return 0;  // Never feed a partial RX frame.
     for (int i = 0; i < samples; i++) {
         int32_t value = bit32_buffer[i] >> 12;
         dest[i] = (value > INT16_MAX) ? INT16_MAX : (value < -INT16_MAX) ? -INT16_MAX : (int16_t)value;

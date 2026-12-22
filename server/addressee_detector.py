@@ -219,6 +219,30 @@ def direct_stop(text):
     return command(text) in BRAKES
 
 
+# Full imperative syntax, not a substring search. None of these forms produce
+# a conversation transcript, positive command, process name or permission.
+_POLITE = re.compile(r"^(?:请[你您]?|麻烦[你您]?|劳驾|帮我|给我)?(?:立即|立刻|马上|赶快|赶紧|快点|先)?")
+_HALT = re.compile(r"(?:把(?:小车|车子?|机器人|底盘))?停(?:住|下|下来|稳)(?:吧|了)?")
+_MUTE = re.compile(r"(?:别|不要|不用)(?:继续|再)?(?:说|播|读|念|朗读|播报)(?:下去)?(?:了|啦)?")
+
+
+def spoken_cue(text):
+    raw = compact(text)
+    if QUOTED.search(raw) or SIDE.search(raw):
+        return None
+    body = _POLITE.sub("", NAME.sub("", raw))
+    if body in SILENCE or _MUTE.fullmatch(body):
+        return "silence"
+    if body in BRAKES or _HALT.fullmatch(body):
+        return "stop"
+    return None
+
+
+def contact(text):
+    body = NAME.sub("", compact(text)).rstrip("?？")
+    return bool(re.fullmatch(r"(?:你好|您好|你?在(?:吗|不在)|你?能听(?:到|见)(?:我说话|我)?吗)[啊呀吗]?", body))
+
+
 def legacy(text, age):
     """Observable decision of the previous early-return cascade."""
     old = re.sub(r"[？?；;“”\"'：:\-—]", "", compact(text))
@@ -256,15 +280,18 @@ def decide(
     overlap=False,
     grants=(),
     moving=False,
+    composed=False,
+    condition_request=False,
 ):
     raw = compact(text)
     cmd = command(text)
     named = bool(NAME.match(raw))
-    if direct_stop(text) and (moving or not (media or echo)):
+    cue = spoken_cue(text) if composed else None
+    if (direct_stop(text) or cue == "stop") and (moving or not (media or echo)):
         return Decision("YES", "emergency", "brake", True)
     if not raw or media or echo or overlap:
         return Decision("NO", "background")
-    if cmd in SILENCE:
+    if cmd in SILENCE or cue == "silence":
         return Decision("YES", "interrupt", "silence", True)
     if any(w in raw for w in EXPLICIT_DISMISS_PATTERNS) or raw.startswith("喂你好"):
         return Decision("STANDBY", "dismiss")
@@ -272,7 +299,20 @@ def decide(
         return Decision("NO","aside")
     if "举例" in raw and CONTROL.search(cmd):
         return Decision("NO","aside")
-    if QUOTED.search(raw) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):
+    # "我说" within a full contact question is not a quotation. Require the
+    # explicit name and the entire existing greeting grammar, never a fragment.
+    if composed and named and not changed and contact(text):
+        return Decision("YES", "direct", "chat")
+    if condition_request and (not named or changed):
+        return Decision("NO", "aside")
+    planning = named and not changed and (cmd.startswith("规划") or condition_request)
+    if condition_request:
+        # Only remove the leading conditional marker for a direct private text
+        # request. Nested quotes, other speakers and background stay excluded.
+        quoted = re.sub(r"^(?:规划(?:按规则|按模型)?)?(?:请|帮我|麻烦你)*(?:如果|假如)", "", cmd)
+    else:
+        quoted = raw.replace("如果", "") if planning else raw
+    if QUOTED.search(quoted) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):
         return Decision("NO", "aside")
     if changed and not (manual or named):
         return Decision("STANDBY", "speaker")
@@ -285,6 +325,8 @@ def decide(
         return Decision("ASK", "ambiguous")
     if NEGATIVE.search(cmd) and CONTROL.search(cmd):
         return Decision("YES", "negation", "deny")
+    if planning:
+        return Decision("YES", "direct", "chat")
     app = bian_apps.requested_app(text)
     target = MOVES.get(cmd) or app
     if target:

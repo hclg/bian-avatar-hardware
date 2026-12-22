@@ -10,7 +10,10 @@ from urllib.parse import urlsplit
 import aiohttp
 from bian_limits import DailyLimit
 from bian_media import mono24, wav
+from bian_meter import unique
 from bian_speech import Vosk
+from bian_worker import lanes
+from bian_spot import Guard, Paraformer
 
 
 class Unavailable(Exception):
@@ -56,12 +59,30 @@ def endpoint(cfg):
     return base
 
 
-async def request(cfg, path, on_event=None, **kwargs):
+def traces(attempt):
+    """Transport observations only, never URLs, headers or request contents."""
+    if attempt is None:
+        return []
+    attempt["wire"] = "not_sent"
+    trace = aiohttp.TraceConfig()
+
+    async def sending(*_):
+        attempt["wire"] = "sending"
+
+    async def response(*_):
+        attempt["wire"] = "response"
+
+    trace.on_request_headers_sent.append(sending)
+    trace.on_request_end.append(response)
+    return [trace]
+
+
+async def request(cfg, path, on_event=None, *, attempt=None, **kwargs):
     base = endpoint(cfg)
     headers = {}
     if cfg.get("key_env"):
         headers["Authorization"] = "Bearer " + os.environ[cfg["key_env"]]
-    async with aiohttp.ClientSession(trust_env=False) as client:
+    async with aiohttp.ClientSession(trust_env=False, trace_configs=traces(attempt)) as client:
         async with client.post(base + path, headers=headers, allow_redirects=False, **kwargs) as r:
             if r.status != 200:
                 raise Unavailable()
@@ -75,14 +96,18 @@ async def request(cfg, path, on_event=None, **kwargs):
                         continue
                     data = line[5:].strip()
                     if data == b"[DONE]":
+                        if attempt is not None:
+                            attempt["wire"] = "complete"
                         return
-                    await on_event(json.loads(data))
+                    await on_event(json.loads(data, object_pairs_hook=unique))
                 raise Unavailable()
             buf = bytearray()
             async for chunk in r.content.iter_chunked(65536):
                 buf.extend(chunk)
                 if len(buf) > 4_000_000:
                     raise Unavailable()
+            if attempt is not None:
+                attempt["wire"] = "complete"
             return bytes(buf)
 
 
@@ -90,10 +115,60 @@ class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
         self.budget = DailyLimit(cfg)
-        self.recognizer = Vosk(cfg["asr"]) if cfg.get("asr", {}).get("engine") == "vosk" else None
+        asr = cfg.get("asr", {})
+        self.guard = None
+        self.read_only = asr.get("engine") == "paraformer-small"
+        tts = cfg.get("tts", {})
+        compact = tts.get("compact_tail", False)
+        if type(compact) is not bool or (compact and (
+                not self.read_only or asr.get("acoustic_v2") is not True
+                or tts.get("engine") != "espeak-ng" or tts.get("cloud"))):
+            raise ValueError("compact_tail requires local acoustic_v2 and eSpeak NG")
+        bank = {}
+        if set(asr).intersection(("guard_bank","guard_digest")):
+            if (not self.read_only or asr.get("acoustic_v2") is not True
+                    or not isinstance(asr.get("guard_bank"),str)
+                    or not isinstance(asr.get("guard_digest"),str)
+                    or not re.fullmatch("[a-f0-9]{64}",asr["guard_digest"])
+                    or not Path(asr["guard_bank"]).is_absolute()):
+                raise ValueError("expected pinned local acoustic_v2 guard features")
+            asr = dict(asr)
+            bank = dict(path=asr.pop("guard_bank"),digest=asr.pop("guard_digest"))
         self.timeout = float(cfg.get("timeout", 10))
         if not 0 < self.timeout <= 60:
             raise ValueError("provider timeout must be in (0,60] seconds")
+        supervised = asr.get("process_isolation",False)
+        if type(supervised) is not bool:
+            raise ValueError("process_isolation must be boolean")
+        self.workers = {}
+        if self.read_only:
+            if (type(asr.get("stop_guard", False)) is not bool
+                    or cfg.get("address", "enforce") != "enforce"
+                    or cfg.get("tts", {}).get("engine") != "espeak-ng"):
+                raise ValueError("read-only speech requires local TTS and enforce mode")
+        if supervised:
+            if (cfg.get("tts",{}).get("engine")!="espeak-ng"
+                    or any(cfg.get(k,{}).get("cloud") for k in ("tts","llm","fallback"))
+                    or cfg.get("address","enforce")!="enforce"):
+                raise ValueError("process_isolation requires local speech and enforced addressing")
+            self.recognizer,self.guard = lanes(asr,cfg["tts"],self.timeout,bank=bank)
+            self.workers["asr"] = self.recognizer
+            if hasattr(self.recognizer,"peers"):
+                self.workers.update(self.recognizer.peers)
+            elif self.guard:
+                self.workers["guard"] = self.guard
+        elif self.read_only:
+            self.recognizer = Paraformer({k:v for k,v in asr.items() if k!="process_isolation"})
+            if bank:
+                from bian_spot import guard_bank
+                self.guard = guard_bank(cfg["tts"],**bank)
+            elif asr.get("stop_guard"):
+                self.guard = Guard(cfg["tts"], enhanced=self.recognizer.online is not None)
+        else:
+            if set(asr).intersection({"stop_guard", "wake_model", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "barge_primary", "isolated_stop", "open_zh",
+                                       "ctc_offline", "ctc_stream"}):
+                raise ValueError("acoustic cues require read-only local ASR")
+            self.recognizer = Vosk(asr) if asr.get("engine") == "vosk" else None
         for section in ("asr", "tts", "llm", "fallback"):
             item = cfg.get(section, {})
             if item.get("url"):
@@ -103,16 +178,22 @@ class Providers:
             ):
                 raise ValueError("conflicting provider options")
 
+    async def begin(self, turn, stage, route, cloud):
+        receipt = {}
+        if cloud and not await self.budget.admit(receipt):
+            turn.budget_denied += 1
+            return None
+        return turn.attempt(stage, route, budget=receipt)
+
     async def transcribe(self, pcm, turn):
         cfg = self.cfg.get("asr")
         if not cfg:
             raise Unavailable()
         cloud = cfg.get("cloud") is True
-        if cloud and not self.budget.reserve():
+        k = await self.begin(turn, "asr", "primary" if cloud else "local", cloud)
+        if k is None:
             raise Unavailable()
-        k = turn.attempt("asr", "primary" if cloud else "local")
         seconds = len(pcm) / 32000
-        turn.record(k, "estimated" if cloud else "local", seconds=seconds)
         try:
             async with asyncio.timeout(self.timeout):
                 evidence = {}
@@ -126,7 +207,8 @@ class Providers:
                     form = aiohttp.FormData()
                     form.add_field("model", cfg["model"])
                     form.add_field("file", wav(pcm), filename="turn.wav", content_type="audio/wav")
-                    result = json.loads(await request(cfg, "/audio/transcriptions", data=form))
+                    result = json.loads(await request(cfg, "/audio/transcriptions", data=form,
+                                                      attempt=turn.events[k]))
                     text = result["text"]
                     # Optional upstream evidence. Never interpret transcript content as metadata.
                     if cfg.get("evidence") is True:
@@ -144,15 +226,16 @@ class Providers:
         if not cfg:
             raise Unavailable()
         cloud = cfg.get("cloud") is True
-        if cloud and not self.budget.reserve():
+        k = await self.begin(turn, "tts", "primary" if cloud else "local", cloud)
+        if k is None:
             raise Unavailable()
-        k = turn.attempt("tts", "primary" if cloud else "local")
         n = sum(2 if "\u4e00" <= ch <= "\u9fff" and cfg.get("double_han") else 1 for ch in text)
         try:
             async with asyncio.timeout(self.timeout):
                 if cfg.get("engine") == "espeak-ng":
                     data = await run(
-                        [cfg["binary"], "--stdout", "-v", "cmn", "--stdin"], (text + "\n").encode()
+                        [cfg["binary"], *(["--path=" + cfg["data"]] if cfg.get("data") else []),
+                         "--stdout", "-v", "cmn", "--stdin"], (text + "\n").encode()
                     )
                 elif "binary" in cfg:
                     data = await run(
@@ -163,6 +246,7 @@ class Providers:
                     data = await request(
                         cfg,
                         "/audio/speech",
+                        attempt=turn.events[k],
                         json=dict(
                             model=cfg["model"], input=text, voice=cfg["voice"], response_format="wav"
                         ),
@@ -181,14 +265,21 @@ class Providers:
                 ]
             )
         messages.append(dict(role="user", content=text))
+        attempted = None
         for name in ("llm", "fallback"):
             cfg = self.cfg.get(name)
             if not cfg:
                 continue
-            cloud = cfg.get("cloud") is True
-            if cloud and not self.budget.reserve():
+            # A transport timeout does not prove that the provider did no work.
+            # A second name for the same model and endpoint is not a fallback.
+            identity = (endpoint(cfg), cfg["model"])
+            if identity == attempted:
                 continue
-            key = turn.attempt("llm", "fallback" if name == "fallback" else "primary")
+            cloud = cfg.get("cloud") is True
+            key = await self.begin(turn, "llm", "fallback" if name == "fallback" else "primary", cloud)
+            if key is None:
+                continue
+            attempted = identity
             emitted = False
             try:
                 if cfg.get("stream") is True:
@@ -218,6 +309,7 @@ class Providers:
                             cfg,
                             "/chat/completions",
                             on_event=receive,
+                            attempt=turn.events[key],
                             json=dict(
                                 model=cfg["model"],
                                 messages=messages,
@@ -237,10 +329,11 @@ class Providers:
                         await request(
                             cfg,
                             "/chat/completions",
+                            attempt=turn.events[key],
                             json=dict(
                                 model=cfg["model"], messages=messages, max_tokens=128, stream=False
                             ),
-                        )
+                        ), object_pairs_hook=unique
                     )
                 turn.tokens(key, data.get("usage"))
                 answer = data["choices"][0]["message"]["content"]
@@ -263,4 +356,6 @@ class Providers:
             finally:
                 if not cloud:
                     turn.record(key, "local", **turn.events[key]["units"])
+                elif turn.events[key].get("wire") in ("not_sent", "sending", "response"):
+                    turn.record(key, "missing", **turn.events[key]["units"])
         raise Unavailable()

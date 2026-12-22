@@ -54,6 +54,15 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             enroll(self.db, "rotate", self.args, self.csv)
         self.assertNotIn(b"x" * 42, self.db.read_bytes())
 
+    def test_retired_secret_cannot_migrate_as_a_different_device(self):
+        self.csv.write_text("y" * 42)
+        enroll(self.db, "migrate", self.args, previous=self.csv)
+        enroll(self.db, "revoke", self.args)
+        with self.assertRaises(ValueError):
+            enroll(self.db, "migrate", dict(self.args, device="other"), previous=self.csv)
+        self.assertIsNone(active(self.db, key("car", "unit")))
+        self.assertIsNone(active(self.db, key("other", "unit")))
+
     async def test_rotate_revoke_and_disconnect(self):
         enroll(self.db, "enroll", self.args, self.csv)
         with self.csv.open() as f:

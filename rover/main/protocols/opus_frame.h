@@ -1,8 +1,25 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace bian {
+// Serialize exactly the bounded payload offered to the websocket.
+inline std::string upstream(int version, const uint8_t* data, size_t size, uint32_t timestamp) {
+    if (!data || !size || size > 1500 || version < 1 || version > 3) return {};
+    std::string frame(version == 2 ? 16 : version == 3 ? 4 : 0, '\0');
+    if (version == 2) {
+        frame[1] = 2;
+        for (unsigned i = 0; i != 4; ++i) frame[11-i] = static_cast<char>(timestamp >> (8*i));
+    }
+    if (!frame.empty()) {
+        frame[frame.size()-2] = static_cast<char>(size >> 8);
+        frame.back() = static_cast<char>(size);
+    }
+    frame.append(reinterpret_cast<const char*>(data), size);
+    return frame;
+}
+
 struct Packet {
     const uint8_t* begin{};
     size_t size{};

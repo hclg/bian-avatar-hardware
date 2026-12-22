@@ -1,5 +1,7 @@
 #include "rover_chassis.h"
+#include "voice_path.h"
 #include "config.h"
+#include "fixture.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 #include <esp_timer.h>
+#include <esp_random.h>
 
 #define TAG "RoverChassis"
 
@@ -238,6 +241,10 @@ void RoverChassis::MotionTaskLoop() {
         auto observation = sensors_.sample();
         std::lock_guard<std::mutex> lock(mutex_);
         last_sample_ = observation;
+#ifdef CONFIG_BIAN_SIM_MANUAL
+        const auto sim_time = esp_timer_get_time();
+        manual_.tick(sim_time, !sleeping_ && bian::fixture_ready(sim_time));
+#endif
         const auto flags = bian::faults(last_sample_, kWiring, esp_timer_get_time(), pca_online_);
         if (flags && (step_active_ || cur_left_pct_ || cur_right_pct_ || !queue_.empty())) {
             queue_.clear();
@@ -250,7 +257,7 @@ void RoverChassis::MotionTaskLoop() {
 }
 
 bool RoverChassis::DriveRaw(int left_pct, int right_pct, int duration_ms, bool active_brake) {
-    return false;  // No motor authorization protocol on this board.
+    return false;  // Never translate simulated pulses into physical drive.
 }
 
 bool RoverChassis::Move(const std::string& direction, int speed_pct, int duration_ms) {
@@ -261,6 +268,7 @@ bool RoverChassis::Move(const std::string& direction, int speed_pct, int duratio
 
 void RoverChassis::Stop(bool active_brake) {
     std::lock_guard<std::mutex> lock(mutex_);
+    manual_.stop();
     queue_.clear();
     step_active_ = false;
     current_step_ = {0, 0, 0, false};
@@ -274,6 +282,30 @@ void RoverChassis::Stop(bool active_brake) {
     }
 }
 
+void RoverChassis::ManualSession(const std::string& session) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (session.empty()) manual_.disconnect();
+    else manual_.connect(session, esp_random());
+}
+
+std::string RoverChassis::ManualFrame(const std::string& session, const std::string& op,
+                                      const std::string& action, uint32_t seq, uint32_t fence) {
+    if (op == "stop") EmergencyStop();
+    std::lock_guard<std::mutex> lock(mutex_);
+    bool accepted = op == "stop";
+#ifdef CONFIG_BIAN_SIM_MANUAL
+    // No link from SimOutput to PCA, even in this explicitly synthetic build.
+    const auto now = esp_timer_get_time();
+    if (!accepted) accepted = manual_.request(session, fence, seq, op, action,
+        now, motion_task_ && !sleeping_ && bian::fixture_ready(now));
+#endif
+    return "{\"type\":\"manual_ack\",\"session_id\":\"" + session +
+        "\",\"seq\":" + std::to_string(seq) + ",\"fence\":" + std::to_string(manual_.fence()) +
+        ",\"ok\":" + (accepted ? "true" : "false") +
+        ",\"left\":" + std::to_string(manual_.output.left) +
+        ",\"right\":" + std::to_string(manual_.output.right) + "}";
+}
+
 void RoverChassis::EmergencyStop() {
     Stop(false);
     ESP_LOGW(TAG, "PWM off requested; check output readback");
@@ -281,6 +313,7 @@ void RoverChassis::EmergencyStop() {
 
 void RoverChassis::SetSleep(bool sleep) {
     std::lock_guard<std::mutex> lock(mutex_);
+    manual_.stop();
     if (sleep) {
         queue_.clear();
         step_active_ = false;
@@ -373,7 +406,22 @@ std::string RoverChassis::GetStatusJson() const {
     RoverStatus st = GetStatus();
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "motion_enabled", false);
+    // Volatile aggregate counters only on explicit status query. Never upload audio here.
+    const auto& voice = bian::voice_path();
+    cJSON_AddStringToObject(root, "uplink", voice.capability);
+    cJSON_AddBoolToObject(root, "voice_stop_protection", false);
+    cJSON_AddBoolToObject(root, "uplink_open", voice.epoch(bian::audio_ms()) != 0);
+    cJSON_AddNumberToObject(root, "mic_chunks", voice.captured.load());
+    cJSON_AddNumberToObject(root, "mic_errors", voice.read_failed.load());
+    cJSON_AddNumberToObject(root, "opus_encoded", voice.encoded.load());
+    cJSON_AddNumberToObject(root, "voice_drops", voice.dropped.load());
+    cJSON_AddNumberToObject(root, "ws_sent", voice.sent.load());
+    cJSON_AddNumberToObject(root, "button_stops", voice.local.load());
     cJSON_AddNumberToObject(root, "guard_faults", st.faults);
+    if (st.sample.forward.valid)
+        cJSON_AddNumberToObject(root, "last_front_mm", st.sample.forward.mm);
+    if (st.sample.floor.valid)
+        cJSON_AddNumberToObject(root, "last_floor_mm", st.sample.floor.mm);
     cJSON_AddBoolToObject(root, "imu_sample", st.sample.imu);
     if (st.sample.imu) {
         cJSON_AddNumberToObject(root, "accel_z_g", st.sample.az);

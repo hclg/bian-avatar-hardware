@@ -1,4 +1,6 @@
 #include "opus_frame.h"
+#include "voice_path.h"
+#include "boards/bread-compact-wifi-lcd/rover_chassis.h"
 #include "boot_policy.h"
 #include "websocket_protocol.h"
 #include "application.h"
@@ -24,35 +26,12 @@ bool WebsocketProtocol::Start() {
 }
 
 bool WebsocketProtocol::SendAudio(std::unique_ptr<AudioStreamPacket> packet) {
-    if (websocket_ == nullptr || !websocket_->IsConnected()) {
-        return false;
-    }
-
-    if (version_ == 2) {
-        std::string serialized;
-        serialized.resize(sizeof(BinaryProtocol2) + packet->payload.size());
-        auto bp2 = (BinaryProtocol2*)serialized.data();
-        bp2->version = htons(version_);
-        bp2->type = 0;
-        bp2->reserved = 0;
-        bp2->timestamp = htonl(packet->timestamp);
-        bp2->payload_size = htonl(packet->payload.size());
-        memcpy(bp2->payload, packet->payload.data(), packet->payload.size());
-
-        return websocket_->Send(serialized.data(), serialized.size(), true);
-    } else if (version_ == 3) {
-        std::string serialized;
-        serialized.resize(sizeof(BinaryProtocol3) + packet->payload.size());
-        auto bp3 = (BinaryProtocol3*)serialized.data();
-        bp3->type = 0;
-        bp3->reserved = 0;
-        bp3->payload_size = htons(packet->payload.size());
-        memcpy(bp3->payload, packet->payload.data(), packet->payload.size());
-
-        return websocket_->Send(serialized.data(), serialized.size(), true);
-    } else {
-        return websocket_->Send(packet->payload.data(), packet->payload.size(), true);
-    }
+    auto frame = bian::upstream(version_, packet->payload.data(), packet->payload.size(),
+                                packet->timestamp);
+    return bian::voice_path().transmit(packet->uplink_epoch, bian::audio_ms(),
+        IsAudioChannelOpened(), [&]() {
+            return !frame.empty() && websocket_->Send(frame.data(), frame.size(), true);
+        });
 }
 
 bool WebsocketProtocol::SendText(const std::string& text) {
@@ -75,6 +54,8 @@ bool WebsocketProtocol::IsAudioChannelOpened() const {
 
 void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
+    bian::voice_path().revoke();
+    RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
 }
 
@@ -91,6 +72,8 @@ bool WebsocketProtocol::OpenAudioChannel() {
         version_ = version;
     }
 
+    bian::voice_path().revoke();
+    RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
     xEventGroupClearBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
     session_id_.clear();
@@ -136,7 +119,29 @@ bool WebsocketProtocol::OpenAudioChannel() {
                     auto session = cJSON_GetObjectItem(root, "session_id");
                     if (on_incoming_json_ && !session_id_.empty() &&
                         cJSON_IsString(session) && session_id_ == session->valuestring) {
-                        on_incoming_json_(root);
+                        if (strcmp(type->valuestring, "manual") == 0) {
+                            auto op = cJSON_GetObjectItem(root, "op");
+                            auto action = cJSON_GetObjectItem(root, "action");
+                            auto seq = cJSON_GetObjectItem(root, "seq");
+                            auto fence = cJSON_GetObjectItem(root, "fence");
+                            auto number = [](const cJSON* v) {
+                                return cJSON_IsNumber(v) && v->valuedouble >= 0 &&
+                                    v->valuedouble <= UINT32_MAX &&
+                                    static_cast<uint32_t>(v->valuedouble) == v->valuedouble;
+                            };
+                            if (cJSON_IsString(op) && strcmp(op->valuestring, "stop") == 0 &&
+                                (!number(seq) || !number(fence) || !cJSON_IsString(action))) {
+                                RoverChassis::GetInstance().EmergencyStop();
+                            } else if (cJSON_IsString(op) && cJSON_IsString(action) &&
+                                       number(seq) && number(fence)) {
+                                auto reply = RoverChassis::GetInstance().ManualFrame(session_id_,
+                                    op->valuestring, action->valuestring, seq->valuedouble, fence->valuedouble);
+                                std::weak_ptr<WebSocket> peer = websocket_;
+                                Application::GetInstance().Schedule([peer, reply]() {
+                                    if (auto socket = peer.lock()) socket->Send(reply);
+                                });
+                            }
+                        } else on_incoming_json_(root);
                     }
                 }
             } else {
@@ -159,6 +164,8 @@ bool WebsocketProtocol::OpenAudioChannel() {
     });
 
     websocket_->OnDisconnected([this]() {
+        bian::voice_path().revoke();
+        RoverChassis::GetInstance().ManualSession("");
         ESP_LOGI(TAG, "Websocket disconnected");
         if (on_audio_channel_closed_ != nullptr) {
             on_audio_channel_closed_();
@@ -204,6 +211,12 @@ std::string WebsocketProtocol::GetHelloMessage() {
     cJSON_AddStringToObject(root, "type", "hello");
     cJSON_AddNumberToObject(root, "version", version_);
     AddClientCapabilities(root);
+    cJSON_AddStringToObject(root, "uplink", bian::VoicePath::capability);
+#ifdef CONFIG_BIAN_SIM_MANUAL
+    cJSON_AddStringToObject(root, "manual", "sim-v1");
+#else
+    cJSON_AddStringToObject(root, "manual", "stop-v1");
+#endif
     cJSON_AddStringToObject(root, "transport", "websocket");
     cJSON* audio_params = cJSON_CreateObject();
     cJSON_AddStringToObject(audio_params, "format", "opus");
@@ -243,6 +256,10 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
         !cJSON_IsNumber(rate) || rate->valuedouble != 24000 ||
         !cJSON_IsNumber(duration) || duration->valuedouble != OPUS_FRAME_DURATION_MS) return;
     session_id_ = session->valuestring;
+    auto capability = cJSON_GetObjectItem(root, "manual");
+    if (cJSON_IsString(capability) && strcmp(capability->valuestring, "sim-v1") == 0 &&
+        session_id_.size() == 32 && session_id_.find_first_not_of("0123456789abcdef") == std::string::npos)
+        RoverChassis::GetInstance().ManualSession(session_id_);
     server_sample_rate_ = rate->valueint;
     server_frame_duration_ = duration->valueint;
 

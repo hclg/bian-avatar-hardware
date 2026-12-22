@@ -11,7 +11,7 @@ class Board(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         main = root / "rover/main"
         with tempfile.TemporaryDirectory() as tmp:
-            for source in ("rover_trial.cc", "rover_guards.cc"):
+            for source in ("rover_trial.cc", "rover_guards.cc", "rover_manual.cc", "rover_fixture.cc"):
                 with self.subTest(source=source):
                     binary = Path(tmp) / "test"
                     subprocess.run(
@@ -32,3 +32,13 @@ class Board(unittest.TestCase):
                         check=True,
                     )
                     subprocess.run([str(binary)], cwd=tmp, timeout=5, check=True)
+
+    def test_board_advertises_only_brake_chassis_and_read_only_status(self):
+        import re
+        main = Path(__file__).resolve().parents[1] / "rover/main"
+        board = main / "boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc"
+        code = board.read_text()
+        self.assertCountEqual(re.findall(r'mcp\.AddTool\(\s*"([^"]+)"', code), [
+            "self.chassis.move", "self.chassis.get_status", "self.get_device_status"])
+        self.assertNotIn("AddCommonTools(", (main / "application.cc").read_text())
+        self.assertIn("bian::SpeakerStatus(GetAudioCodec())", code)

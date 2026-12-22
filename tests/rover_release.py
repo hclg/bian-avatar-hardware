@@ -32,21 +32,16 @@ def exercise(app, root):
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
         )
     )
-    subprocess.run(
-        [
-            "espsecure",
-            "sign-data",
-            "--version",
-            "2",
-            "--keyfile",
-            str(signing),
-            "--output",
-            str(image),
-            str(app),
-        ],
-        check=True,
-    )
-    verify_image(image, verify)
+    second = root / "second.bin"
+    for target in (image, second):
+        subprocess.run(
+            ["espsecure", "sign-data", "--version", "2", "--keyfile", str(signing),
+             "--output", str(target), str(app)], check=True,
+        )
+        verify_image(target, verify)
+        if not target.read_bytes().startswith(app.read_bytes()):
+            raise AssertionError("unexpected signed payload")
+    print("Two verified temporary signatures differ:", image.read_bytes() != second.read_bytes())
     # Exercise the same trial policy compiled into boot and the WS callback.
     test = root / "trial"
     subprocess.run(
@@ -71,36 +66,27 @@ def exercise(app, root):
         pass
     else:
         raise AssertionError("changed image accepted")
-    csv = root / "device.csv"
-    enroll(
-        root / "test.db",
-        "enroll",
-        dict(
-            device="synthetic",
+    def provision(device):
+        csv = root / (device + ".csv")
+        output = root / (device + ".bin")
+        identity = dict(
+            device=device,
             client="unit",
             ota="https://test.invalid/xiaozhi/ota/",
             ws="wss://test.invalid/xiaozhi/v1/",
             backup="https://backup.invalid/xiaozhi/ota/",
             ws_backup="wss://backup.invalid/xiaozhi/v1/",
             release={"version": "3.2.1", "url": "https://test.invalid/image.bin"},
-        ),
-        csv,
-    )
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "esp_idf_nvs_partition_gen",
-            "generate",
-            str(csv),
-            str(root / "nvs.bin"),
-            "0x4000",
-        ],
-        check=True,
-        cwd=root,
-    )
-    if (root / "nvs.bin").stat().st_size != 0x4000:
-        raise AssertionError("wrong NVS size")
+        )
+        enroll(root / "test.db", "enroll", identity, csv)
+        subprocess.run([sys.executable, "-m", "esp_idf_nvs_partition_gen", "generate",
+                        str(csv), str(output), "0x4000"], check=True, cwd=root)
+        if output.stat().st_size != 0x4000:
+            raise AssertionError("wrong NVS size")
+        return output.read_bytes()
+
+    if provision("synthetic-a") == provision("synthetic-b"):
+        raise AssertionError("unexpected identical per-device data")
     print("PASS: signed application, tamper rejection, simulated slots, synthetic NVS")
 
 

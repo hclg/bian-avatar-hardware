@@ -1,5 +1,7 @@
 #include "wifi_board.h"
+#include "voice_path.h"
 #include "codecs/no_audio_codec.h"
+#include "speaker_status.h"
 #include "display/lcd_display.h"
 #include "application.h"
 #include "button.h"
@@ -72,6 +74,7 @@ class CompactWifiBoardLCD : public WifiBoard {
 private:
 
     Button boot_button_;
+    bool stop_press_ = false;
     LcdDisplay* display_;
     esp_lcd_panel_handle_t panel_ = nullptr;
     bool power_sleeping_ = false;
@@ -190,7 +193,17 @@ private:
     }
 
     void InitializeButtons() {
+        boot_button_.OnPressDown([this]() {
+            auto& app = Application::GetInstance();
+            const auto state = app.GetDeviceState();
+            stop_press_ = bian::voice_path().down(
+                state == kDeviceStateListening || state == kDeviceStateSpeaking ||
+                state == kDeviceStateConnecting,
+                []() { RoverChassis::GetInstance().EmergencyStop(); });
+            if (stop_press_) app.StopVoiceLocally();
+        });
         boot_button_.OnClick([this]() {
+            if (stop_press_) return;
             if (power_sleeping_) {
                 Application::GetInstance().Schedule([this]() { SetPowerMode("wake"); });
                 return;
@@ -200,9 +213,12 @@ private:
                 EnterWifiConfigMode();
                 return;
             }
+            if (app.GetDeviceState() == kDeviceStateIdle &&
+                !bian::voice_path().click(bian::audio_ms())) return;
             app.ToggleChatState();
         });
-        boot_button_.OnLongPress([]() {
+        boot_button_.OnLongPress([this]() {
+            stop_press_ = true;
             RoverChassis::GetInstance().EmergencyStop();
         });
     }
@@ -245,10 +261,9 @@ private:
                                     self->display_->ShowNotification("摸摸头~", 2000);
                                 }
                                 RoverChassis::GetInstance().EmergencyStop();
-                                auto& app = Application::GetInstance();
-                                if (app.GetDeviceState() == kDeviceStateIdle) {
-                                    app.ToggleChatState();
-                                }
+                                // Touch is not microphone consent.
+                                if (bian::voice_path().permit(bian::audio_ms()))
+                                    Application::GetInstance().StopVoiceLocally();
                             });
                         }
                     } else {
@@ -269,6 +284,11 @@ private:
             ROVER_PCA9685_ADDR, ROVER_PCA9685_PWM_HZ);
 
         auto& mcp = McpServer::GetInstance();
+
+        mcp.AddTool("self.get_device_status", "Read only the current speaker volume setting (0-100)",
+            PropertyList(), [this](const PropertyList&) -> ReturnValue {
+                return bian::SpeakerStatus(GetAudioCodec());
+            });
 
         mcp.AddTool("self.chassis.move", "Brake or stop only",
             PropertyList({Property("action", kPropertyTypeString)}),

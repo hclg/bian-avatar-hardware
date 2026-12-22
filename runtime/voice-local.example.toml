@@ -4,12 +4,16 @@ cloud_calls_per_day = 0
 
 [asr]
 engine = "vosk"
+# Optional supervised streaming worker with final-only decisions. No fallback to a remote engine.
+# process_isolation = true
 library = "/opt/bian/assets/vosk/libvosk.so"
 model = "/opt/bian/assets/vosk-model-small-cn-0.22"
 
 [tts]
 engine = "espeak-ng"
 binary = "/usr/bin/espeak-ng"
+# Parent directory of the matching espeak-ng-data tree.
+data = "/usr/share"
 
 [llm]
 url = "http://127.0.0.1:8080/v1"

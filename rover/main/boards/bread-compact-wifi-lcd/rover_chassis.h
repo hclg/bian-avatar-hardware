@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include "sensor_port.h"
+#include "manual.h"
 #include <mutex>
 #include <string>
 #include <vector>
@@ -50,6 +51,10 @@ class RoverChassis {
 public:
     static RoverChassis& GetInstance();
 
+    bool AttachRanges(bian::RangeBus& front, bian::RangeBus& floor) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !i2c_ready_ && sensors_.attach(front, floor);
+    }
     void Initialize(gpio_num_t sda_pin, gpio_num_t scl_pin, uint8_t pca_addr = 0x40, int pwm_freq_hz = 1000);
 
     // Core motion primitives (speed: 10..100, duration_ms: 50..10000)
@@ -57,6 +62,9 @@ public:
     bool DriveRaw(int left_pct, int right_pct, int duration_ms = 800, bool active_brake = false);
     void Stop(bool active_brake = false);
     void EmergencyStop();
+    void ManualSession(const std::string& session);
+    std::string ManualFrame(const std::string& session, const std::string& op,
+                            const std::string& action, uint32_t seq, uint32_t fence);
 
     // Expressive choreographed actions: wiggle, spin_happy, nod, patrol, shy_retreat
     bool PerformAction(const std::string& action_name);
@@ -106,6 +114,7 @@ private:
     bool aht20_online_ = false;
     bool mpu6050_online_ = false;
 
+    bian::Manual manual_;
     bian::SensorPort sensors_;
     bian::Observation last_sample_{};
     RoverCalibration cal_;

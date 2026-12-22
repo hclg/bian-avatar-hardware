@@ -3,22 +3,66 @@
 import argparse
 import asyncio
 import os
+import sqlite3
 import sys
 import tomllib
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing
 from pathlib import Path
 
 from aiohttp import web
 from bian_gateway import Gateway
+from bian_assets import ASR_FILES, TTS_FILES, configure, require_files
 from bian_hub import Hub
 from bian_media import Codec
 from bian_providers import Providers
 
 
+def storage(config):
+    """Protect SQLite files and their sidecars from accidental journal appends."""
+    occupied = []
+    for key in ("registry", "database", "budget_database", "journal"):
+        value = config.get(key)
+        if value is None or (key=="database" and value==":memory:"):
+            continue
+        path = Path(value)
+        if (path.is_symlink() or not os.access(path.parent,os.W_OK)
+                or path.exists() and (not path.is_file() or key!="registry" and not os.access(path,os.W_OK))):
+            raise ValueError("missing or unusable data path")
+        path = path.resolve()
+        suffixes = ("",) if key=="journal" else ("","-wal","-shm","-journal")
+        for suffix in suffixes:
+            name = Path(str(path)+suffix)
+            if any(other==name or (name.exists() and other.exists() and name.samefile(other))
+                   for other in occupied):
+                raise ValueError("use distinct database and journal files")
+            occupied.append(name)
+        if key!="journal" and path.exists():
+            try:
+                with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=.15)) as db:
+                    if db.execute("PRAGMA quick_check(1)").fetchone()!=("ok",):
+                        raise ValueError("database integrity check failed")
+            except sqlite3.Error:
+                raise ValueError("database unavailable or damaged") from None
+
+
 def check(config):
+    configure(config)
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")
+    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url"}.intersection(config):
+        raise ValueError("profiles, tasks and memory belong on the Windows Hub")
+    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing"}.intersection(config):
+        raise ValueError("device and speech settings belong on the gateway")
+    if "condition_reads" in config and (role != "gateway" or type(config["condition_reads"]) is not bool
+            or config["condition_reads"] and config.get("bridge") is not True):
+        raise ValueError("condition reads need a paired gateway bridge")
+    if "agent" in config and type(config["agent"]) is not bool:
+        raise ValueError("agent must be boolean")
+    if role == "hub" and "hindsight" in config and config.get("agent") is not True:
+        raise ValueError("memory comparison needs the local agent")
+    if role == "gateway" and config.get("agent") is True and config.get("bridge") is not True:
+        raise ValueError("voice tasks need an authenticated Windows Hub bridge")
     ports = (
         [config.get("hub_port", 8010)]
         if role == "hub"
@@ -30,20 +74,31 @@ def check(config):
         raise ValueError("automatic motion is disabled")
     if config.get("require_voice") and not (config.get("asr") and config.get("tts")):
         raise ValueError("missing ASR or TTS")
-    for key in ("journal", "database", "budget_database"):
-        if config.get(key) and not os.access(Path(config[key]).parent, os.W_OK):
-            raise ValueError("missing or read-only data directory")
+    storage(config)
     for name in ("asr", "tts", "llm", "fallback"):
         if name not in config:
             continue
         item = config[name]
+        if name in ("asr", "tts") and role != "gateway":
+            raise ValueError("speech providers belong on the gateway")
+        if name == "asr" and item.get("engine") == "paraformer-small":
+            if config.get("address", "enforce") != "enforce":
+                raise ValueError("local read-only speech requires enforced addressing")
+            continue  # Providers verifies all file digests and loads the native session.
+        if "engine" in item and item["engine"] != {"asr": "vosk", "tts": "espeak-ng"}.get(name):
+            raise ValueError("unsupported speech engine")
         if name == "asr" and item.get("engine") == "vosk":
             if item.get("cloud") or item.get("url") or item.get("binary"):
                 raise ValueError("conflicting ASR mode")
+            require_files(Path(item.get("model", "")), ASR_FILES)
             continue
         if item.get("cloud") and not config.get("cloud_calls_per_day"):
             raise ValueError("configure a daily cloud request limit")
         espeak = name == "tts" and item.get("engine") == "espeak-ng"
+        if espeak:
+            if not item.get("binary") or item.get("cloud") or item.get("url"):
+                raise ValueError("expected local eSpeak NG")
+            require_files(Path(item.get("data", "")) / "espeak-ng-data", TTS_FILES)
         if (not item.get("model") and not espeak) or not (item.get("binary") or item.get("url")):
             raise ValueError("missing provider parameters")
         if item.get("key_env") and not os.getenv(item["key_env"]):
@@ -60,8 +115,9 @@ def check(config):
         elif name == "tts" and not item.get("voice"):
             raise ValueError("missing voice")
     if role == "gateway":
-        Gateway(config)
+        gateway = Gateway(config)
         Codec(config.get("libopus"), 60).close()
+        return gateway
     else:
         if not config.get("database"):
             raise ValueError("missing database")
@@ -69,9 +125,9 @@ def check(config):
         Providers(config)
 
 
-def applications(config):
+def applications(config, gateway=None):
     if config["role"] == "gateway":
-        gateway = Gateway(config)
+        gateway = gateway or Gateway(config)
         return [
             (config.get("voice_port", 8000), gateway.application("voice")),
             (config.get("ota_port", 8003), gateway.application("ota")),
@@ -81,9 +137,9 @@ def applications(config):
     raise ValueError("unknown role")
 
 
-async def serve(config):
+async def serve(config, gateway=None):
     async with AsyncExitStack() as stack:
-        for port, app in applications(config):
+        for port, app in applications(config, gateway):
             runner = web.AppRunner(app, access_log=None, handler_cancellation=True)
             await runner.setup()
             stack.push_async_callback(runner.cleanup)
@@ -100,15 +156,17 @@ if __name__ == "__main__":
     try:
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
-        check(settings)
+        prepared = check(settings)
         if args.hub_port:
             if settings["role"] != "hub":
                 raise ValueError("wrong role")
             print(settings.get("hub_port", 8010))
         elif args.check:
-            print("configuration OK; providers not contacted")
+            if prepared and prepared.providers.workers:
+                asyncio.run(prepared.check_workers())
+            print("configuration OK; local resources checked")
         else:
-            asyncio.run(serve(settings))
+            asyncio.run(serve(settings, prepared))
     except KeyboardInterrupt:
         pass
     except (ValueError, RuntimeError, TypeError, KeyError, OSError) as error:

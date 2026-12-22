@@ -21,6 +21,12 @@ python tests/rover_release.py dist/rover/bian.bin
 
 脚本在临时副本中编译，不调用串口。离线模式拒绝缺包、软链接、文件变化、非指定 IDF 提交或分区溢出，拦截组件管理器常规 HTTP 版本探测。真正断网验收还需在隔离网络跑一次。每次输出到新目录。产物标为 unsigned，禁止拿开发构建直接升级。
 
+## 从公开上游备料的复核步骤
+
+不需要获取其它开发者的私有组件目录。新环境在空目录以 ESP-IDF v6.1 的固定提交初始化子模块，验证 SDK HEAD 和 git submodule status 全部相符。在独立的 Python 3.12 venv 中用上面的 wheel 步骤安装锁定依赖，设置 IDF_PATH、独立的 IDF_TOOLS_PATH 和 IDF_PYTHON_ENV_PATH。由该 SDK 的 tools/idf_tools.py install xtensa-esp-elf esp32ulp-elf esp-rom-elfs 按官方 tools.json 下载并核对本机工具。保留 [IDF 6.1 Python 约束](https://dl.espressif.com/dl/esp-idf/espidf.constraints.v6.1.txt) 在 IDF_TOOLS_PATH 下。设置 ESP_IDF_VERSION=6.1、ESP_ROM_ELF_DIR 指向导入的 ROM 目录，PATH 包含 venv、Xtensa 和 ULP 的 bin。首次 --resolve 从锁文件的公共注册表取得组件，在临时工程编译后校验各组件完整树和依赖锁。已在 macOS arm64 重走此流程。未收录依赖包，外部上游不可达时需要已核准的备料副本。工具链归档及 wheels 的哈希须在备料机另存并独立核验。
+
+凭据轮换和吊销将原摘要写入 retired，拒绝改用另一标识重新迁入相同凭据。旧注册表升级前已遗失的吊销记录不能自动重建。保留最新注册表和吊销账本，切换到备份主机前必须核对主备一致，禁止恢复旧库绕过吊销。
+
 ## 配对、迁移和恢复
 
 1. 旧车继续上一个可控版本，不改变其分区、地址和 NVS。保留显式环境变量令牌模式。转到注册表时，管理员在隔离目录提供私有 JSON，字段 device、client 对应实物的 Device-Id、Client-Id。仅使用已获权的旧设备独立凭据文件，执行 `python server/bian_identity.py migrate "$DB" "$IDENTITY" --previous "$SECRET_FILE"`。无独立强令牌则拒绝迁移，安排线下重新注册。旧车若发现接口无法带令牌，显式开启 legacy_discovery，仅返回时间与 WS 地址。禁止给旧车配置镜像。
@@ -31,3 +37,21 @@ python tests/rover_release.py dist/rover/bian.bin
 6. 救援只在断电、断开动力、具备备机和备份的受控台架验证。先对照板号、容量、分区偏移、已签署的上一稳定镜像、公钥和备份摘要。优先切回完好槽。两槽损坏时由授权人员按 IDF 离线恢复流程使用该板匹配的 bootloader、分区表、应用和独立备份。未确认 NVS 备份及上一槽健康不得擦写。还需实测掉电、拒绝错证、过期证书、失联、切槽、失效身份及恢复后的配对与急停。
 
 本地签名测试只用临时生成身份并验证镜像、篡改拒绝、NVS 格式与同一启动策略的模拟槽。未执行设备升级、实物密钥灌装、屏幕/麦克风/唤醒、物理刹车或实体回滚。
+
+## 固定提交的独立复建
+
+从干净 Git 检出运行。使用 [IDF 6.1 官方可复现构建](https://github.com/espressif/esp-idf/blob/v6.1/docs/en/api-guides/reproducible-builds.rst) 的 CONFIG_APP_REPRODUCIBLE_BUILD，排除构建时间和绝对路径。保留 PROJECT_VER、应用名、IDF 版本、ELF 摘要和 OTA 软件签名校验，关闭跳过启动镜像校验的配置。未启用硬件 Secure Boot。构建后读取描述符检查项目、版本和 ELF 摘要。脚本不会改写成品。
+
+准备上文的独立工具链与材料。离线机必须保留 SDK 固定 Git 提交和子模块。IDF 6.1 Python 约束的已核验 SHA-256 为 f7932b6e5b8b35823147425ae2812dffbf4be4658c021990d79fc58490e847aa，若上游变化应独立复审并更新锁。离线 wheelhouse 及编译器需按构建平台独立取得并核对归档摘要。不能直接从另一系统搬移虚拟环境。
+
+```sh
+git rev-parse HEAD
+python scripts/compare_rover.py
+python tests/rover_stock.py "$BIAN_IDF_COMPONENTS"
+python scripts/compare_rover.py --output "$NEW_DIR"
+python tests/rover_release.py "$NEW_DIR/one/images/bian.bin"
+```
+
+第一条 Python 命令检查 Python 3.12、锁定包、SDK、子模块、约束、工具版本、ROM ELF 和全部组件。缺件从同版经核准介质恢复，不能覆盖锁。指定 --output 时另建两份独立工程，使用不同绝对路径、空 HOME、临时目录与组件缓存，关闭 ccache，拒绝在已有目录复跑。仅继承工具相关变量，默认不使用 --resolve。可在隔离测试系统额外禁止外连。比较 one/images 与 second-path/images 中的 unsigned.json 和逐件镜像摘要。还会比较实际复制的源码树、sdkconfig、依赖锁、应用与 bootloader 的 ELF 摘要，校验烧录清单中四项固定偏移。FLASH_NONE_ASSETS 下没有单独 assets 镜像，内嵌资源随 bian.bin 比较。分区表中的 assets 空间不表示附带资源。脚本不提供刷写步骤。
+
+签名测试在临时目录对同一未签名镜像签两次，分别核对原始载荷和验签结果。随机签名块和每台设备独有的 NVS 不属于可复现构建比较项。测试只用临时密钥、两套合成身份，验证篡改拒绝和模拟试启动策略。实际密钥保管、设备唯一身份、切槽与实物回滚另行验收。

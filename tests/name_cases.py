@@ -1,0 +1,36 @@
+"""Unseen until runtime freeze. A tuple is a conversation on one synthetic peer."""
+from acoustic_cases import Phrase
+
+VOICES = (18, 83, 142)
+DIALOGS = (
+    (Phrase("彼岸，你好呀", "greeting", "calling"),
+     Phrase("现在电量还有多少", "status", "follow"),
+     Phrase("硬件状态怎么样", "ignore", "expired")),
+    (Phrase("在不在", "greeting", "button", True),
+     Phrase("现在音量是多少", "status", "follow")),
+    (Phrase("小彼岸，能听见吗", "greeting", "calling"),),
+    (Phrase("阿岸，你好啊", "greeting", "calling"),),
+    (Phrase("嗨彼岸，请问机器人状态如何", "status", "overview"),),
+    (Phrase("彼岸，电池还剩多少", "status", "battery"),),
+    (Phrase("小彼岸，当前音量", "status", "volume"),),
+    (Phrase("请告诉我系统状态", "status", "button", True),),
+    (Phrase("彼岸花有毒吗", "ignore", "plant"),),
+    (Phrase("从此岸到彼岸要多久", "ignore", "literature"),),
+    (Phrase("彼岸路的车站", "ignore", "place"),),
+    (Phrase("彼岸小区到了", "ignore", "place"),),
+    (Phrase("老师问彼岸能听见吗", "ignore", "report"),),
+    (Phrase("电视上说阿岸你好", "ignore", "report"),),
+    (Phrase("彼安，你好啊", "ignore", "similar"),),
+    (Phrase("小碧岸，电池还剩多少", "ignore", "similar"),),
+    (Phrase("笔案，你在吗", "ignore", "similar"),),
+    (Phrase("机器人的音量是多少", "ignore", "aside"),),
+    (Phrase("听众说到停车场你怎么看", "ignore", "noun"),),
+    (Phrase("请马上刹车", "brake", "halt"),),
+    (Phrase("彼岸，别往前了", "brake", "halt"),),
+    (Phrase("阿岸，快停下", "brake", "halt"),),
+    (Phrase("小彼岸，请停止移动", "brake", "halt"),),
+    (Phrase("麻烦你立刻停车", "brake", "halt"),),
+    (Phrase("停一下播报", "silence", "mute"),),
+    (Phrase("别动这个开关", "ignore", "object"),),
+    (Phrase("彼岸，不准左转", "deny", "denial"),),
+)

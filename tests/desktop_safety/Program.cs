@@ -9,6 +9,49 @@ if (!rover.IsLoopback || !DesktopClient.ScopedHub) throw new InvalidOperationExc
 if (port.ToString() != Environment.GetEnvironmentVariable("BIAN_HUB_PORT")) throw new Exception();
 var state = await DesktopClient.Get("state");
 if (state?["local"]?.GetValue<bool>() != true) throw new InvalidOperationException();
+if (args.Length == 2 && args[1] is "pair-state" or "rediscover" or "confirm") {
+    if (args[1] == "rediscover") {
+        if (!DesktopClient.CanDiscover(state)) throw new InvalidOperationException();
+        await DesktopClient.Discover();
+        state = await DesktopClient.Get("state");
+        if (DesktopClient.PairingOffer(state) == null || DesktopClient.CanUnpair(state))
+            throw new InvalidOperationException();
+    } else if (args[1] == "confirm") {
+        var token = DesktopClient.PairingOffer(state) ?? throw new InvalidOperationException();
+        await DesktopClient.Post("update", new { op="pair", value=token });
+        state = await DesktopClient.Get("state");
+        if (!DesktopClient.CanUnpair(state) || !DesktopClient.Paired(state)) throw new InvalidOperationException();
+    } else if (DesktopClient.PairingOffer(state) != null || DesktopClient.CanDiscover(state)) {
+        throw new InvalidOperationException();
+    }
+    Console.WriteLine(DesktopClient.PairingStatus(state));
+    return;
+}
+if (args.Length == 2 && args[1] == "meter") {
+    foreach (var question in new[] {"算一下二加三", "再算一次", "你好"}) {
+        Console.WriteLine(await DesktopClient.Chat(question, true, "", "talk",
+            Array.Empty<Turn>(), _ => {}, CancellationToken.None));
+    }
+    return;
+}
+if (args.Length == 2 && args[1] == "routing") {
+    var sensitive = false;
+    var offer = await DesktopClient.Chat("若音量低于38且电量不超过六十才查称呼", true, "", "talk",
+        Array.Empty<Turn>(), _ => {}, CancellationToken.None, () => sensitive = true);
+    if (!sensitive || !offer.Contains("待确认")) throw new InvalidOperationException();
+    Console.WriteLine((await DesktopClient.CancelTask())["reply"]!.ToString());
+    Console.WriteLine((await DesktopClient.CloseMirror())["reply"]!.ToString());
+    return;
+}
+if (args.Length == 2 && args[1] == "simulation") {
+    Environment.SetEnvironmentVariable("BIAN_ROVER_URL", null);
+    Console.WriteLine(await DesktopClient.Manual("prepare"));
+    Console.WriteLine(await DesktopClient.Manual("turn_left"));
+    Console.WriteLine(await DesktopClient.Manual("prepare"));
+    Console.WriteLine(await DesktopClient.Stop());
+    Console.WriteLine(await DesktopClient.Manual("forward"));
+    return;
+}
 Console.WriteLine(await DesktopClient.Chat("仅授权一次前进", true, "", "talk",
     Array.Empty<Turn>(), _ => {}, CancellationToken.None));
 Console.WriteLine(await DesktopClient.Stop());

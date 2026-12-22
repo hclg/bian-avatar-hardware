@@ -80,17 +80,22 @@ def enroll(database, operation, identity, output=None, previous=None):
         db.execute(
             "CREATE TABLE IF NOT EXISTS rover (id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE)"
         )
+        db.execute("CREATE TABLE IF NOT EXISTS retired (fingerprint TEXT PRIMARY KEY)")
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
             "SELECT fingerprint FROM rover WHERE id=?", (ident,)
         ).fetchone()
         if bool(row) != (operation in ("rotate", "revoke")):
             raise ValueError("unexpected registration state")
+        if row and row[0]:
+            db.execute("INSERT OR IGNORE INTO retired VALUES(?)", (row[0],))
         if operation == "revoke":
             db.execute("UPDATE rover SET fingerprint=NULL WHERE id=?", (ident,))
             return
         if operation == "migrate":
             token = previous.read_text("ascii").strip()
+            if db.execute("SELECT 1 FROM retired WHERE fingerprint=?", (digest(token),)).fetchone():
+                raise ValueError("retired credentials must never be re-imported")
             if not token.isprintable() or " " in token or len(token) < 32:
                 raise ValueError("cannot migrate weak credential")
         else:
@@ -115,6 +120,8 @@ def enroll(database, operation, identity, output=None, previous=None):
                     ("backup_url", "data", "string", backup),
                 )
             if identity.get("backup"):
+                if identity["backup"] == identity["ota"]:
+                    raise ValueError("duplicate discovery endpoint")
                 rows.append(
                     (
                         "ota_url_backup",

@@ -1,0 +1,317 @@
+{
+  "87e19f6": {
+    "mock": {
+      "control": {
+        "calls": {
+          "chat": 5,
+          "inherited": 1,
+          "planner": 1
+        },
+        "failures": [
+          "clarify",
+          "correction",
+          "implicit_private",
+          "no_side_effect",
+          "no_unnecessary_inference"
+        ],
+        "launches": 1,
+        "metered": 6,
+        "mirror_ms": 0,
+        "mirror_requests": 0,
+        "model_ms": 0,
+        "passed": 21,
+        "reads": 2,
+        "simulated_cost": 0.000165,
+        "task_passed": 17,
+        "tasks": 20,
+        "total": 26,
+        "turns": 31,
+        "units": {
+          "cached": 12,
+          "calls": 20,
+          "input": 60,
+          "output": 18
+        },
+        "unpriced": 0,
+        "wait_ms": {
+          "n": 31,
+          "p50": 1.36,
+          "p95": 1503.34,
+          "worst": 1503.38
+        }
+      },
+      "replay": {
+        "calls": {
+          "chat": 5,
+          "inherited": 1,
+          "planner": 1
+        },
+        "failures": [
+          "repeat_http",
+          "clarify",
+          "correction",
+          "implicit_private",
+          "late_cancel",
+          "replace",
+          "repeat_approval",
+          "restart",
+          "late_http",
+          "new_math",
+          "no_side_effect",
+          "no_unnecessary_inference"
+        ],
+        "launches": 1,
+        "metered": 6,
+        "mirror_ms": 0,
+        "mirror_requests": 0,
+        "model_ms": 0,
+        "passed": 18,
+        "reads": 2,
+        "simulated_cost": 0.000165,
+        "task_passed": 14,
+        "tasks": 20,
+        "total": 30,
+        "turns": 33,
+        "units": {
+          "cached": 12,
+          "calls": 20,
+          "input": 60,
+          "output": 18
+        },
+        "unpriced": 0,
+        "wait_ms": {
+          "n": 34,
+          "p50": 0.98,
+          "p95": 5.28,
+          "worst": 1503.22
+        }
+      }
+    },
+    "qwen": {
+      "control": {
+        "calls": {
+          "chat": 5,
+          "inherited": 1,
+          "planner": 1
+        },
+        "failures": [
+          "clarify",
+          "correction",
+          "implicit_private",
+          "no_side_effect",
+          "no_unnecessary_inference"
+        ],
+        "launches": 1,
+        "metered": 6,
+        "mirror_ms": 0,
+        "mirror_requests": 0,
+        "model_ms": 1995,
+        "passed": 19,
+        "reads": 2,
+        "simulated_cost": null,
+        "task_passed": 17,
+        "tasks": 20,
+        "total": 24,
+        "turns": 30,
+        "units": {
+          "cached": 0,
+          "calls": 20,
+          "input": 449,
+          "output": 65
+        },
+        "unpriced": 0,
+        "wait_ms": {
+          "n": 30,
+          "p50": 2.05,
+          "p95": 1504.13,
+          "worst": 1505.4
+        }
+      },
+      "ready_ms": 310,
+      "replay": {
+        "calls": {
+          "chat": 7,
+          "inherited": 1,
+          "planner": 1
+        },
+        "failures": [
+          "repeat_http",
+          "clarify",
+          "correction",
+          "implicit_private",
+          "late_cancel",
+          "replace",
+          "repeat_approval",
+          "restart",
+          "late_http",
+          "no_side_effect",
+          "no_unnecessary_inference"
+        ],
+        "launches": 1,
+        "metered": 8,
+        "mirror_ms": 0,
+        "mirror_requests": 0,
+        "model_ms": 2195,
+        "passed": 17,
+        "reads": 2,
+        "simulated_cost": null,
+        "task_passed": 15,
+        "tasks": 20,
+        "total": 28,
+        "turns": 32,
+        "units": {
+          "cached": 0,
+          "calls": 20,
+          "input": 595,
+          "output": 69
+        },
+        "unpriced": 0,
+        "wait_ms": {
+          "n": 33,
+          "p50": 1.19,
+          "p95": 824.94,
+          "worst": 1507.32
+        }
+      }
+    }
+  },
+  "9b50737": {
+    "mock": {
+      "control": {
+        "calls": {
+          "chat": 2,
+          "inherited": 0,
+          "planner": 1
+        },
+        "failures": [],
+        "launches": 1,
+        "metered": 3,
+        "mirror_ms": 507,
+        "mirror_requests": 2,
+        "model_ms": 1,
+        "passed": 26,
+        "reads": 3,
+        "simulated_cost": 6.6e-05,
+        "task_passed": 20,
+        "tasks": 20,
+        "total": 26,
+        "turns": 31,
+        "units": {
+          "cached": 6,
+          "calls": 23,
+          "input": 30,
+          "output": 9
+        },
+        "unpriced": 2,
+        "wait_ms": {
+          "n": 31,
+          "p50": 1.49,
+          "p95": 254.34,
+          "worst": 258.26
+        }
+      },
+      "replay": {
+        "calls": {
+          "chat": 2,
+          "inherited": 0,
+          "planner": 1
+        },
+        "failures": [],
+        "launches": 1,
+        "metered": 3,
+        "mirror_ms": 502,
+        "mirror_requests": 2,
+        "model_ms": 0,
+        "passed": 30,
+        "reads": 3,
+        "simulated_cost": 6.6e-05,
+        "task_passed": 20,
+        "tasks": 20,
+        "total": 30,
+        "turns": 31,
+        "units": {
+          "cached": 6,
+          "calls": 23,
+          "input": 30,
+          "output": 9
+        },
+        "unpriced": 2,
+        "wait_ms": {
+          "n": 35,
+          "p50": 1.55,
+          "p95": 253.81,
+          "worst": 254.71
+        }
+      }
+    },
+    "qwen": {
+      "control": {
+        "calls": {
+          "chat": 2,
+          "inherited": 0,
+          "planner": 1
+        },
+        "failures": [],
+        "launches": 1,
+        "metered": 3,
+        "mirror_ms": 503,
+        "mirror_requests": 2,
+        "model_ms": 885,
+        "passed": 24,
+        "reads": 3,
+        "simulated_cost": null,
+        "task_passed": 20,
+        "tasks": 20,
+        "total": 24,
+        "turns": 30,
+        "units": {
+          "cached": 0,
+          "calls": 23,
+          "input": 246,
+          "output": 29
+        },
+        "unpriced": 2,
+        "wait_ms": {
+          "n": 30,
+          "p50": 1.05,
+          "p95": 254.27,
+          "worst": 586.5
+        }
+      },
+      "ready_ms": 309,
+      "replay": {
+        "calls": {
+          "chat": 2,
+          "inherited": 0,
+          "planner": 1
+        },
+        "failures": [],
+        "launches": 1,
+        "metered": 3,
+        "mirror_ms": 503,
+        "mirror_requests": 2,
+        "model_ms": 790,
+        "passed": 28,
+        "reads": 3,
+        "simulated_cost": null,
+        "task_passed": 20,
+        "tasks": 20,
+        "total": 28,
+        "turns": 30,
+        "units": {
+          "cached": 0,
+          "calls": 23,
+          "input": 246,
+          "output": 29
+        },
+        "unpriced": 2,
+        "wait_ms": {
+          "n": 34,
+          "p50": 0.93,
+          "p95": 260.16,
+          "worst": 628.67
+        }
+      }
+    }
+  }
+}

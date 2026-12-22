@@ -52,7 +52,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         return c
 
     async def asyncSetUp(self):
-        env = patch.dict(os.environ, ENV)
+        env = patch.dict(os.environ, ENV, BIAN_MEMORY_TOKEN="")
         env.start()
         self.addCleanup(env.stop)
         tmp = tempfile.TemporaryDirectory()
@@ -186,7 +186,29 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.post("update",op="pair",value="")
         self.assertIn("有效",(await self.post("chat",message=consent))["reply"])
         self.assertIsNone(self.hub.agent.fact("饮品"))
+        await self.g.meter.drain()
         self.assertNotIn("茉莉茶",self.journal.read_text())
+
+    async def test_reconnect_without_condition_sensor_revokes_memory_grant(self):
+        self.g.cfg["agent"] = True
+        await self.add_hub(agent=True, profile="offline", hindsight="http://127.0.0.1:9")
+        sock = await self.connect()
+        await self.pair()
+        await self.post("chat", message="开启记忆对照")
+        await self.text(sock, "彼岸记住我的饮品是果汁并核对")
+        self.assertIn("待确认", await self.answer(sock))
+        detail = (await self.post("stream", message="查看任务"))["reply"]
+        code = "确认任务" + detail.split("确认任务")[1][:6]
+        await sock.close()
+        async with asyncio.timeout(2):
+            while self.g.active:
+                await asyncio.sleep(.01)
+        await self.connect()
+        await self.g.active.discovery
+        self.assertFalse(self.hub.agent.setting()["enabled"])
+        self.assertIsNone(self.hub.sensor_session)
+        self.assertIn("有效", (await self.post("chat", message=code))["reply"])
+        self.assertIsNone(self.hub.agent.fact("饮品"))
 
     async def test_pairing_app_dedupe_reconnect_and_forget(self):
         await self.add_hub()
@@ -212,6 +234,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.post("update", op="pair", value="")
         await self.text(sock, "彼岸我叫什么")
         self.assertNotIn("蓝莓", await self.answer(sock))
+        await self.g.meter.drain()
         rows = self.journal.read_text()
         for value in ("蓝莓", "打开", ENV["BIAN_CLIENT_ID"], ENV["BIAN_ROVER_TOKEN"]):
             self.assertNotIn(value, rows)
@@ -356,9 +379,79 @@ class Offline(unittest.IsolatedAsyncioTestCase):
                 codec.close()
                 await sock.close()
         self.assertEqual(requests, ["asr", "tts"] * 3)
+        await self.g.meter.drain()
         stats = summarize(self.journal.read_text().splitlines())
         self.assertGreaterEqual(stats["outcomes"]["cancelled"], 3)
         self.assertEqual(stats["first_audio_samples"], 3)
+
+    async def test_abort_closes_input_until_explicit_restart_and_disconnect_discards_audio(self):
+        sock = await self.connect()
+        peer = self.g.active
+        codec = Codec(OPUS,60,device=True)
+        self.addCleanup(codec.close)
+        packet = next(iter(codec.encode(b"".join(struct.pack("<h",(n%60-30)*400)
+                                                 for n in range(960)))))
+        async def count(car,expected):
+            async with asyncio.timeout(1):
+                while car.rx_frames < expected:
+                    await asyncio.sleep(.005)
+
+        start = dict(type="listen",state="start",mode="manual")
+        await sock.send_json(start)
+        await sock.send_bytes(packet)
+        await count(peer,1)
+        self.assertGreater(peer.segment.voice_ms,0)
+        await sock.send_json(dict(type="abort"))
+        await sock.send_bytes(packet)  # in flight after cancellation
+        await count(peer,2)
+        self.assertEqual(peer.decoded_frames,1)
+        self.assertFalse(peer.listening or peer.manual or peer.segment.audio)
+        await sock.send_json(start)
+        await sock.send_bytes(packet)
+        await count(peer,3)
+        self.assertEqual(peer.decoded_frames,2)
+        await sock.close()
+        fresh = await self.connect()
+        new = self.g.active
+        self.assertNotEqual(new.session,peer.session)
+        await fresh.send_json(dict(start,session_id=peer.session))
+        await fresh.send_bytes(packet)
+        await count(new,1)
+        self.assertFalse(new.listening or new.segment.audio or new.decoded_frames)
+        self.assertFalse(peer.segments or new.segments or peer.stops or new.stops)
+
+    async def test_abort_does_not_wait_for_native_decoder(self):
+        import threading
+        from unittest.mock import Mock
+
+        entered, unblock = threading.Event(), threading.Event()
+
+        def slow(pcm):
+            entered.set()
+            unblock.wait(5)
+
+        stream = Mock()
+        stream.feed.side_effect = slow
+        self.g.providers.recognizer = Mock()
+        self.g.providers.recognizer.stream.return_value = stream
+        sock = await self.connect()
+        codec = Codec(OPUS, 60, device=True)
+        try:
+            await sock.send_json(dict(type="listen", state="start", mode="manual"))
+            pcm = b"".join(struct.pack("<h", (n % 60 - 30) * 400) for n in range(4800))
+            for pkt in codec.encode(pcm):
+                await sock.send_bytes(pkt)
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            await sock.send_json(dict(type="listen", state="stop"))
+            await sock.send_json(dict(type="abort"))
+            await self.text(sock, "彼岸你好")
+            async with asyncio.timeout(1):
+                self.assertIn("我在", await self.answer(sock))
+        finally:
+            unblock.set()
+            codec.close()
+        stream.finish.assert_not_called()
+        self.assertFalse(self.launches)
 
     async def test_native_streaming_boundaries(self):
         from unittest.mock import Mock
@@ -447,6 +540,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("短答", await self.answer(sock))
         self.assertIn("虚构暗号是松果", [m["content"] for m in seen[-1]])
         self.assertEqual(self.hub.session.messages[-1]["source"], "rover")
+        await self.g.meter.drain()
         self.assertNotIn("松果", self.journal.read_text())
         stats = summarize(self.journal.read_text().splitlines())
         self.assertEqual(stats["costs_and_counts"]["fallbacks"], 1)
@@ -483,6 +577,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             id=uuid.uuid4().hex,
             device=self.g.alias,
             epoch=self.hub.session.epoch,
+            peer_session=self.g.active.session,
             op="app",
             app="qqmusic",
             expires=time.time() + 3,

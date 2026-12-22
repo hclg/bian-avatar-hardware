@@ -64,6 +64,34 @@ public static class DesktopClient
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
+    // A legacy settings value (or merely a live bridge) is never proof of pairing.
+    public static string PairingStatus(JsonObject? state) {
+        var info=state?["pairing"];
+        if(info==null || info["status"]?.ToString()=="upgrade_required")
+            return "语音桥协议不兼容，请成套升级网关、Hub 和桌面后重新配对";
+        if(info["status"]?.ToString()=="paired" && !Paired(state))
+            return "当前语音配对未确认，请刷新连接";
+        return info["message"]?.ToString()??"语音状态未知，请刷新连接";
+    }
+    public static bool Paired(JsonObject? state)=>
+        state?["pairing"]?["status"]?.ToString()=="paired" &&
+        state["pairing"]?["authorized"]?.GetValue<bool>()==true &&
+        state["pairing"]?["online"]?.GetValue<bool>()==true;
+    static bool Pending(JsonObject? state,string status)=>
+        state?["pairing"]?["status"]?.ToString()==status &&
+        state["pairing"]?["online"]?.GetValue<bool>()==true &&
+        state["pairing"]?["authorized"]?.GetValue<bool>()==false;
+    public static bool CanDiscover(JsonObject? state)=>Pending(state,"unpaired");
+    public static string? PairingOffer(JsonObject? state)=>
+        Pending(state,"candidate") && state?["candidate"]?.ToString() is {Length:32} token?token:null;
+    public static bool CanUnpair(JsonObject? state)=>
+        state?["pairing"]?["stored"]?.ToString() is "saved" or "legacy" ||
+        !string.IsNullOrEmpty(state?["prefs"]?["paired"]?.ToString());
+    public static Task<JsonObject> Discover()=>Post("update",new {op="discover"});
+    public static Task<JsonObject> CloseMirror()=>
+        Post("chat",new {message="关闭记忆对照",event_id=Guid.NewGuid().ToString("N")});
+    public static Task<JsonObject> CancelTask()=>
+        Post("chat",new {message="取消任务",event_id=Guid.NewGuid().ToString("N")});
     public static bool IsStop(string text)
     {
         var cmd=System.Text.RegularExpressions.Regex.Replace(text, @"[\s，,。！!、：:~～]", "");
@@ -87,24 +115,59 @@ public static class DesktopClient
         }catch{}
         return "刹车已受理，轮输出未确认，请现场停机检查。";
     }
+    static string? ticket;
+    static int revision;
+    public static async Task<string> Manual(string action)
+    {
+        var current=Interlocked.Increment(ref revision);
+        var key=Interlocked.Exchange(ref ticket,null);
+        try {
+            if(action=="prepare"){
+                var result=await Post("manual",new {op="prepare"});
+                if(result["mode"]?.ToString()=="sim-v1" && result["ok"]?.GetValue<bool>()==true
+                    && current==revision && result["ticket"]?.ToString() is string value){
+                    ticket=value;
+                    return "仅模拟，三秒内点选一次方向。";
+                }
+            }else if(key!=null && action is ("forward" or "backward" or "turn_left" or "turn_right")){
+                var result=await Post("manual",new {op="pulse",ticket=key,action});
+                if(current==revision && result["mode"]?.ToString()=="sim-v1" && result["ok"]?.GetValue<bool>()==true)
+                    return "已核对一次模拟输出，未驱动电机。";
+                if(result["outcome"]?.ToString()=="refused")
+                    return "手控未确认，本次模拟点动被拒绝，请检查许可和连接。";
+                return "手控未确认，点动结果未知，请现场确认静止，勿重发。";
+            }
+        }catch {
+            await NotifyRevoke();
+            return "手控未确认，结果未知，请现场确认静止，勿重发。";
+        }
+        return "手控未确认，请检查模拟配置、配对与连接，重新准备。";
+    }
     public static async Task<string> Stop()
     {
         // Never queue the direct brake behind the Hub or a conversation.
+        Interlocked.Increment(ref revision);
+        Interlocked.Exchange(ref ticket,null);
         var brake=DirectBrake();
         var revoke=NotifyRevoke();
         var answer=await brake;
-        return answer+(await revoke ? "" : "中枢撤权未确认。");
+        var status=await revoke;
+        if(status=="confirmed" && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")))
+            return "新板撤权已受理，请现场确认静止。";
+        return answer+(status=="confirmed"?"新板撤权已受理。":status=="offline"?"中枢撤权未确认。":"新板未回执。");
     }
-    static async Task<bool> NotifyRevoke()
+    static async Task<string> NotifyRevoke()
     {
-        if(!ScopedHub)return false;
+        if(!ScopedHub)return "offline";
         try {
             using var req=Request(HttpMethod.Post,"revoke");
             req.Content=Body(new{});
             using var deadline=new CancellationTokenSource(500);
             using var response=await Client.SendAsync(req,deadline.Token);
-            return response.IsSuccessStatusCode;
-        }catch{return false;}
+            response.EnsureSuccessStatusCode();
+            var result=await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken:deadline.Token);
+            return result?["revoked"]?.GetValue<bool>()==true?"confirmed":"unknown";
+        }catch{return "offline";}
     }
     static async Task<string> Read(StreamReader reader,Action<string> change,CancellationToken ct,bool needResult,Action? markPrivate)
     {
@@ -125,8 +188,12 @@ public static class DesktopClient
     {
         if(hub){
             using var req=Request(HttpMethod.Post,"stream");
-            req.Content=Body(new{message=text});
+            req.Content=Body(new{message=text,event_id=Guid.NewGuid().ToString("N")});
             using var response=await ChatClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
+            if(response.StatusCode==HttpStatusCode.Conflict){
+                markPrivate?.Invoke();
+                return "本次请求已接收过，请在本机核实结果。";
+            }
             response.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true,markPrivate);

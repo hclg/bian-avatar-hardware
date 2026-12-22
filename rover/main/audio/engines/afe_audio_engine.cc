@@ -13,6 +13,8 @@
 #include "audio_service.h"
 #include "wake_words/custom_wake_word.h"
 
+#include "voice_path.h"
+
 #define TAG "AfeAudioEngine"
 
 #if CONFIG_USE_AUDIO_PROCESSOR
@@ -255,17 +257,18 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     return true;
 }
 
-void AfeAudioEngine::Feed(std::vector<int16_t>&& data) {
+void AfeAudioEngine::Feed(std::vector<int16_t>&& data, uint32_t epoch) {
     EventBits_t bits = xEventGroupGetBits(event_group_);
     if ((bits & kVoiceProcessingEnabled) && !kUseAfeForVoiceProcessing) {
-        OutputRawAudio(data);
+        OutputRawAudio(data, epoch);
     }
     if (afe_data_ == nullptr || (bits & kAfeActive) == 0) {
         return;
     }
 
     std::lock_guard<std::mutex> lock(input_buffer_mutex_);
-    if ((xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
+    if (!bian::voice_path().accept(epoch, bian::audio_ms()) ||
+        (xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
         return;
     }
     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
@@ -339,7 +342,7 @@ void AfeAudioEngine::OnWakeWordDetected(
     wake_word_detected_callback_ = std::move(callback);
 }
 
-void AfeAudioEngine::OnOutput(std::function<void(std::vector<int16_t>&& data)> callback) {
+void AfeAudioEngine::OnOutput(std::function<void(std::vector<int16_t>&& data, uint32_t epoch)> callback) {
     output_callback_ = std::move(callback);
 }
 
@@ -426,6 +429,7 @@ void AfeAudioEngine::ProcessingTask() {
             ApplyAfeControls();
         }
         const uint32_t generation = control_generation_.load();
+        const auto epoch = bian::voice_path().epoch(bian::audio_ms());
         auto* result = afe_iface_->fetch_with_delay(afe_data_, portMAX_DELAY);
         if (generation != control_generation_.load() ||
             (xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
@@ -446,7 +450,7 @@ void AfeAudioEngine::ProcessingTask() {
             HandleWakeWordResult(result);
         }
         if (kUseAfeForVoiceProcessing && (bits & kVoiceProcessingEnabled)) {
-            HandleVoiceResult(result);
+            if (bian::voice_path().accept(epoch, bian::audio_ms())) HandleVoiceResult(result, epoch);
         }
     }
 }
@@ -480,7 +484,7 @@ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
     }
 }
 
-void AfeAudioEngine::HandleVoiceResult(const afe_fetch_result_t* result) {
+void AfeAudioEngine::HandleVoiceResult(const afe_fetch_result_t* result, uint32_t epoch) {
     if (output_reset_pending_.exchange(false)) {
         output_buffer_.clear();
     }
@@ -501,18 +505,19 @@ void AfeAudioEngine::HandleVoiceResult(const afe_fetch_result_t* result) {
     output_buffer_.insert(output_buffer_.end(), result->data, result->data + samples);
     while (output_buffer_.size() >= static_cast<size_t>(frame_samples_)) {
         if (output_buffer_.size() == static_cast<size_t>(frame_samples_)) {
-            output_callback_(std::move(output_buffer_));
+            output_callback_(std::move(output_buffer_), epoch);
             output_buffer_.clear();
             output_buffer_.reserve(frame_samples_);
         } else {
             output_callback_(std::vector<int16_t>(output_buffer_.begin(),
-                                                  output_buffer_.begin() + frame_samples_));
+                                                  output_buffer_.begin() + frame_samples_), epoch);
             output_buffer_.erase(output_buffer_.begin(), output_buffer_.begin() + frame_samples_);
         }
     }
 }
 
-void AfeAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
+void AfeAudioEngine::OutputRawAudio(const std::vector<int16_t>& data, uint32_t epoch) {
+    if (!bian::voice_path().accept(epoch, bian::audio_ms())) return;
     if (!output_callback_ || codec_ == nullptr) {
         return;
     }
@@ -529,7 +534,7 @@ void AfeAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
     }
     while (output_buffer_.size() >= static_cast<size_t>(frame_samples_)) {
         output_callback_(
-            std::vector<int16_t>(output_buffer_.begin(), output_buffer_.begin() + frame_samples_));
+            std::vector<int16_t>(output_buffer_.begin(), output_buffer_.begin() + frame_samples_), epoch);
         output_buffer_.erase(output_buffer_.begin(), output_buffer_.begin() + frame_samples_);
     }
 }

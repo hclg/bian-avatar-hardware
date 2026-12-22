@@ -1,9 +1,64 @@
 """Optional Vosk 0.3.45 native streaming recognizer, no network or shared voice state."""
 
+import asyncio
 import ctypes as c
 import json
 import os
 from pathlib import Path
+
+
+class PendingSpeech:
+    """One bounded Segment, decoded in order without stalling the WS control reader."""
+
+    def __init__(self, model, trace=None, first=0):
+        self.trace, self.first = trace, first
+        self.native_cancel = None
+        # At most 15 seconds with the shortest supported frame, and a final sentinel.
+        self.greeting = self.brake = False
+        self.readback = ""
+        self.frames = asyncio.Queue(maxsize=1501)
+        self.worker = asyncio.create_task(self._decode(model))
+        self.worker.add_done_callback(lambda job: None if job.cancelled() else job.exception())
+
+    def feed(self, pcm):
+        self.frames.put_nowait(pcm)
+
+    async def _decode(self, model):
+        from bian_worker import Lane
+        if isinstance(model,Lane):
+            if model.streaming:
+                text,self.greeting,self.brake,self.readback = await model.infer(self.frames)
+                return text
+            frames = []
+            size = 0
+            while (pcm := await self.frames.get()) is not None:
+                size += len(pcm)
+                if size>480000 or len(frames)>=1500:
+                    raise ValueError("local ASR over 15 seconds")
+                frames.append(pcm)
+            text,self.greeting,self.brake,self.readback = await model.infer(frames)
+            return text
+        stream = await asyncio.to_thread(model.stream)
+        from bian_spot import Buffered
+        if isinstance(stream,Buffered):
+            self.native_cancel = stream.cancelled
+            stream.trace,stream.first = self.trace,self.first
+        while (pcm := await self.frames.get()) is not None:
+            await asyncio.to_thread(stream.feed, pcm)
+        text = await asyncio.to_thread(stream.finish)
+        self.greeting = getattr(stream, "greeting", False) is True
+        self.brake = getattr(stream, "brake", False) is True
+        self.readback = getattr(stream, "readback", "")
+        return text
+
+    async def finish(self):
+        self.frames.put_nowait(None)
+        return await self.worker
+
+    def cancel(self):
+        if self.native_cancel is not None:
+            self.native_cancel.set()
+        self.worker.cancel()
 
 
 class Vosk:

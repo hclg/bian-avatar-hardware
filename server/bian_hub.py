@@ -3,15 +3,21 @@
 import asyncio
 import os
 import re
+import secrets
 import time
 from urllib.parse import urlsplit
 
 import bian_apps
 import bian_agent
+import bian_plan
+import bian_condition
+from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
-from bian_link import authenticated, secret
-from bian_meter import Meter
+from bian_link import PAIRING_PROTOCOL, authenticated, record, secret
+from bian_meter import Meter, current
+from bian_limits import Deliveries
+from bian_phase import HubProbe
 from bian_providers import Providers, Unavailable
 from bian_session import Session, clean
 
@@ -19,6 +25,9 @@ from bian_session import Session, clean
 class Hub:
     @staticmethod
     def validate(config):
+        if type(config.get("hub_timing",False)) is not bool:
+            raise ValueError("hub_timing must be boolean")
+        bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
         link_token = secret("BIAN_LINK_TOKEN") if address else None
@@ -36,24 +45,138 @@ class Hub:
                 raise ValueError("bridge requires wss or loopback")
             if token == link_token:
                 raise ValueError("use separate credentials")
-        if config.get("agent") is True:
+        if "profile" in config or config.get("agent") is True:
             if not re.fullmatch("[a-z0-9_-]{1,40}",config.get("profile","")):
                 raise ValueError("set an opaque profile for local tasks")
+        if config.get("agent") is True:
             bian_agent.Mirror(config)
         return token, address, link_token
 
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
+        self.offer = None
+        self.dismissed = self.pairing_busy = False
+        self.peer = None
+        self.sensor_session = None
+        self.agent_session = None
+        self.receipts = bian_condition.Receipts(self)
+        self.probe = bian_condition.Probe(self)
+        self.timing = None
+        self.timed = config.get("hub_timing") is True
         self.connected = False
+        self.control = DesktopControl(self, config.get("manual_sim") is True)
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
         self.seen = {}
+        # A bridge trace is a turn, independent of the transport envelope ID.
+        # A restarted Hub generates a fresh session epoch before accepting work.
+        self.traces = Deliveries(None, "agent")
+        self.delivery = Deliveries(config["database"], "desktop:" + config.get("profile", ""))
         self.provider = Providers(config)
-        self.meter = Meter(config.get("journal"), config.get("prices"))
-        self.session = Session(config["database"], autowatch=False)
+        self.meter = Meter(config.get("journal"), config.get("prices"), role="hub")
+        self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
+
+    @property
+    def compatible(self):
+        ws = self.control.socket
+        return self.connected and ws is not None and not ws.closed and ws.protocol == PAIRING_PROTOCOL
+
+    @property
+    def authorized(self):
+        return bool(self.compatible and self.peer and self.session.prefs["paired"] == self.peer[0])
+
+    def state(self):
+        snapshot = self.session.state()
+        saved = snapshot["prefs"]["paired"]
+        stored = ("saved" if saved and re.fullmatch("[a-f0-9]{32}", saved) else
+                  "legacy" if saved else "none")
+        online = bool(self.compatible and self.peer)
+        authorized = self.authorized
+        if not authorized:
+            snapshot["prefs"]["paired"] = ""  # older clients must not present history as authority
+            snapshot["voiceActive"] = False
+        candidate = self.offer if online and not authorized and self.session.pending == self.peer[0] else None
+        if not self.address:
+            status, message = "local_only", "仅本机 · 未配置语音桥"
+        elif not self.connected:
+            status, message = "bridge_offline", "语音桥离线"
+        elif not self.compatible:
+            status, message = "upgrade_required", "语音桥协议不兼容，请成套升级网关、Hub 和桌面后重新配对"
+        elif not online:
+            status, message = "device_offline", "语音桥在线 · 未收到有效设备握手"
+        elif authorized:
+            status, message = "paired", "已配对 · 当前语音设备在线"
+        elif candidate:
+            status, message = "candidate", "语音设备在线 · 请核实归属后确认配对"
+        else:
+            status, message = "unpaired", "语音设备在线 · 未配对，请重新发现"
+        if stored == "legacy":
+            message += "（旧配对已失效，需重新配对）"
+        elif stored == "saved" and not authorized:
+            message += "（已保存的绑定当前未生效）"
+        pairing = dict(stored=stored, online=online, authorized=authorized, status=status, message=message)
+        return dict(snapshot, candidate=candidate, pairing=pairing, local=True,
+                    reminder=bool(self.agent and self.agent.due()))
+
+    def announce(self):
+        if self.dismissed:
+            return dict(ok=True, paired=False)
+        result = self.session.bridge(dict(device=self.peer[0], op="hello"))
+        if not result["paired"] and not self.offer:
+            # The UI receives a one-time offer, never the reusable client identity.
+            self.offer = secrets.token_hex(16)
+        return result
+
+    async def update_pairing(self, data):
+        discover = data["op"] == "discover"
+        if discover:
+            if set(data) != {"op"}:
+                raise ValueError()
+        else:
+            value = data["value"]
+            if not isinstance(value, str):
+                raise ValueError()
+            if not value:
+                # Invalidate immediately, including an outstanding discovery or acceptance.
+                result = self.session.update(data)
+                self.offer = None
+                self.dismissed = self.peer is not None
+                return result
+            if value != self.offer:
+                raise ValueError()
+
+        peer, offer = self.peer, self.offer
+        if (not self.compatible or not peer or self.authorized or self.pairing_busy
+                or (discover and offer) or (not discover and self.session.pending != peer[0])):
+            raise web.HTTPConflict()
+        self.pairing_busy = True
+        try:
+            # Probe also fences the Hub epoch, bridge socket, device and peer session.
+            if (not await self.probe.check("binding", session=peer[1])
+                    or peer != self.peer or offer != self.offer):
+                raise web.HTTPConflict()
+            if discover:
+                self.dismissed = False
+                self.announce()
+                return {"ok": True}
+            result = self.session.update(dict(op="pair", value=peer[0]))
+            self.offer = None
+            return result
+        finally:
+            self.pairing_busy = False
+
+    def detach_peer(self):
+        self.offer = None
+        self.dismissed = False
+        self.peer = self.sensor_session = self.agent_session = None
+        self.control.invalidate()
+        self.probe.disconnect()
+        self.session.voice_offline()
+        if self.agent:
+            self.agent.expire(all_pending=True, voice_only=True)
 
     async def dispatch(self, data):
         session = self.session
@@ -68,19 +191,56 @@ class Hub:
             return {}
         self.seen = {k: v for k, v in self.seen.items() if v > now}
         self.seen[key] = data["expires"]
-        if op == "hello":
-            return session.bridge(dict(device=device, op=op))
         if op == "permit":
             # Reject late requests from gateways that still speak the old protocol.
             return {"allow": False}
-        if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
+        if not self.compatible:
             return {}
+        sid = data.get("peer_session")
+        if (not isinstance(device,str) or not re.fullmatch("[a-f0-9]{32}",device)
+                or not isinstance(sid,str) or not re.fullmatch("[a-f0-9]{32}",sid)):
+            return {}
+        binding = (device,sid)
+        if op == "hello":
+            if self.peer and self.peer != binding:
+                self.detach_peer()
+            self.peer = binding
+            self.agent_session = sid if data.get("agent_session") == sid else None
+            self.sensor_session = sid if data.get("sensor_session") == sid else None
+            return self.announce()
+        if self.peer != binding:
+            return {}
+        if op == "offline":
+            self.detach_peer()
+            return {"ok": True}
+        def current():
+            return (self.peer == binding and device == session.prefs["paired"]
+                    and data.get("epoch") == session.epoch and time.time() < data["expires"])
+        if not current():
+            return {}
+        if op in ("agent", "app") and "delivery" in data:
+            event = data["delivery"]
+            bridge = self.control.socket
+            if (not isinstance(event, str) or not re.fullmatch("[0-9a-f]{64}", event)
+                    or await self.delivery.admit(event, bridge=device) != "new"
+                    or not bridge or bridge.closed or self.control.socket is not bridge
+                    or not current()):
+                return {}
         if op == "agent" and self.agent and isinstance(data.get("cmd"), str) and isinstance(data.get("trace"), str):
-            reply, outcome = await self.agent.handle(data["cmd"], data.get("trace",""), device)
+            if (not re.fullmatch("[0-9a-f]{32}", data["trace"])
+                    or await self.traces.admit(data["trace"]) != "new"
+                    or not current() or self.agent_session != sid):
+                return {}
+            reply, outcome = await self.agent.handle(data["cmd"], data["trace"], device)
             return dict(reply=reply, outcome=outcome)
         if op == "app" and data["app"] in self.allowed:
-            _, result = await asyncio.to_thread(self.launch, data["app"])
-            return result
+            turn = self.meter.turn()
+            status = "failed"
+            try:
+                result, status = await self.open_desktop(data["app"], turn)
+                return result
+            finally:
+                await turn.finish_async(status)
         if not self.share:
             return {}
         if op == "context":
@@ -93,61 +253,117 @@ class Hub:
         async def reject_redirect(*args):
             raise ValueError("bridge redirects disabled")
 
+        async def respond(ws, data):
+            try:
+                start = time.monotonic()
+                timing = self.timing
+                result = await self.dispatch(data)
+                if timing:
+                    timing.dispatch.append(round((time.monotonic()-start)*1000,3))
+                await ws.send_json({"id": data["id"], "result": result})
+            except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
+                await ws.close()
+
         trace = TraceConfig()
         trace.on_request_redirect.append(reject_redirect)
         async with ClientSession(trace_configs=[trace], trust_env=False) as client:
             while True:
+                jobs = set()
                 try:
                     async with client.ws_connect(
                         self.address,
+                        protocols=(PAIRING_PROTOCOL,),
                         heartbeat=15,
                         max_msg_size=8192,
                         headers={"Authorization": "Bearer " + self.link_token},
                     ) as ws:
+                        if self.timed:
+                            self.timing = HubProbe()
+                            self.timing.loop.start()
                         self.connected = True
+                        self.control.socket = ws
                         async for msg in ws:
                             if msg.type != WSMsgType.TEXT:
                                 break
-                            data = msg.json()
-                            result = await self.dispatch(data)
-                            await ws.send_json({"id": data["id"], "result": result})
+                            data = record(msg.data)
+                            if "probe_result" in data:
+                                self.probe.receive(data)
+                                continue
+                            if "manual_result" in data:
+                                self.control.receive(data)
+                                continue
+                            if len(jobs) >= 8:
+                                break
+                            # Never block control replies or cancellation on a planner or app call.
+                            job = asyncio.create_task(respond(ws, data))
+                            jobs.add(job)
+                            if self.timing:
+                                self.timing.depth = max(self.timing.depth,len(jobs))
+                            job.add_done_callback(jobs.discard)
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
                 finally:
+                    if self.timing:
+                        self.timing.loop.close()
+                        self.timing = None
                     self.connected = False
-                    if self.agent:
-                        self.agent.expire(all_pending=True, voice_only=True)
+                    self.control.socket = None
+                    self.detach_peer()
+                    for task in jobs:
+                        task.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
                 await asyncio.sleep(3)
+
+    async def open_desktop(self, app, turn):
+        """Count actual launch attempts separately from gateway transport calls."""
+        key = turn.attempt("tool", "desktop")
+        try:
+            _, result = await asyncio.to_thread(self.launch, app)
+            if result.get("ok") is True:
+                return result, "verified" if result.get("running") is True else "accepted"
+            return result, "failed"
+        except (OSError, RuntimeError):
+            return {"error": "unknown"}, "unavailable"
+        finally:
+            turn.record(key, "local", calls=1)
 
     async def desktop(self, text):
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
             raise ValueError()
+        if direct_stop(text) or clean(text) == "撤销运动授权":
+            if (await self.control.call({"op": "stop"})).get("revoked"):
+                return "新板已受理撤权，请现场确认静止。"
         if clean(text) == "撤销运动授权":
-            return "没有可用运动许可，自动运动已禁用。"
+            return "新板撤权未确认，请立即现场停机。"
         if direct_stop(text):
             return "请使用桌面直达刹车，当前未确认，请现场停机。"
         if self.agent and clean(text) == "取消任务":
             return (await self.agent.handle("取消任务", "0"*32))[0]
-        if self.busy:
-            return "上一句话还没结束。"
-        self.busy = True
+        cmd = clean(text)
+        greeting = cmd in ("在吗", "你好", "你在吗")
+        parallel = greeting or (self.agent and self.agent.during_mirror(cmd))
+        if not parallel:
+            if self.busy:
+                return "上一句话还没结束。"
+            self.busy = True
         s = self.session
         epoch = s.epoch
         turn = self.meter.turn()
         status = "failed"
         try:
-            cmd = clean(text)
             if bian_agent.matches(cmd):
                 if not self.agent:
                     status = "denied"
                     return "本机任务与记忆未开启。"
                 key = turn.attempt("tool", "local")
+                token = current.set(turn)
                 try:
                     reply, status = await self.agent.handle(cmd, turn.id)
                     return reply
                 finally:
+                    current.reset(token)
                     turn.record(key, "local", calls=1)
-            if cmd in ("在吗", "你好", "你在吗"):
+            if greeting:
                 status = "replied"
                 return "我在。"
             if cmd.startswith("仅授权一次"):
@@ -158,6 +374,8 @@ class Hub:
             if match or cmd == "忘掉我的称呼":
                 s.update(dict(op="alias", value=match[1] if match else ""))
                 s.update(dict(op="clear"))
+                if self.agent:
+                    self.agent.revoke_mirror()
                 status = "verified"
                 return "已在本机保存称呼。" if match else "已清除称呼和当前对话。"
             if cmd == "我叫什么":
@@ -167,16 +385,7 @@ class Hub:
                 if app not in self.allowed:
                     status = "denied"
                     return "请在电脑端授权该应用。"
-                k = turn.attempt("tool", "local")
-                _, result = await asyncio.to_thread(self.launch, app)
-                turn.record(k, "local", calls=1)
-                status = (
-                    "verified"
-                    if result.get("running")
-                    else "accepted"
-                    if result.get("ok")
-                    else "failed"
-                )
+                result, status = await self.open_desktop(app, turn)
                 return bian_apps.report(app, result)
             with s.changed:
                 reply = s._manage(text)
@@ -191,37 +400,69 @@ class Hub:
             return reply
         except Unavailable:
             status = "unavailable"
+            if turn.budget_denied:
+                return "本端外部请求额度不足或无法核验，本机功能仍可用。"
+            if self.provider.cfg.get("llm") or self.provider.cfg.get("fallback"):
+                return "对话服务未确认，本机功能仍可用。"
             return "本机未配置可用对话模型。"
         except asyncio.CancelledError:
             status = "cancelled"
             raise
         finally:
-            turn.finish(status)
-            self.busy = False
+            if not parallel:
+                self.busy = False
+            await turn.finish_async(status)
 
     async def api(self, request):
         if not authenticated(request, self.token):
             raise web.HTTPUnauthorized()
         name = request.match_info["name"]
+        if request.method == "GET" and name == "timing" and self.timing:
+            return web.json_response(self.timing.report(),headers={"Cache-Control":"no-store"})
         if request.method == "GET" and name == "state":
-            return web.json_response(dict(self.session.state(), local=True, reminder=bool(self.agent and self.agent.due())))
+            return web.json_response(self.state(), headers={"Cache-Control":"no-store"})
         if request.method != "POST":
             raise web.HTTPNotFound()
         try:
-            data = await request.json()
+            data = await request.json(loads=record)
             if name == "revoke":
-                return web.json_response(dict(ok=True, motion=False))
+                result = await self.control.call({"op": "stop"})
+                revoked = result.get("revoked") is True
+                return web.json_response(dict(ok=revoked, motion=False, revoked=revoked,
+                                              outcome="accepted" if revoked else "unknown",
+                                              physical_stop_verified=False))
+            if name == "manual":
+                if data.get("op") != "stop" and not self.authorized:
+                    return web.json_response(dict(ok=False, reason="unpaired"))
+                result = await self.control.call(data)
+                return web.json_response(result or dict(ok=False))
             if name == "update":
-                result = self.session.update(data)
-                if self.agent and data.get("op") in ("pair","clear"):
-                    self.agent.expire(all_pending=True)
+                if data["op"] in ("pair", "discover"):
+                    result = await self.update_pairing(data)
+                else:
+                    result = self.session.update(data)
+                if data.get("op") in ("pair", "clear"):
+                    if self.agent:
+                        self.agent.expire(all_pending=True)
+                    await self.control.call({"op": "stop"})
                 return web.json_response(result)
             if name == "claim":
                 return web.json_response((self.agent and self.agent.claim()) or self.session.claim("pc"))
             if name == "build":
-                return web.json_response(self.session.build(data))
+                return web.json_response(self.receipts.build(data))
             if name in ("chat", "stream"):
-                reply = await self.desktop(data["message"])
+                message = data["message"]
+                if not isinstance(message,str) or not 0 < len(message.strip()) <= 2000:
+                    raise ValueError()
+                # Stop and revocation must never wait for storage or a previous turn.
+                if "event_id" in data and not (direct_stop(message) or clean(message)=="撤销运动授权"):
+                    epoch = self.session.epoch
+                    admitted = await self.delivery.admit(data["event_id"])
+                    if admitted == "duplicate":
+                        raise web.HTTPConflict()
+                    if admitted != "new" or epoch != self.session.epoch:
+                        raise web.HTTPServiceUnavailable()
+                reply = await self.desktop(message)
                 return web.json_response(dict(ok=True, reply=reply, private=bian_agent.matches(clean(data["message"]))))
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None
@@ -235,16 +476,21 @@ class Hub:
             if job:
                 job.cancel()
                 await asyncio.gather(job, return_exceptions=True)
+            if self.agent:
+                self.agent.shutdown()
             self.session.db.close()
 
     def application(self):
         async def health(request):
-            ready = not self.address or self.connected
+            ready = not self.address or self.compatible
             return web.json_response(
                 dict(
                     ok=True,
                     ready=ready,
                     bridge=self.connected,
+                    pairing_protocol=("compatible" if self.compatible else
+                                      "upgrade_required" if self.connected else "offline"),
+                    journal_ok=not self.meter.errors,
                     agent="Bian-Hub-V4",
                     runtime="standalone",
                     launch=os.getenv("BIAN_LAUNCH_ID", ""),
