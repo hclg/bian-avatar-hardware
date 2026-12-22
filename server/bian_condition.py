@@ -249,7 +249,7 @@ async def answer(control, ws, data):
     """Gateway side. No text, operator, action, threshold or arbitrary RPC from the bridge."""
     ident, field = data["id"], data["probe"]
     fields = {"id", "probe", "device", "epoch", "expires", "session"}
-    if (not control or field not in ("battery", "volume", "paired", "levels", "live")
+    if (not control or field not in ("battery", "volume", "paired", "levels", "live", "binding")
             or set(data) != fields
             or not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{32}", ident)
             or type(data["expires"]) not in (int, float)
@@ -260,9 +260,9 @@ async def answer(control, ws, data):
             or peer.g.link.socket is not ws
             or peer.g.alias != data["device"] or peer.g.active is not peer):
         return {}
-    if field == "live":
+    if field in ("live", "binding"):
         # No sensor permission, outbound device RPC, model or state-changing operation.
-        if peer.g.cfg.get("agent") is not True or peer.ws.closed or not peer.valid():
+        if (field == "live" and peer.g.cfg.get("agent") is not True) or peer.ws.closed or not peer.valid():
             return {}
         return dict(ok=True, device=peer.g.alias, session=peer.session,
                     epoch=data["epoch"], probe=field)
@@ -297,11 +297,20 @@ class Probe:
                 future.set_result({})
 
     async def check(self, source, *, session=None):
-        binding = paired(self.hub)
+        def bound():
+            if source != "binding":
+                return paired(self.hub)
+            # Pre-consent proof can only check the already announced connection.
+            if self.hub.compatible and self.hub.peer:
+                return self.hub.peer[0], self.hub.session.epoch, self.hub.control.socket
+
+        binding = bound()
         if not binding:
             return None
         device, epoch, ws = binding
         def current():
+            if source == "binding":
+                return self.hub.peer and self.hub.peer[1]
             return self.hub.agent_session if source == "live" else self.hub.sensor_session
         if not session or session != current():
             return None
@@ -313,14 +322,14 @@ class Probe:
                 await ws.send_json(dict(id=key, probe=source, device=device,
                                         epoch=epoch, expires=time.time()+2, session=session))
                 result = await future
-                if (paired(self.hub) != binding or time.monotonic()-start >= 2
+                if (bound() != binding or time.monotonic()-start >= 2
                         or not isinstance(result, dict) or result.get("ok") is not True
                         or result.get("device") != device or result.get("epoch") != epoch
                         or result.get("probe") != source
                         or not session == current() == result.get("session")):
                     return None
                 fields = {"ok", "device", "probe", "epoch", "session"}
-                if source in ("paired", "live"):
+                if source in ("paired", "live", "binding"):
                     return True if set(result) == fields else None
                 if set(result) != fields | {"value", "age"}:
                     return None

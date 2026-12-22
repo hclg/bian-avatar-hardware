@@ -173,7 +173,9 @@ async def trial(root, provider, replay, opus, *, reconcile=False):
             return ws
 
         ws = await connect()
-        async with pc.post("/api/v4/update",headers=auth,json=dict(op="pair",value=gateway.alias)) as resp:
+        state = await (await pc.get("/api/v4/state",headers=auth)).json()
+        assert state["candidate"]
+        async with pc.post("/api/v4/update",headers=auth,json=dict(op="pair",value=state["candidate"])) as resp:
             resp.raise_for_status()
 
         async def voice(text, event=None, quiet=False):

@@ -17,6 +17,21 @@ def enable(cfg):
 
 
 @asynccontextmanager
+async def bootstrap(client, gateway):
+    """Pair on a real loopback handshake, before measuring any audio."""
+    auth = {"Device-Id":gateway.device, "Client-Id":gateway.client, "Authorization":"Bearer "+gateway.token}
+    async with client.ws_connect("/xiaozhi/v1/", headers=auth) as sock:
+        await sock.send_json(dict(type="hello",transport="websocket",
+                                  audio_params=dict(format="opus",sample_rate=16000,channels=1,frame_duration=60)))
+        assert (await sock.receive_json(timeout=2))["type"] == "hello"
+        await gateway.active.discovery
+        yield
+    async with asyncio.timeout(2):
+        while gateway.active:
+            await asyncio.sleep(.005)
+
+
+@asynccontextmanager
 async def paired(client, gateway, enabled=True):
     if not enabled:
         yield
@@ -28,10 +43,10 @@ async def paired(client, gateway, enabled=True):
         async with asyncio.timeout(3):
             while gateway.link.socket is None:
                 await asyncio.sleep(.005)
-            await gateway.link.call(gateway.alias, "hello", peer_session=secrets.token_hex(16))
+        async with bootstrap(client,gateway):
             headers = dict(Authorization="Bearer "+os.environ["BIAN_DESKTOP_TOKEN"])
             state = await (await desktop.get("/api/v4/state", headers=headers)).json()
-            assert state["candidate"] == gateway.alias
+            assert state["candidate"] and state["candidate"] != gateway.alias
             resp = await desktop.post("/api/v4/update", headers=headers,
                                       json=dict(op="pair", value=state["candidate"]))
             assert resp.status == 200 and hub.session.prefs["paired"] == gateway.alias

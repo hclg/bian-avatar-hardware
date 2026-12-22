@@ -47,7 +47,7 @@ async def trial(root, provider, held, numbers=False):
     async def bridge(request):
         if request.headers.get("Authorization") != "Bearer "+os.environ["BIAN_LINK_TOKEN"]:
             raise web.HTTPUnauthorized()
-        ws = web.WebSocketResponse()
+        ws = web.WebSocketResponse(protocols=("bian-pair-v2",))
         await ws.prepare(request)
         await ws.send_json(dict(id=secrets.token_hex(16), op="hello", device=alias, peer_session=peer, sensor_session=peer, expires=time.time()+2))
         if (await ws.receive_json())["result"].get("paired") is not False:
@@ -62,10 +62,11 @@ async def trial(root, provider, held, numbers=False):
                 continue
             if (set(data) != {"probe", "id", "device", "epoch", "expires", "session"}
                     or data["session"] != peer
-                    or data["device"] != alias or data["probe"] not in ("paired", "battery", "volume")):
+                    or data["device"] != alias or data["probe"] not in ("binding", "paired", "battery", "volume")):
                 effects.append(1)
                 break
-            requests.append(data["probe"])
+            if data["probe"] != "binding":
+                requests.append(data["probe"])
             result = {k:data[k] for k in ("probe", "device", "epoch")}
             result.update(ok=True, session=peer, **sample)
             await ws.send_json(dict(id=data["id"], probe_result=result))
@@ -106,7 +107,10 @@ async def trial(root, provider, held, numbers=False):
                     return (await r.json()).get("reply", "")
 
             await asyncio.wait_for(handshake.wait(), 4)
-            await post("update", op="pair", value=alias)
+            state = await (await client.get("/api/v4/state",
+                              headers={"Authorization":"Bearer "+hub.token})).json()
+            assert state["candidate"]
+            await post("update", op="pair", value=state["candidate"])
             if not bootstrap:
                 raise AssertionError("missing pairing revoke")
             with patch.object(bian_plan, "request", observe), patch.object(agent, "fact", wraps=agent.fact) as read:

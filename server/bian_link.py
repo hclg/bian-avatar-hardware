@@ -11,6 +11,8 @@ from aiohttp import WSMsgType, web
 
 import bian_condition
 
+PAIRING_PROTOCOL = "bian-pair-v2"
+
 
 def record(raw):
     """Never take the last of two contradictory fields in an authenticated envelope."""
@@ -52,12 +54,17 @@ class Broker:
         self.pending = {}
         self.control = None
 
+    @property
+    def compatible(self):
+        ws = self.socket
+        return bool(ws and not ws.closed and ws.ws_protocol == PAIRING_PROTOCOL)
+
     async def connect(self, request):
         if not self.token or not authenticated(request, self.token):
             raise web.HTTPUnauthorized()
         if self.socket is not None:
             raise web.HTTPConflict()
-        ws = web.WebSocketResponse(heartbeat=15, max_msg_size=128_000, compress=False)
+        ws = web.WebSocketResponse(protocols=(PAIRING_PROTOCOL,), heartbeat=15, max_msg_size=128_000, compress=False)
         self.socket = ws
         jobs = set()
 
@@ -86,7 +93,7 @@ class Broker:
             await ws.prepare(request)
             # The device may have finished discovery before the Hub started. Read
             # replies immediately, including stop ACKs, while announcing the peer.
-            if self.control:
+            if self.control and self.compatible:
                 notice = asyncio.create_task(self.control.voice.sync_hub())
                 jobs.add(notice)
                 notice.add_done_callback(jobs.discard)
@@ -94,6 +101,10 @@ class Broker:
                 if msg.type != WSMsgType.TEXT:
                     break
                 data = record(msg.data)
+                if not self.compatible and not (
+                    data.get("manual") is True and data.get("op") == "stop" and "probe" not in data
+                ):
+                    continue
                 if "probe" in data:
                     if sensor is None or sensor.done():
                         sensor = asyncio.create_task(probe(self.control, data))
@@ -129,7 +140,7 @@ class Broker:
 
     async def call(self, device, op, **fields):
         ws = self.socket
-        if ws is None or ws.closed:
+        if not self.compatible:
             return {}
         key = uuid.uuid4().hex
         future = self.pending[key] = asyncio.get_running_loop().create_future()

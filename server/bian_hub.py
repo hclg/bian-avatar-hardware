@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import secrets
 import time
 from urllib.parse import urlsplit
 
@@ -13,7 +14,7 @@ import bian_condition
 from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
-from bian_link import authenticated, record, secret
+from bian_link import PAIRING_PROTOCOL, authenticated, record, secret
 from bian_meter import Meter, current
 from bian_limits import Deliveries
 from bian_phase import HubProbe
@@ -53,6 +54,8 @@ class Hub:
 
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
+        self.offer = None
+        self.dismissed = self.pairing_busy = False
         self.peer = None
         self.sensor_session = None
         self.agent_session = None
@@ -76,7 +79,98 @@ class Hub:
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
 
+    @property
+    def compatible(self):
+        ws = self.control.socket
+        return self.connected and ws is not None and not ws.closed and ws.protocol == PAIRING_PROTOCOL
+
+    @property
+    def authorized(self):
+        return bool(self.compatible and self.peer and self.session.prefs["paired"] == self.peer[0])
+
+    def state(self):
+        snapshot = self.session.state()
+        saved = snapshot["prefs"]["paired"]
+        stored = ("saved" if saved and re.fullmatch("[a-f0-9]{32}", saved) else
+                  "legacy" if saved else "none")
+        online = bool(self.compatible and self.peer)
+        authorized = self.authorized
+        if not authorized:
+            snapshot["prefs"]["paired"] = ""  # older clients must not present history as authority
+            snapshot["voiceActive"] = False
+        candidate = self.offer if online and not authorized and self.session.pending == self.peer[0] else None
+        if not self.address:
+            status, message = "local_only", "仅本机 · 未配置语音桥"
+        elif not self.connected:
+            status, message = "bridge_offline", "语音桥离线"
+        elif not self.compatible:
+            status, message = "upgrade_required", "语音桥协议不兼容，请成套升级网关、Hub 和桌面后重新配对"
+        elif not online:
+            status, message = "device_offline", "语音桥在线 · 未收到有效设备握手"
+        elif authorized:
+            status, message = "paired", "已配对 · 当前语音设备在线"
+        elif candidate:
+            status, message = "candidate", "语音设备在线 · 请核实归属后确认配对"
+        else:
+            status, message = "unpaired", "语音设备在线 · 未配对，请重新发现"
+        if stored == "legacy":
+            message += "（旧配对已失效，需重新配对）"
+        elif stored == "saved" and not authorized:
+            message += "（已保存的绑定当前未生效）"
+        pairing = dict(stored=stored, online=online, authorized=authorized, status=status, message=message)
+        return dict(snapshot, candidate=candidate, pairing=pairing, local=True,
+                    reminder=bool(self.agent and self.agent.due()))
+
+    def announce(self):
+        if self.dismissed:
+            return dict(ok=True, paired=False)
+        result = self.session.bridge(dict(device=self.peer[0], op="hello"))
+        if not result["paired"] and not self.offer:
+            # The UI receives a one-time offer, never the reusable client identity.
+            self.offer = secrets.token_hex(16)
+        return result
+
+    async def update_pairing(self, data):
+        discover = data["op"] == "discover"
+        if discover:
+            if set(data) != {"op"}:
+                raise ValueError()
+        else:
+            value = data["value"]
+            if not isinstance(value, str):
+                raise ValueError()
+            if not value:
+                # Invalidate immediately, including an outstanding discovery or acceptance.
+                result = self.session.update(data)
+                self.offer = None
+                self.dismissed = self.peer is not None
+                return result
+            if value != self.offer:
+                raise ValueError()
+
+        peer, offer = self.peer, self.offer
+        if (not self.compatible or not peer or self.authorized or self.pairing_busy
+                or (discover and offer) or (not discover and self.session.pending != peer[0])):
+            raise web.HTTPConflict()
+        self.pairing_busy = True
+        try:
+            # Probe also fences the Hub epoch, bridge socket, device and peer session.
+            if (not await self.probe.check("binding", session=peer[1])
+                    or peer != self.peer or offer != self.offer):
+                raise web.HTTPConflict()
+            if discover:
+                self.dismissed = False
+                self.announce()
+                return {"ok": True}
+            result = self.session.update(dict(op="pair", value=peer[0]))
+            self.offer = None
+            return result
+        finally:
+            self.pairing_busy = False
+
     def detach_peer(self):
+        self.offer = None
+        self.dismissed = False
         self.peer = self.sensor_session = self.agent_session = None
         self.control.invalidate()
         self.probe.disconnect()
@@ -100,6 +194,8 @@ class Hub:
         if op == "permit":
             # Reject late requests from gateways that still speak the old protocol.
             return {"allow": False}
+        if not self.compatible:
+            return {}
         sid = data.get("peer_session")
         if (not isinstance(device,str) or not re.fullmatch("[a-f0-9]{32}",device)
                 or not isinstance(sid,str) or not re.fullmatch("[a-f0-9]{32}",sid)):
@@ -111,7 +207,7 @@ class Hub:
             self.peer = binding
             self.agent_session = sid if data.get("agent_session") == sid else None
             self.sensor_session = sid if data.get("sensor_session") == sid else None
-            return session.bridge(dict(device=device, op=op))
+            return self.announce()
         if self.peer != binding:
             return {}
         if op == "offline":
@@ -176,6 +272,7 @@ class Hub:
                 try:
                     async with client.ws_connect(
                         self.address,
+                        protocols=(PAIRING_PROTOCOL,),
                         heartbeat=15,
                         max_msg_size=8192,
                         headers={"Authorization": "Bearer " + self.link_token},
@@ -323,7 +420,7 @@ class Hub:
         if request.method == "GET" and name == "timing" and self.timing:
             return web.json_response(self.timing.report(),headers={"Cache-Control":"no-store"})
         if request.method == "GET" and name == "state":
-            return web.json_response(dict(self.session.state(), local=True, reminder=bool(self.agent and self.agent.due())))
+            return web.json_response(self.state(), headers={"Cache-Control":"no-store"})
         if request.method != "POST":
             raise web.HTTPNotFound()
         try:
@@ -335,10 +432,15 @@ class Hub:
                                               outcome="accepted" if revoked else "unknown",
                                               physical_stop_verified=False))
             if name == "manual":
+                if data.get("op") != "stop" and not self.authorized:
+                    return web.json_response(dict(ok=False, reason="unpaired"))
                 result = await self.control.call(data)
                 return web.json_response(result or dict(ok=False))
             if name == "update":
-                result = self.session.update(data)
+                if data["op"] in ("pair", "discover"):
+                    result = await self.update_pairing(data)
+                else:
+                    result = self.session.update(data)
                 if data.get("op") in ("pair", "clear"):
                     if self.agent:
                         self.agent.expire(all_pending=True)
@@ -380,12 +482,14 @@ class Hub:
 
     def application(self):
         async def health(request):
-            ready = not self.address or self.connected
+            ready = not self.address or self.compatible
             return web.json_response(
                 dict(
                     ok=True,
                     ready=ready,
                     bridge=self.connected,
+                    pairing_protocol=("compatible" if self.compatible else
+                                      "upgrade_required" if self.connected else "offline"),
                     journal_ok=not self.meter.errors,
                     agent="Bian-Hub-V4",
                     runtime="standalone",

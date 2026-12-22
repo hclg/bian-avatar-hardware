@@ -94,7 +94,10 @@ async def check(root, args):
         async def status(base, path, hdr, method="GET"):
             if path in ("/xiaozhi/v1/", "/bian/hub"):
                 try:
-                    async with http.ws_connect(base+path,headers=hdr) as ws:
+                    protocols = ("bian-pair-v2",) if path == "/bian/hub" else ()
+                    async with http.ws_connect(base+path,headers=hdr,protocols=protocols) as ws:
+                        if protocols and ws.protocol != protocols[0]:
+                            raise ValueError("pairing negotiation lost")
                         if path == "/xiaozhi/v1/":
                             await ws.send_json(dict(type="hello",transport="websocket",
                                 audio_params=dict(format="opus",sample_rate=16000,channels=1,frame_duration=60)))

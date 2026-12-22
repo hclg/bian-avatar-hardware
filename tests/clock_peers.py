@@ -93,10 +93,11 @@ async def paired(client, gateway):
     try:
         if not await hub.receive():
             raise ValueError("missing local bridge")
-        await gateway.link.call(gateway.alias,"hello",peer_session=secrets.token_hex(16))
-        hub.pipe.send("pair")
-        if not await hub.receive():
-            raise ValueError("pairing failed")
+        from status_peer import bootstrap
+        async with bootstrap(client,gateway):
+            hub.pipe.send("pair")
+            if not await hub.receive():
+                raise ValueError("pairing failed")
         yield hub
     finally:
         hub.pipe.send("exit")

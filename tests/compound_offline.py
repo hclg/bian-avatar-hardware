@@ -92,8 +92,10 @@ class Loop:
             self.pc = await client(self.hub.application())
             await wait_for(lambda:self.hub.connected and self.gateway.link.socket)
             await self.connect()
+            state = await (await self.pc.get("/api/v4/state",headers=self.auth())).json()
+            assert state["candidate"]
             resp = await self.pc.post("/api/v4/update",headers=self.auth(),
-                                      json=dict(op="pair",value=self.gateway.alias))
+                                      json=dict(op="pair",value=state["candidate"]))
             resp.raise_for_status()
             yield self
 

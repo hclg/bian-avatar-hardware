@@ -394,7 +394,7 @@ class Gateway:
             voice = bool(self.cfg.get("asr") and self.cfg.get("tts"))
             bridge = self.link.socket is not None and not self.link.socket.closed
             ready = (voice or not self.cfg.get("require_voice")) and (
-                not self.link.token or bridge
+                not self.link.token or self.link.compatible
             )
             workers = self.providers.workers
             credential = identity.active(self.registry, self.ident) if self.registry else None
@@ -414,6 +414,8 @@ class Gateway:
                     uplink=peer.uplink if peer else "disconnected",
                     voice_stop_protection=False,
                     bridge=bridge,
+                    pairing_protocol=("compatible" if self.link.compatible else
+                                      "upgrade_required" if bridge else "offline"),
                     device=peer is not None,
                     motion=False,
                 ),
