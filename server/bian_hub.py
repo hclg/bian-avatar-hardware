@@ -15,6 +15,7 @@ from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, record, secret
 from bian_meter import Meter
+from bian_phase import HubProbe
 from bian_providers import Providers, Unavailable
 from bian_session import Session, clean
 
@@ -22,6 +23,8 @@ from bian_session import Session, clean
 class Hub:
     @staticmethod
     def validate(config):
+        if type(config.get("hub_timing",False)) is not bool:
+            raise ValueError("hub_timing must be boolean")
         bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
@@ -51,6 +54,8 @@ class Hub:
         self.token, self.address, self.link_token = self.validate(config)
         self.receipts = bian_condition.Receipts(self)
         self.probe = bian_condition.Probe(self)
+        self.timing = None
+        self.timed = config.get("hub_timing") is True
         self.connected = False
         self.control = DesktopControl(self, config.get("manual_sim") is True)
         self.launch = launch
@@ -103,7 +108,11 @@ class Hub:
 
         async def respond(ws, data):
             try:
+                start = time.monotonic()
+                timing = self.timing
                 result = await self.dispatch(data)
+                if timing:
+                    timing.dispatch.append(round((time.monotonic()-start)*1000,3))
                 await ws.send_json({"id": data["id"], "result": result})
             except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                 await ws.close()
@@ -120,6 +129,9 @@ class Hub:
                         max_msg_size=8192,
                         headers={"Authorization": "Bearer " + self.link_token},
                     ) as ws:
+                        if self.timed:
+                            self.timing = HubProbe()
+                            self.timing.loop.__enter__()
                         self.connected = True
                         self.control.socket = ws
                         async for msg in ws:
@@ -137,10 +149,15 @@ class Hub:
                             # Never block control replies or cancellation on a planner or app call.
                             job = asyncio.create_task(respond(ws, data))
                             jobs.add(job)
+                            if self.timing:
+                                self.timing.depth = max(self.timing.depth,len(jobs))
                             job.add_done_callback(jobs.discard)
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
                 finally:
+                    if self.timing:
+                        self.timing.loop.__exit__()
+                        self.timing = None
                     self.connected = False
                     self.probe.disconnect()
                     self.control.socket = None
@@ -239,6 +256,8 @@ class Hub:
         if not authenticated(request, self.token):
             raise web.HTTPUnauthorized()
         name = request.match_info["name"]
+        if request.method == "GET" and name == "timing" and self.timing:
+            return web.json_response(self.timing.report(),headers={"Cache-Control":"no-store"})
         if request.method == "GET" and name == "state":
             return web.json_response(dict(self.session.state(), local=True, reminder=bool(self.agent and self.agent.due())))
         if request.method != "POST":

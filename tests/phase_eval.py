@@ -47,7 +47,7 @@ class Observer:
         if report["dropped"]:
             raise ValueError("trace overrun")
         def owner(frame):
-            if not 0<frame<=len(self.sent):
+            if not 0<frame<=len(getattr(self, "wire_skew",self.sent)):
                 raise ValueError("unknown audio origin")
             return max(0,bisect.bisect_right(self.bounds,frame*60-1)-1)
         for row in rows:
@@ -59,6 +59,12 @@ class Observer:
                 row = rows[owner(packet)]
                 if stage=="rx":
                     arrived[packet]=t
+                    if hasattr(self, "wire_skew"):
+                        # No clock subtraction across processes. These are local
+                        # offsets from the device's own reference schedule.
+                        row["wire_ms"] = None
+                        row["send_late_ms"] = max(row["send_late_ms"],self.wire_skew[packet-1])
+                        continue
                     sent = self.sent[packet-1]
                     row["send_late_ms"]=max(row["send_late_ms"],round((sent-start-.06*packet)*1000))
                     row["wire_ms"]=max(row["wire_ms"],round((t-sent)*1000,2))

@@ -201,7 +201,9 @@ class DesktopControl:
             return failed("bridge", op == "stop")
         ident = uuid.uuid4().hex
         result = self.pending[ident] = asyncio.get_running_loop().create_future()
-        deadline = self.clock() + .8
+        timing = getattr(self.hub,"timing",None)
+        started = self.clock()
+        deadline = started + .8
         reason = "invalidated"
         uncertain = op != "prepare"
         try:
@@ -225,6 +227,8 @@ class DesktopControl:
         except (OSError, RuntimeError):
             reason = "disconnect"
         finally:
+            if timing:
+                timing.control.append(round((self.clock()-started)*1000,3))
             self.pending.pop(ident, None)
         if op != "stop" and generation == self.generation:
             await self.call({"op": "stop"})

@@ -181,6 +181,8 @@ class Monitor:
         self.size += len(pcm)
         if not self.job.done() and self.size <= 96000:
             self.frames.put_nowait(pcm)
+            if self.voice.trace:
+                self.voice.trace.depth = max(self.voice.trace.depth, self.frames.qsize())
 
     def start_keywords(self, model):
         if not self.playback:
@@ -352,7 +354,18 @@ class Monitor:
                 def work():
                     self.mark("guard_start")
                     try:
-                        return fn(pcm)
+                        if name != "natural" or not self.voice.trace:
+                            return fn(pcm)
+                        started = time.thread_time_ns()
+                        try:
+                            cue = fn(pcm)
+                            self.mark("natural_"+(cue or "reject"))
+                            return cue
+                        except Exception:
+                            self.mark("natural_error")
+                            raise
+                        finally:
+                            self.voice.trace.compute.append((self.first,(time.thread_time_ns()-started)//1000))
                     finally:
                         self.mark("natural_done" if name=="natural" else "guard_done")
                 self.mark("guard_submit")

@@ -170,6 +170,8 @@ class Gateway:
         await ws.prepare(request)
         peer = Voice(self, ws, int(version))
         peer.proof = proof
+        if peer.trace:
+            peer.trace.loop.__enter__()
 
         async def watch():
             while not ws.closed:
@@ -194,6 +196,8 @@ class Gateway:
         except (ConnectionError, OSError):
             await ws.close(code=1011)
         finally:
+            if peer.trace:
+                peer.trace.loop.__exit__()
             if watcher:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)

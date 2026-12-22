@@ -31,11 +31,14 @@ def waveform(source, sid, items, bank=held):
     return bytes(data),bounds
 
 
-async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow, observer=None):
+async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow, observer=None, wire=None):
     device = Codec(cfg["libopus"],60,device=True)
     frames = list(device.encode(pcm))
     fingerprint = audit.describe(pcm,frames)
-    ws = StopPeer(await audit.connect(client,gateway,manual="stop-v1",telemetry=sid))
+    if wire:
+        ws = await wire.open(client, gateway, sid, frames, cfg["libopus"])
+    else:
+        ws = StopPeer(await audit.connect(client,gateway,manual="stop-v1",telemetry=sid))
     peer = gateway.active
     owner = ContextVar("turn_index",default=None)
     rows = [dict(index=i,goal=item.goal,family=item.family,sid=sid,flow=flow,events=0,packets=0,
@@ -102,7 +105,9 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow, observer=
 
     async def observe(kind,**fields):
         if kind=="tts" and fields["state"]=="sentence_start":
-            recipients.put_nowait(current())
+            recipients.put_nowait((current(),fields['text']) if wire else current())
+        if wire and kind=="mcp" and fields["payload"]["method"]=="tools/call":
+            rows[index()]["reads"] += 1
         return await send(kind,**fields)
 
     async def bridge(alias, op, **kwargs):
@@ -146,19 +151,25 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow, observer=
                 stack.enter_context(patch.object(obj,name,fn))
             if observer:
                 observer.install(peer,stack)
-            task = asyncio.create_task(consume())
+            task = asyncio.create_task(consume()) if not wire else asyncio.get_running_loop().create_future()
             try:
-                await ws.send_json(dict(type="listen",state="start",mode="auto"))
-                start = time.monotonic()
-                skew = []
-                for j,packet in enumerate(frames):
-                    due = start+(j+1)*.06
-                    await asyncio.sleep(max(0,due-time.monotonic()))
-                    if observer:
-                        await observer.produce(j,due)
-                    skew.append(round(1000*(time.monotonic()-due)))
-                    await ws.send_bytes(packet)
-                await ws.send_json(dict(type="listen",state="stop"))
+                if wire:
+                    # Gateway-local upper bound. Release the pre-warmed independent
+                    # producer only after the listener and observers are attached.
+                    start = time.monotonic()
+                    skew = await wire.play(start)
+                else:
+                    await ws.send_json(dict(type="listen",state="start",mode="auto"))
+                    start = time.monotonic()
+                    skew = []
+                    for j,packet in enumerate(frames):
+                        due = start+(j+1)*.06
+                        await asyncio.sleep(max(0,due-time.monotonic()))
+                        if observer:
+                            await observer.produce(j,due)
+                        skew.append(round(1000*(time.monotonic()-due)))
+                        await ws.send_bytes(packet)
+                    await ws.send_json(dict(type="listen",state="stop"))
                 async with asyncio.timeout(20):
                     while (peer.rx_frames<len(frames) or peer.listening or peer.scans or peer.stops
                            or peer.task and not peer.task.done()):
@@ -168,6 +179,8 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow, observer=
                     await asyncio.sleep(.08)
                     if task.done():
                         task.result()
+                    if wire:
+                        await wire.collect(rows,recipients,bounds)
             finally:
                 task.cancel()
                 await asyncio.gather(task,return_exceptions=True)
