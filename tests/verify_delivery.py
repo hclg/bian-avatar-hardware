@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -113,6 +114,14 @@ def exercise(args, temp):
                        cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([python, "-I", "tests/condition_eval.py", "--numbers"],
                        cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
+        if role=="gateway":
+            snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
+                                         events=[[1,"onset",1,1],[2,"stop_request",1,3]]))
+            process = subprocess.run([python,"-I","server/bian_phase.py"],cwd=install,env=env,
+                                     text=True,input=json.dumps(snapshot),capture_output=True,check=True)
+            value = json.loads(process.stdout)
+            if value["unconfirmed"]!=1 or value["physical_stop_verified"]:
+                raise ValueError("unknown receipt was misreported")
         if with_speech:
             subprocess.run([python, "-I", "-c", "import numpy,sherpa_onnx"], env=env, check=True)
             subprocess.run([python, "-B", "-c",
@@ -125,7 +134,8 @@ def exercise(args, temp):
                            cwd=install / "tests", env=env, check=True)
             for tool in ("acoustic_eval", "short_probe", "factor_eval", "factor_playback", "factor_compare",
                          "detection_eval", "detection_compare", "noise_probe", "native_probe",
-                         "decoder_reference", "onset_probe", "flow_eval", "flow_compare"):
+                         "decoder_reference", "onset_probe", "flow_eval", "flow_compare",
+                         "phase_eval", "phase_compare"):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)

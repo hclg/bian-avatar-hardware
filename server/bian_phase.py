@@ -35,3 +35,62 @@ class Timeline:
         events = list(self.events)
         return dict(columns=["us","stage","first_voiced_frame","frame"],
                     dropped=max(0,self.total-len(events)),events=events)
+
+
+def aggregate(report):
+    """Accept only the numeric and enum schema. No inference, files, auth or outbound I/O."""
+    from collections import Counter
+    from math import ceil
+    events = report.get("events")
+    if (report.get("columns")!=["us","stage","first_voiced_frame","frame"]
+            or report.get("dropped")!=0 or not isinstance(events,list) or len(events)>8192):
+        raise ValueError("missing or truncated window")
+    observed,turns = Counter(),{}
+    for stamp,stage,first,frame in events:
+        if (stage not in STAGES or any(type(v) is not int or not 0<=v<2**63 for v in (stamp,first,frame))
+                or first>frame):
+            raise ValueError("invalid event")
+        if first or stage in ("listen","abort","rx","decoded"):
+            observed[stage] += 1
+        if first:
+            row = turns.setdefault(first,{})
+            if stage in {"stop_request","ack_ok","ack_unknown"} and stage in row:
+                raise ValueError("duplicate response")
+            row.setdefault(stage,stamp)
+    intervals = {}
+    for key,begin,end in (
+        ("segment","voice","edge"),("monitor_queue","queued","finish"),
+        ("executor","guard_submit","guard_start"),("lock","natural_wait","natural_enter"),
+        ("normal","normal_start","normal_done"),("playback_cancel","cancel_playback","cut_sent"),
+        ("endpoint_to_request","edge","stop_request"),("voice_to_request","voice","stop_request"),
+        ("request_to_write","stop_request","stop_sent"),("request_to_ack","stop_request","ack_ok"),
+        ("voice_to_ack","voice","ack_ok")):
+        samples = []
+        for row in turns.values():
+            row["voice"] = row.get("onset",row.get("overlap"))
+            if row.get(begin) is not None and end in row and row[end]>=row[begin]:
+                samples.append(round((row[end]-row[begin])/1000,3))
+        n = len(samples)
+        samples.sort()
+        intervals[key] = dict(n=n)
+        if n:
+            intervals[key].update(p50=samples[ceil(.5*n)-1],p95=samples[ceil(.95*n)-1],worst=samples[-1])
+    for row in turns.values():
+        if (("ack_ok" in row or "ack_unknown" in row) and "stop_request" not in row
+                or "ack_ok" in row and ("ack_unknown" in row or row["ack_ok"]<row["stop_request"])):
+            raise ValueError("unmatched receipt")
+    return dict(counts=dict(observed),ms=intervals,
+                unconfirmed=observed["stop_request"]-observed["ack_ok"],
+                physical_stop_verified=False)
+
+
+if __name__=="__main__":
+    import json
+    import sys
+    try:
+        data = sys.stdin.buffer.read(1048577)
+        if len(data)>1048576:
+            raise ValueError()
+        print(json.dumps(aggregate(json.loads(data)["timing"]),sort_keys=True))
+    except (KeyError,TypeError,ValueError,AttributeError,RecursionError):
+        raise SystemExit("Missing, truncated or invalid timing snapshot")

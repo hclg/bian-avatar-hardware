@@ -186,6 +186,55 @@ class Phase(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ValueError,"read-only"):
                 Providers(dict(asr=dict(cfg,barge_primary=True)))
 
+    async def test_slow_model_cannot_delay_or_repeat_an_independent_stop(self):
+        # Artificial detector verdicts exercise scheduling only, never speech quality.
+        await self.setup_car()
+        voice = self.g.active
+        await self.prepare()
+        before = len(self.ops)
+        entered,release = threading.Event(),threading.Event()
+
+        def slow(_):
+            entered.set()
+            release.wait(3)
+            return "stop"
+
+        def fast(_):
+            if not entered.wait(1):
+                raise RuntimeError("missing competing decoder")
+            return "stop"
+
+        self.g.providers.guard = Mock(detect=fast)
+        self.g.providers.recognizer = Mock(competitors={},manual_pause=False,open_zh=None)
+        task = Monitor(voice)
+        task.first = 1
+        try:
+            with patch.object(task,"natural",slow):
+                cue,brake = await asyncio.wait_for(task.finish(bytes(16000)),1)
+                self.assertEqual(cue,"stop")
+                self.assertEqual((await brake)[1],"accepted")
+                self.assertEqual(self.ops[before:],["stop"])
+                self.assertFalse(voice.control.ticket)
+                self.assertIs(task.stop("other"),brake)
+        finally:
+            release.set()
+        self.assertEqual((voice.brake_requests,voice.brake_acks),(1,1))
+
+    def test_aggregate_reports_only_observed_intervals_and_no_physical_claim(self):
+        from bian_phase import Timeline,aggregate
+        t = Timeline()
+        t.events.extend([(5,"onset",2,2),(10005,"stop_request",2,3),(12005,"ack_ok",2,4),
+                         (14005,"overlap",5,5),(16005,"stop_request",5,6),(270005,"ack_unknown",5,7)])
+        value = aggregate(t.report())
+        self.assertEqual(value["unconfirmed"],1)
+        self.assertEqual(value["ms"]["request_to_ack"],dict(n=1,p50=2,p95=2,worst=2))
+        self.assertEqual(value["ms"]["voice_to_ack"]["n"],1)
+        self.assertFalse(value["physical_stop_verified"])
+        for bad in (dict(dropped=1),dict(events=[[4,"text",2,3]]),
+                    dict(events=[[1,"ack_ok",1,1]]),dict(events=[[1,"stop_request",1,1]]*2)):
+            with self.assertRaises(ValueError):
+                aggregate(dict(t.report(),**bad))
+
     def test_new_flow_frozen(self):
         import phase_cases,flow_cases,acoustic_cases as a, speech_cases,uplink_cases
         import name_cases,short_cases,composition_cases,detection_cases,factor_cases

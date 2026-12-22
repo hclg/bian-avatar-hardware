@@ -132,6 +132,8 @@ async def trial(args):
                                 or r["by_source"]!=r["stops"] for r in record["rows"]))
             if scenario=="full":
                 digest("flow",results,("pcm","opus"))
+            if scenario=="held":
+                digest("phase",results,("pcm","opus"))
     if args.strict and failed:
         raise SystemExit("phase quality check failed")
 

@@ -67,6 +67,39 @@ static void transitions() {
     assert(p.accept(wrapped, 100) && !p.epoch(29899) && p.expired(29899));
     assert(p.down(false, [&] { m.stop(); }) && !p.permit(29900));
     assert(p.local == 2 && p.sent == 1 && p.read_failed == 1);
+    // Exercise the real BOOT decision and the manual state together, without
+    // capture permission, network, MCP, inference or an actuator driver.
+    for (int stage : {0,1,2}) {
+        for (bool muted : {false,true}) {
+            bian::VoicePath voice;
+            bian::Manual mock;
+            if (muted) voice.mute(true);
+            mock.connect("test",42);
+            assert(mock.request("test",0,1,"prepare","",0,true));
+            const auto old = mock.fence();
+            if (stage>=1) assert(mock.request("test",old,2,"arm","forward",1,true));
+            if (stage==2) assert(mock.request("test",old,3,"pulse","forward",2,true));
+            const auto pulses = mock.output.pulses;
+            assert(!voice.down(false,[&] { mock.stop(); }));
+            assert(voice.local==1 && !voice.sent && !voice.captured);
+            assert(mock.fence()!=old && mock.output.left==0 && mock.output.right==0);
+            assert(!mock.request("test",old,4,"arm","forward",3,true));
+            assert(!mock.request("test",old,5,"pulse","forward",4,true));
+            assert(mock.output.pulses==pulses);
+            if (muted) assert(!voice.click(1));
+        }
+    }
+    bian::Manual limited;
+    limited.connect("ram",8);
+    assert(limited.request("ram",0,1,"prepare","",0,true));
+    const auto ticket = limited.fence();
+    assert(limited.request("ram",ticket,2,"arm","forward",1,true));
+    assert(limited.request("ram",ticket,3,"pulse","forward",2,true));
+    limited.tick(100001,true);
+    assert(limited.output.left && limited.output.right);
+    limited.tick(100002,true);
+    assert(!limited.output.left && !limited.output.right);
+    assert(!limited.request("ram",ticket,4,"pulse","forward",100003,true));
     const uint8_t payload[] = {0, 2, 0, 0xff};
     for (int v : {1, 2, 3}) {
         auto wire = bian::upstream(v, payload, sizeof(payload), 0xfaffee11);
