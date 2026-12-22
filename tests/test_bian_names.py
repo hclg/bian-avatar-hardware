@@ -165,6 +165,68 @@ class Status(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.device.queries, 0)
         self.assertNotIn("verified", self.journal.read_text())
 
+    async def test_slow_name_resolution_is_preemptible_without_late_reply(self):
+        import asyncio
+        from threading import Event
+        from unittest.mock import AsyncMock, Mock
+        await self.start()
+        entered, release = Event(), Event()
+        def held(_):
+            entered.set()
+            return release.wait(2)
+        peer = self.g.active
+        self.g.providers.read_only = True
+        self.g.providers.recognizer = Mock(names=Mock(match=held))
+        stream = Mock(finish=AsyncMock(return_value="小笔暗系统状态"), greeting=False,
+                      readback="", brake=False)
+        try:
+            await peer.submit(audio=b"\0\0", recognition=stream)
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            pending = peer.task
+            await self.text(self.sock, "急停")
+            self.assertIn("未确认", await self.answer(self.sock))
+            self.assertTrue(pending.cancelled())
+            self.assertEqual(peer.brake_requests, 1)
+        finally:
+            release.set()
+        await peer.task
+        self.assertEqual(self.device.queries, 0)
+        self.assertEqual(peer.read_until, 0)
+        self.assertFalse(self.launches)
+
+    async def test_button_follow_once_expiry_and_ambiguity_without_model(self):
+        from unittest.mock import AsyncMock, Mock
+        await self.start()
+        peer = self.g.active
+        self.g.providers.read_only = True
+        gate = Mock()
+        gate.match.return_value = False
+        self.g.providers.recognizer = Mock(names=gate)
+        self.g.providers.chat = AsyncMock(side_effect=AssertionError("unexpected inference"))
+        async def submit(text):
+            stream = Mock(finish=AsyncMock(return_value=text), greeting=False, readback="", brake=False)
+            await peer.submit(audio=b"\0\0", recognition=stream)
+        peer.manual = True
+        peer.manual_until = time.monotonic()+6
+        await submit("在吗")
+        self.assertEqual(await self.result("replied"), "我在。")
+        peer.manual = False
+        await submit("你在吗")
+        self.assertEqual(await self.result("replied"), "我在。")
+        self.assertEqual(peer.read_until, 0)
+        await submit("现在音量")
+        await peer.task
+        self.assertEqual(json.loads(self.journal.read_text().splitlines()[-1])["status"], "ignored")
+        peer.manual = True
+        peer.manual_until = time.monotonic()-1
+        await submit("电量")
+        await peer.task
+        self.assertEqual(json.loads(self.journal.read_text().splitlines()[-1])["status"], "ignored")
+        await submit("彼岸状态")
+        self.assertIn("还是", await self.result("clarify"))
+        self.assertEqual(self.device.queries, 0)
+        self.g.providers.chat.assert_not_awaited()
+
 
 class Evidence(unittest.IsolatedAsyncioTestCase):
     def test_low_scores_late_name_and_no_body(self):
