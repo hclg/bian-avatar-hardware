@@ -106,8 +106,8 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
                         await asyncio.sleep(.03)
                 self.fail("packaged hub failed to start")
 
-            async def chat(message):
-                async with http.post(f"http://127.0.0.1:{port}/api/v4/chat",json=dict(message=message)) as r:
+            async def chat(message, **fields):
+                async with http.post(f"http://127.0.0.1:{port}/api/v4/chat",json=dict(message=message,**fields)) as r:
                     self.assertEqual(r.status,200)
                     return (await r.json())["reply"]
 
@@ -117,12 +117,16 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
                 return await chat("确认任务"+code)
 
             first = await boot()
-            self.assertIn("已开启",await chat("开启记忆对照"))
+            consent = secrets.token_hex(16)
+            self.assertIn("已开启",await chat("开启记忆对照",event_id=consent))
             self.assertIn("本机记忆仍可用",await approve("记住我的颜色是紫色并核对"))
             self.assertEqual("紫色",await chat("我的颜色是什么"))
             first.terminate()
             await asyncio.wait_for(first.wait(),4)
             await boot()
+            async with http.post(f"http://127.0.0.1:{port}/api/v4/stream",
+                                 json=dict(message="开启记忆对照",event_id=consent)) as repeated:
+                self.assertEqual(repeated.status,409)
             self.assertEqual("紫色",await chat("我的颜色是什么"))
             self.assertIn("待清理",await approve("更正我的颜色是蓝色并核对"))
             self.assertEqual("蓝色",await chat("我的颜色是什么"))

@@ -76,6 +76,8 @@ f42597e 干净检出。测试计时均取同进程单调时钟，从发起探测
 
 ## 已获准真人材料的本地评估
 
+**后续验收，当前未验。** 无材料时可独立运行 `python -I -B tests/recovery_eval.py --inventory`。此时仅输出 status=not_evaluated、complete=false、空分组和零时长。退出 0 只表示清点成功，不计为识别通过。无材料时严格评测仍会失败。无需采集或上传资料，可继续其他独立检查。以下导入流程保留供今后获准时使用。
+
 [前轮已核权普通话负例](BOUNDED.md#真人普通话负例)缺自然短停与直呼。本轮未引入真人正例。只提供本地验收入口，不采集、不上传、不附音频。必须另行核对使用许可、标签和说话人隔离。摘要只用于锁定审核过的材料。先冻结清单与引擎选择，再评测 dev，最后单次跑 test。不得把近音或负例当作正例。
 
 - 独立受控目录存 rights.txt、items.json、按 WAV 全文件 SHA-256 命名的 `<sha256>.wav`。外部可信记录保留 items.json 的摘要。WAV 为 16 kHz、单声道、16 位 PCM，非空，最长 14.4 秒。单个文件不超过 1 MiB。清单 JSON 顶层仅含 approved（布尔真）、purpose（offline-evaluation）、rights_sha256 和 items 数组（2 至 1000 条）。
