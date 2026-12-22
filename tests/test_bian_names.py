@@ -53,12 +53,26 @@ class Status(unittest.IsolatedAsyncioTestCase):
     async def result(self, expected):
         text = await self.answer(self.sock)
         await self.g.active.task
+        # The voice turn schedules telemetry without waiting on the disk.
+        # A response proves nothing about the last persisted event.
+        await self.g.meter.drain()
         event = json.loads(self.journal.read_text().splitlines()[-1])
         self.assertEqual(event["status"], expected)
         self.assertNotIn("hidden-test", text+self.journal.read_text())
         if expected == "unavailable":
             self.assertFalse(any(c.isdigit() for c in text))
         return text
+
+    async def test_answer_precedes_delayed_telemetry(self):
+        await self.start()
+        async with self.g.meter.writer:
+            await self.text(self.sock,"彼岸语音通道状态")
+            self.assertIn("未确认",await self.answer(self.sock))
+            await self.g.active.task
+            self.assertTrue(self.g.meter.pending)
+            self.assertFalse(self.journal.exists())
+        await self.g.meter.drain()
+        self.assertEqual(json.loads(self.journal.read_text())["status"],"unavailable")
 
     async def test_exact_text_reference_does_not_need_asr(self):
         await self.start()
@@ -206,6 +220,7 @@ class Status(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(peer.block_shared)
         self.assertEqual(peer.read_until, 0)
         self.assertEqual(self.device.queries, 0)
+        await self.g.meter.drain()
         self.assertNotIn("verified", self.journal.read_text())
 
     async def test_slow_name_resolution_is_preemptible_without_late_reply(self):
@@ -259,11 +274,13 @@ class Status(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(peer.read_until, 0)
         await submit("现在音量")
         await peer.task
+        await self.g.meter.drain()
         self.assertEqual(json.loads(self.journal.read_text().splitlines()[-1])["status"], "ignored")
         peer.manual = True
         peer.manual_until = time.monotonic()-1
         await submit("电量")
         await peer.task
+        await self.g.meter.drain()
         self.assertEqual(json.loads(self.journal.read_text().splitlines()[-1])["status"], "ignored")
         await submit("彼岸状态")
         self.assertIn("还是", await self.result("clarify"))

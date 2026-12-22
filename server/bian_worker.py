@@ -140,7 +140,7 @@ class Lane:
             raise EOFError
         return answer(line,number,self.guard)
 
-    async def _one(self,number,frames,deadline):
+    async def _one(self,number,frames,deadline,exited):
         future = self.result
         if future.cancelled():
             self.discarded += 1
@@ -148,7 +148,11 @@ class Lane:
         rpc = asyncio.create_task(self._exchange(number,frames))
         try:
             async with asyncio.timeout(deadline-time.monotonic()):
-                await asyncio.wait((rpc,future),return_when=asyncio.FIRST_COMPLETED)
+                # A live decoder can die *between* packets, with no read pending
+                # on its pipe. Wake immediately even if the source has gone quiet.
+                await asyncio.wait((rpc,future,exited),return_when=asyncio.FIRST_COMPLETED)
+                if exited.done():
+                    raise EOFError
                 if future.cancelled():
                     self.discarded += 1
                     self.state = "draining"
@@ -190,7 +194,7 @@ class Lane:
                 await asyncio.wait((self.offer,exited),return_when=asyncio.FIRST_COMPLETED)
                 if exited.done():
                     raise EOFError
-                await self._one(*self.offer.result())
+                await self._one(*self.offer.result(),exited)
                 self.result = self.offer = None
         finally:
             exited.cancel()

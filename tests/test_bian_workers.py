@@ -98,6 +98,29 @@ class Workers(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((w.reaped,w.starts,w.requests),(1,2,1))
                 await w.close()
 
+    async def test_exit_between_frames_does_not_wait_for_more_audio(self):
+        from bian_speech import PendingSpeech
+        w = await self.lane("ok")
+        w.streaming = True
+        waiting = asyncio.Event()
+        class Frames(asyncio.Queue):
+            async def get(self):
+                if self.empty():
+                    waiting.set()
+                return await super().get()
+        stream = PendingSpeech(w)
+        stream.frames = Frames()
+        stream.feed(bytes(1920))
+        await asyncio.wait_for(waiting.wait(),1)
+        # Simulate a child dying while both source and decoder await the next packet.
+        original = w.proc
+        original.kill()
+        with self.assertRaises(worker.SpeechUnavailable):
+            await asyncio.wait_for(asyncio.shield(stream.worker),1)
+        await until(lambda:w.state=="ready")
+        self.assertEqual((w.error,w.requests,w.reaped),("exit",1,1))
+        self.assertIsNotNone(original.returncode)
+
     async def test_close_while_native_busy_has_no_orphan(self):
         w = await self.lane("hang")
         call = asyncio.create_task(w.infer([bytes(960)]))
