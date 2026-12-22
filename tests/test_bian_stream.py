@@ -137,7 +137,7 @@ class OfflinePriority(unittest.IsolatedAsyncioTestCase):
         loop = threading.get_ident()
         entered, release, done = (threading.Event() for _ in range(3))
         threads = []
-        def reserve():
+        def reserve(receipt=None):
             threads.append(threading.get_ident())
             entered.set()
             if threads[-1]!=loop:

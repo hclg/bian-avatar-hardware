@@ -13,6 +13,7 @@ import bian_apps
 import bian_condition
 import bian_plan
 from bian_meter import current
+from bian_providers import traces
 
 FIELDS = r"饮品|颜色|称呼|音乐"
 WRITE = re.compile(
@@ -125,7 +126,7 @@ class Mirror:
         key = turn.attempt("tool", "mirror") if turn else None
         usage = None
         try:
-            reply = await self._request(bank, suffix, data)
+            reply = await self._request(bank, suffix, data, turn.events[key] if turn else None)
             if suffix == "/memories" and self.retained(reply, bank):
                 usage = reply.get("usage")
             return reply
@@ -135,7 +136,7 @@ class Mirror:
             if turn:
                 turn.mirror(key, usage)
 
-    async def _request(self, bank, suffix, data):
+    async def _request(self, bank, suffix, data, attempt):
         endpoint = f"{self.url}/v1/default/banks/{bank}{suffix}"
         # aiohttp can retry a disconnected DELETE, even on a fresh connection.
         # One metered attempt may transmit at most one request.
@@ -152,6 +153,7 @@ class Mirror:
             async with aiohttp.ClientSession(
                 trust_env=False,
                 middlewares=(once,),
+                trace_configs=traces(attempt),
                 headers=self.headers,
                 timeout=aiohttp.ClientTimeout(total=1.5, connect=.25),
             ) as http:
@@ -168,6 +170,8 @@ class Mirror:
                         body.extend(chunk)
                         if len(body) > 65536:
                             return None
+                    if attempt is not None:
+                        attempt["wire"] = "complete"
                     reply = json.loads(body, object_pairs_hook=bian_plan.unique_object)
                     if not isinstance(reply, dict) or reply.get("error") is not None:
                         return None

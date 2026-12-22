@@ -196,7 +196,7 @@ class Gateway:
         self.providers = Providers(config)
         budget = self.providers.budget
         self.delivery = Deliveries(budget.path, "gateway:" + self.ident) if budget.limit else None
-        self.meter = Meter(config.get("journal"), config.get("prices"))
+        self.meter = Meter(config.get("journal"), config.get("prices"), role="gateway")
         self.active = None
         self.seen = {}
         self.stop_workers = None

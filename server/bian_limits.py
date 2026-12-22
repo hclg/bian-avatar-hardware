@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import os
+import secrets
 import time
 from contextlib import closing
 from datetime import datetime, timezone
@@ -107,6 +108,8 @@ class DailyLimit:
         self.limit = cfg.get("cloud_calls_per_day", 0)
         self.path = cfg.get("budget_database")
         self.floor = {}
+        self.ledger = None
+        self.store = None
         self.lock = asyncio.Lock()
         if type(self.limit) is not int or not 0 <= self.limit < 2**63:
             raise ValueError("invalid cloud call budget")
@@ -121,20 +124,35 @@ class DailyLimit:
             if self.path.is_symlink() or self.path.exists() and not self.path.is_file():
                 raise ValueError("expected a regular cloud budget database file")
 
-    async def admit(self):
+    async def admit(self, receipt=None):
         # A cancelled reservation can cost a credit, never authorize a later call.
-        return bool(self.limit) and await serialized(self.lock,self.reserve)
+        return bool(self.limit) and await serialized(self.lock, self.reserve, receipt)
 
-    def reserve(self):
+    def reserve(self, receipt=None):
         if not self.limit:
             return False
-        day = datetime.now(timezone.utc).date().isoformat()
         try:
-            if self.path.is_symlink() or self.floor and not self.path.is_file():
+            if self.path.is_symlink() or (self.store is not None and (
+                    not self.path.is_file() or not os.path.samestat(self.path.stat(), self.store))):
                 return False
-            with closing(sqlite3.connect(self.path, timeout=0.15)) as db, db:
+            uri = self.path.as_uri() + ("?mode=rw" if self.store is not None else "?mode=rwc")
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.15)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
-                db.execute("CREATE TABLE IF NOT EXISTS usage_days(day TEXT PRIMARY KEY, calls INTEGER)")
+                day = datetime.now(timezone.utc).date().isoformat()
+                stamp = self.path.stat()
+                if self.ledger is None:
+                    db.execute("CREATE TABLE IF NOT EXISTS usage_days(day TEXT PRIMARY KEY, calls INTEGER)")
+                    # The ID names one budget file, never a person, host or credential.
+                    db.execute("CREATE TABLE IF NOT EXISTS usage_identity(k INTEGER PRIMARY KEY, ledger TEXT)")
+                    db.execute("INSERT OR IGNORE INTO usage_identity VALUES(1,?)", (secrets.token_hex(16),))
+                rows = db.execute("SELECT ledger FROM usage_identity WHERE k=1").fetchall()
+                if len(rows) != 1:
+                    return False
+                ledger = rows[0][0]
+                if (not isinstance(ledger, str) or len(ledger) != 32
+                        or not set(ledger) <= set("0123456789abcdef")
+                        or self.ledger is not None and self.ledger != ledger):
+                    return False
                 values = db.execute("SELECT calls FROM usage_days WHERE day=?", (day,)).fetchall()
                 if len(values) > 1:
                     return False
@@ -149,7 +167,10 @@ class DailyLimit:
                     db.execute("INSERT INTO usage_days(day,calls) VALUES(?,1)", (day,))
                 if db.execute("SELECT calls FROM usage_days WHERE day=?", (day,)).fetchall() != [(prior+1,)]:
                     return False
+            self.store, self.ledger = stamp, ledger
             self.floor[day] = max(self.floor.get(day, 0), prior+1)
+            if receipt is not None:
+                receipt.update(ledger=ledger, day=day, slot=prior+1)
             return True
         except (sqlite3.Error, OSError):
             return False

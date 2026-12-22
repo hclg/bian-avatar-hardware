@@ -70,7 +70,7 @@ class Hub:
         self.traces = Deliveries(None, "agent")
         self.delivery = Deliveries(config["database"], "desktop:" + config.get("profile", ""))
         self.provider = Providers(config)
-        self.meter = Meter(config.get("journal"), config.get("prices"))
+        self.meter = Meter(config.get("journal"), config.get("prices"), role="hub")
         self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
