@@ -30,3 +30,37 @@ class Holdout(unittest.TestCase):
                             "-I", ROOT/"rover/main", ROOT/"tests/rover_voice.cc", "-o", binary],
                            check=True)
             subprocess.run([binary], check=True)
+
+    def test_complete_stop_or_no_ctc_evidence(self):
+        from bian_spot import ChineseCTC
+        for text in ("停", "附近停车场", "急停按钮", "电视说刹车", "快艇", "停止朗读",
+                     "请别播报", "小彼岸你好", "前进", "她说停车", ""):
+            self.assertIsNone(ChineseCTC.cue(text))
+        for text in ("停车", "别动", "彼岸请停车"):
+            self.assertEqual(ChineseCTC.cue(text), "stop")
+
+    def test_optional_ctc_assets_and_wrong_engine(self):
+        from bian_spot import ChineseCTC, CTC_FILES
+        from bian_providers import Providers
+        for key in CTC_FILES:
+            with self.assertRaisesRegex(ValueError, "read-only"):
+                Providers(dict(asr={"engine": "vosk", key: "/missing"}))
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with self.assertRaisesRegex(ValueError, "missing offline"):
+                    ChineseCTC(key, root)
+                (root/"model.int8.onnx").write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    ChineseCTC(key, root)
+
+    def test_what_exact_status_text_means(self):
+        from bian_gateway import status_question
+        from addressee_detector import route
+        for query in ("小彼岸机器人状态", "嘿彼岸硬件状态", "彼岸，请问系统状态如何？"):
+            self.assertTrue(status_question(query))
+            self.assertEqual(route(query).address, "YES")
+            self.assertEqual(route(query).intent, "chat")
+        for query in ("别人说系统状态", "彼岸花状态", "系统状态并前进", "比安硬件状态", "查个状态"):
+            self.assertFalse(status_question(query))
+        for query in ("请问系统状态如何", "机器人状态", "阿案你好"):
+            self.assertEqual(route(query).address, "NO")

@@ -22,7 +22,7 @@ class Dialogue(manual.Manual):
         self.addCleanup(env.stop)
         def observe(text, **kwargs):
             decision = route(text, **kwargs)
-            print("ASR", repr(text), decision.reason, decision.intent, flush=True)
+            print("ASR route", decision.reason, decision.intent, flush=True)
             return decision
         self.enterContext(patch.object(bian_gateway, "route", observe))
         self.g = Gateway(dict(config, bridge=True))
@@ -57,6 +57,7 @@ class Dialogue(manual.Manual):
         await send("机器人状态")
         await until(lambda: self.packets > before)
         self.assertIn("语音连接正常", self.tts[-1]["text"])
+        self.assertEqual(self.g.active.read_until, 0)
         # No listen-start or protocol abort. Acoustic silence interrupts speech only.
         prior = len(self.ops)
         await send("停止播报", None)
@@ -95,12 +96,18 @@ class Dialogue(manual.Manual):
 
 
 if __name__ == "__main__":
+    from acoustic_eval import settings, ctc_options
     parser = arguments()
+    ctc_options(parser)
     args = parser.parse_args()
     if not (args.para and args.wake and args.guard):
         parser.error("need --para --wake --guard")
     try:
-        config = configured(args)
+        if args.ctc_offline or args.ctc_stream:
+            args.mode = "candidate"
+            config = settings(args)
+        else:
+            config = configured(args)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     unittest.main(argv=[sys.argv[0]], defaultTest="Dialogue.exercise")

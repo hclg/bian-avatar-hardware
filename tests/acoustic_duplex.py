@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from acoustic_eval import settings
+from acoustic_eval import settings, ctc_options
 from acoustic_source import Source
 from speech_audio import arguments, samples
 from speech_cases import Case
@@ -195,6 +195,7 @@ class Duplex(manual.Manual):
 
 if __name__ == "__main__":
     parser = arguments()
+    ctc_options(parser)
     parser.add_argument("--vits", type=Path, required=True)
     parser.add_argument("--stale-first", action="store_true")
     parser.add_argument("--manual-pause", action="store_true")

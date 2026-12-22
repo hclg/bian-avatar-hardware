@@ -15,13 +15,19 @@ from bian_acoustic import Monitor, Playback
 import bian_agent
 import bian_apps
 import bian_identity as identity
-from addressee_detector import NAME, command, direct_stop, route
+from addressee_detector import NAME, command, compact, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
 from bian_link import Broker, authenticated, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
 from bian_speech import PendingSpeech
 from bian_providers import Providers, Unavailable
+
+
+def status_question(text):
+    """Only a complete read-only question. This never decides who was addressed."""
+    body = NAME.sub("", compact(text))
+    return bool(re.fullmatch(r"(?:请问|请告诉我|请查询)?(?:机器人|系统|硬件)状态(?:怎么样|如何)?[?？]?", body))
 
 
 class Gateway:
@@ -201,6 +207,14 @@ class Gateway:
                 status=503 if request.path == "/ready" and not ready else 200,
             )
 
+        async def uplink(request):
+            if not self.link.token or not authenticated(request, self.link.token):
+                raise web.HTTPUnauthorized()
+            peer = self.active
+            if not peer or not peer.valid():
+                raise web.HTTPServiceUnavailable()
+            return web.json_response(peer.uplink_summary(), headers={"Cache-Control": "no-store"})
+
         app = web.Application(client_max_size=65536)
         app.router.add_get("/health", health)
         app.router.add_get("/ready", health)
@@ -208,6 +222,7 @@ class Gateway:
             app.router.add_get("/xiaozhi/v1/", self.socket)
             if self.link.token:
                 app.router.add_get("/bian/hub", self.link.connect)
+                app.router.add_get("/bian/uplink", uplink)
         if side != "voice":
             for method in ("GET", "POST"):
                 app.router.add_route(method, "/xiaozhi/ota/", self.ota)
@@ -220,6 +235,7 @@ class Voice:
         self.session = uuid.uuid4().hex
         self.uplink = "unknown"
         self.rx_frames = self.decoded_frames = self.playback_frames = 0
+        self.segments = self.brake_requests = self.brake_acks = 0
         self.control = BoardControl(self)
         self.stops = set()
         self.scans = set()
@@ -327,7 +343,15 @@ class Voice:
     async def sync_hub(self):
         return await self.g.link.call(self.g.alias, "hello")
 
+    def uplink_summary(self):
+        # Volatile counters for this connection only. An ACK is never a physical observation.
+        return dict(uplink=self.uplink, voice_stop_protection=False, received=self.rx_frames,
+                    playback=self.playback_frames, decoded=self.decoded_frames,
+                    skipped=self.rx_frames-self.decoded_frames, segments=self.segments,
+                    voice_brakes=self.brake_requests, board_acks=self.brake_acks)
+
     def emergency(self):
+        self.brake_requests += 1
         # A following abort/listen can cancel narration, never the brake itself.
         self.control.invalidate()
         self.read_until = 0
@@ -341,6 +365,7 @@ class Voice:
         # device-side fencing for already issued commands or delayed packets.
         if self.control.mode:
             if (await self.control.stop())["ok"]:
+                self.brake_acks += 1
                 return "新板已受理撤权，未确认物理静止，请现场检查。", "accepted"
             return "新板撤权未确认，请立即现场停机。", "failed"
         unknown = ("刹车未确认，请立即现场停机。", "failed")
@@ -468,7 +493,9 @@ class Voice:
         pcm = self.codec.decode(unframe(self.version, payload))
         self.decoded_frames += 1
         raw = pcm
-        if self.reference:
+        # After playback a ring of the previous answer is not an aligned mic reference.
+        # Treat a fresh listening turn as near speech, with no speculative subtraction.
+        if self.reference and playback:
             pcm = self.reference.clean(pcm)
         done = segment.push(raw if playback else pcm)
         if self.reference and segment.voice_ms:
@@ -556,6 +583,7 @@ class Voice:
         if monitor:
             monitor.finish(audio)
         if audio:
+            self.segments += 1
             await self.submit(audio=audio, recognition=recognition, monitor=monitor)
         elif recognition:
             recognition.cancel()
@@ -608,14 +636,15 @@ class Voice:
             now = time.monotonic()
             limited = bool(audio and self.g.providers.read_only)
             read_window = limited and now < self.read_until and not self.block_shared
-            follow = (read_window
-                      and text.strip() in ("在吗", "你在吗", "你好", "系统状态", "机器人状态", "硬件状态"))
+            follow = (read_window and not NAME.match(compact(text))
+                      and (text.strip() in ("在吗", "你在吗", "你好") or status_question(text)))
             self.read_until = 0
             choice = route(
                 text,
                 wake=now < self.wake_until or follow,
                 manual=self.manual,
-                age=now - self.last_reply,
+                # In local read-only mode only one bounded follow-up can inherit a call.
+                age=float("inf") if limited else now - self.last_reply,
                 mode=self.g.mode,
                 turn=turn,
                 **evidence,
@@ -666,6 +695,16 @@ class Voice:
                     self.listening = False
                     await self.ws.close()
                 return
+            if limited and self.block_shared and choice.intent == "chat":
+                status = "ignored"
+                return
+            if (limited and choice.intent == "chat" and choice.address == "YES"
+                    and choice.reason == "direct" and status_question(text)):
+                await self.say(self.voice_status(), turn)
+                status = "verified"
+                if not follow:
+                    self.read_until = time.monotonic() + 6
+                return
             if limited and choice.intent == "chat" and command(text) not in (
                 "", "在吗", "在吗？", "你好", "你在吗", "系统状态", "机器人状态", "硬件状态"
             ):
@@ -690,7 +729,7 @@ class Voice:
                 # A synthesis fault must not repeat an action or hide its actual result.
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
-            if limited and status in ("replied", "verified"):
+            if limited and not follow and status in ("replied", "verified"):
                 self.read_until = self.last_reply + 6
         except asyncio.CancelledError:
             status = "cancelled"

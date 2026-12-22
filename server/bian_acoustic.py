@@ -241,6 +241,8 @@ class Monitor:
                 pass  # Keep raw near-end input. Never fall back to muting the mic.
         jobs = [asyncio.create_task(detect("natural", self.natural)),
                 asyncio.create_task(detect("spectral", self.guard.detect))]
+        for key, recognizer in self.model.competitors.items():
+            jobs.append(asyncio.create_task(detect(key, recognizer.detect)))
         if robust:
             jobs.append(asyncio.create_task(detect("residual", lambda x: self.guard.detect(x, True))))
         mute = False

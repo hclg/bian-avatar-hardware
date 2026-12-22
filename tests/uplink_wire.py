@@ -1,6 +1,8 @@
 """Synthetic PCM -> board gate -> host Opus -> board v3 framing -> WS -> RAM ACK."""
 import asyncio
 import json
+import os
+import secrets
 from pathlib import Path
 import struct
 import subprocess
@@ -9,7 +11,7 @@ import time
 
 from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
-from acoustic_eval import settings
+from acoustic_eval import settings, ctc_options
 from speech_audio import arguments, samples
 from speech_cases import Case
 from bian_gateway import Gateway
@@ -63,7 +65,8 @@ async def one(tmp, client, gateway, mode, pcm):
         try:
             board.stdin.write((hello["session_id"]+"\n").encode())
             assert await board.stdout.readline() == b"ready\n"
-            await ws.send_json(dict(type="listen", state="start", mode="auto"))
+            if mode != "inactive":
+                await ws.send_json(dict(type="listen", state="start", mode="auto"))
             start = time.monotonic()
             for data in packets:
                 await ws.send_bytes(data)
@@ -87,21 +90,33 @@ async def one(tmp, client, gateway, mode, pcm):
                 assert body["type"] == "manual" and body["op"] == "stop"
                 requests += 1
                 row["request_ms"] = round((time.monotonic()-start)*1000)
-                if mode == "lost_ack":
-                    continue
                 board.stdin.write(f"{body['seq']} {body['fence']} stop -\n".encode())
                 ok, fence, left, right, pulses = map(int, (await board.stdout.readline()).split())
                 assert ok and not (left or right or pulses)
+                if mode == "lost_ack":
+                    continue
                 await ws.send_json(dict(type="manual_ack", session_id=hello["session_id"],
                                         seq=body["seq"], fence=fence, left=left, right=right, ok=True))
         finally:
             board.stdin.close()
             await board.wait()
         phases = [e["phase"] for e in peer.control.events if e.get("op") == "stop"]
-        row.update(mode=mode, received=peer.rx_frames, decoded=peer.decoded_frames,
-                   requests=requests, phases=phases)
+        async with client.get("/bian/uplink") as response:
+            assert response.status == 401
+        auth = {"Authorization": "Bearer " + gateway.link.token}
+        async with client.get("/bian/uplink", headers=auth) as response:
+            assert response.headers["Cache-Control"] == "no-store"
+            counters = await response.json()
+            assert counters["voice_brakes"] == requests
+            assert counters["board_acks"] == (mode == "live")
+            assert not counters["voice_stop_protection"]
+        row.update(counters, mode=mode, requests=requests, phases=phases)
         print(json.dumps(row), flush=True)
-        assert row["sent"] == row["received"] == row["decoded"]
+        assert row["sent"] == row["received"]
+        if mode == "inactive":
+            assert not requests and row["sent"] == row["skipped"] > 0
+            return
+        assert row["received"] == row["decoded"]
         if mode in ("live", "lost_ack"):
             assert row["sent"] and requests == 1
             assert phases == (["timeout"] if mode == "lost_ack" else ["confirmed"])
@@ -119,12 +134,13 @@ async def exercise(args, tmp):
     args.mode = "candidate"
     cfg = settings(args)
     compile_fixture(tmp, Path(cfg["libopus"]), args.opus_include)
-    gateway = Gateway(cfg)
+    os.environ["BIAN_LINK_TOKEN"] = secrets.token_hex(32)
+    gateway = Gateway(dict(cfg, bridge=True))
     stop = await samples(gateway.providers, Case("急停", ""), "wire", 0)
     other = await samples(gateway.providers, Case("天气真好", ""), "wire", 1)
     async with TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client:
         for mode in ("playback", "muted", "offline", "no_input", "racing", "failed_send",
-                     "aside", "live", "lost_ack"):
+                     "inactive", "aside", "live", "lost_ack"):
             async with asyncio.timeout(15):
                 await one(tmp, client, gateway, mode, other if mode == "aside" else stop)
 
@@ -133,6 +149,7 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("assertions required")
     parser = arguments()
+    ctc_options(parser)
     parser.add_argument("--opus-include", type=Path, required=True)
     with tempfile.TemporaryDirectory() as tmp:
         asyncio.run(exercise(parser.parse_args(), Path(tmp)))

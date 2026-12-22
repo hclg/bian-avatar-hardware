@@ -40,7 +40,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause"}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -53,6 +53,9 @@ class Paraformer:
                 raise ValueError("version mismatch, use runtime/requirements-speech.lock")
         except ImportError as exc:
             raise ValueError("install runtime/requirements-speech.lock offline") from exc
+        if set(CTC_FILES).intersection(cfg) and cfg.get("acoustic_v2") is not True:
+            raise ValueError("CTC requires acoustic_v2")
+        self.competitors = {k: ChineseCTC(k, cfg[k]) for k in CTC_FILES if k in cfg}
         self.online = None
         if type(cfg.get("acoustic_v2", False)) is not bool:
             raise ValueError("acoustic_v2 must be boolean")
@@ -247,3 +250,71 @@ class Guard:
         if best < .18 and other - best > .025 and label != "reject":
             return label
         return None
+
+
+CTC_FILES = {
+    "ctc_stream": "68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a",
+    "ctc_offline": "32e5f17cc9a77d480f8d94bda97b7cc7a40965b6651b35385813f561a74129c8",
+}
+
+
+class ChineseCTC:
+    """Independent unrestricted Chinese recognition, no phrase grammar or hotword bias."""
+    def __init__(self, key, path):
+        root = checked(path, {"model.int8.onnx": CTC_FILES[key],
+                              "tokens.txt": "6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd"})
+        import sherpa_onnx as so
+        self.lock = threading.Lock()
+        self.online = key == "ctc_stream"
+        factory = (so.OnlineRecognizer.from_zipformer2_ctc if self.online
+                   else so.OfflineRecognizer.from_zipformer_ctc)
+        self.engine = factory(model=str(root/"model.int8.onnx"), tokens=str(root/"tokens.txt"),
+                              num_threads=1, provider="cpu", decoding_method="greedy_search")
+
+    @staticmethod
+    def edges(x):
+        """Remove only the leading/trailing floor on the offline CTC copy.
+        Keep interior pauses and a 20 ms margin. Never test a detached suffix.
+        """
+        import numpy as np
+        frames = x[:len(x)//160*160].reshape(-1, 160)
+        active = np.flatnonzero(np.sqrt((frames*frames).mean(axis=1)) > .002)
+        if not len(active):
+            return x[:0]
+        return x[max(0, active[0]-2)*160:(active[-1]+3)*160]
+
+    def decode(self, pcm, *, trim=True):
+        import numpy as np
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+        if not self.online and trim:
+            x = self.edges(x)
+        if len(x) < 1600 or not self.lock.acquire(blocking=False):
+            return ""
+        try:
+            stream = self.engine.create_stream()
+            if self.online:
+                for i in range(0, len(x), 960):
+                    stream.accept_waveform(16000, x[i:i+960])
+                    while self.engine.is_ready(stream):
+                        self.engine.decode_stream(stream)
+                stream.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
+                stream.input_finished()
+                while self.engine.is_ready(stream):
+                    self.engine.decode_stream(stream)
+                return self.engine.get_result(stream).strip()
+            stream.accept_waveform(16000, x)
+            self.engine.decode_stream(stream)
+            return stream.result.text.strip()
+        finally:
+            self.lock.release()
+
+    @staticmethod
+    def cue(value):
+        from addressee_detector import command
+        # CTC is never an alternate text input or grant. Reject a single syllable.
+        return "stop" if len(command(value)) > 1 and direct_stop(value) else None
+
+    def detect(self, pcm):
+        if not pcm or len(pcm) > 96000:
+            return None
+        return self.cue(self.decode(pcm))

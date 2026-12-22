@@ -82,6 +82,9 @@ def exercise(args, temp):
         if with_speech:
             python = install / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             subprocess.run([python, "-I", "-c", "import numpy,sherpa_onnx"], env=env, check=True)
+            subprocess.run([python, "-B", "-c",
+                            "from uplink_cases import HELD, SPEAKERS; assert len(HELD)*len(SPEAKERS)==84"],
+                           cwd=install / "tests", env=env, check=True)
             subprocess.run([python, "-B", "tests/acoustic_eval.py", "--help"],
                            cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)

@@ -14,6 +14,10 @@ stop_guard = true
 # acoustic_v2 = true
 # Optional one-shot check while a manual listen is still open. Requires acoustic_v2.
 # manual_pause = true
+# Optional independent full-utterance brake detector. Requires acoustic_v2.
+# ctc_offline = "/opt/bian/experimental/ctc-offline"
+# Comparison only, streaming architecture evaluated on the completed segment.
+# ctc_stream = "/opt/bian/experimental/ctc-stream"
 
 [tts]
 engine = "espeak-ng"

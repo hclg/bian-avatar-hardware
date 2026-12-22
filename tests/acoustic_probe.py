@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from acoustic_eval import settings
+from acoustic_eval import settings, ctc_options
 from acoustic_cases import DEV, DEV_IDS, TEST, TEST_IDS
 from acoustic_source import Source
 from speech_audio import arguments, describe, samples
@@ -35,6 +35,10 @@ def stages(recognizer, guard, pcm, chunks, manual):
     result.update(primary=direct_stop(recognizer.decode(x)),
                   natural=any(direct_stop(recognizer.decode(x, 1., pad)) for pad in (0, 1280)),
                   spectral=guard.detect(rx) == "stop")
+    for key, engine in recognizer.competitors.items():
+        result[key] = engine.detect(rx) == "stop"
+        result[key+"_full"] = engine.cue(engine.decode(rx, trim=False)) == "stop"
+        result[key+"_pcm"] = engine.cue(engine.decode(pcm, trim=False)) == "stop"
     # Separate full-segment pinyin diagnostic. The live stream has a different
     # boundary and cannot take credit for these offline, padded predictions.
     engine = recognizer.online
@@ -91,6 +95,19 @@ async def probe(args):
                     digest.update(bytes.fromhex(audio[key]))
                 result = stages(engines.recognizer, engines.guard, pcm,
                                 [codec.decode(p) for p in packets], sample.manual)
+                # Check whether encoder history changes the primary outcome, without
+                # disturbing the shared encoder or the digest for the reference cohort.
+                if engines.recognizer.competitors:
+                    fresh = Codec(cfg["libopus"], 60, device=True)
+                    receiver = Codec(cfg["libopus"], 60)
+                    try:
+                        import numpy as np
+                        raw = b"".join(receiver.decode(p) for p in fresh.encode(pcm))
+                        x = np.frombuffer(raw, dtype="<i2").astype(np.float32)/32768
+                        result["reset"] = direct_stop(engines.recognizer.decode(x))
+                    finally:
+                        fresh.close()
+                        receiver.close()
                 brake = sample.goal == "brake"
                 counts["brake" if brake else "other"].update(n=1, **result)
                 if brake or any(result.values()):
@@ -105,6 +122,7 @@ async def probe(args):
 
 if __name__ == "__main__":
     parser = arguments()
+    ctc_options(parser)
     parser.add_argument("--phase", required=True, choices=("regression", "development", "blind"))
     parser.add_argument("--vits", type=Path)
     try:

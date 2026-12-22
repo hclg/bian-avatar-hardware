@@ -103,7 +103,8 @@ class Providers:
             if asr.get("stop_guard"):
                 self.guard = Guard(cfg["tts"], enhanced=self.recognizer.online is not None)
         else:
-            if "stop_guard" in asr or "wake_model" in asr or "acoustic_v2" in asr or "manual_pause" in asr:
+            if set(asr).intersection({"stop_guard", "wake_model", "acoustic_v2", "manual_pause",
+                                       "ctc_offline", "ctc_stream"}):
                 raise ValueError("acoustic cues require read-only local ASR")
             self.recognizer = Vosk(asr) if asr.get("engine") == "vosk" else None
         self.timeout = float(cfg.get("timeout", 10))

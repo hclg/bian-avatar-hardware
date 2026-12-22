@@ -38,7 +38,18 @@ def settings(args):
         cfg["asr"]["stop_guard"] = True
     if args.mode == "candidate":
         cfg["asr"]["acoustic_v2"] = True
+    for key in ("ctc_offline", "ctc_stream"):
+        path = getattr(args, key, None)
+        if path:
+            if args.mode != "candidate":
+                raise ValueError("CTC requires candidate mode")
+            cfg["asr"][key] = str(path)
     return cfg
+
+
+def ctc_options(parser):
+    parser.add_argument("--ctc-offline", type=Path)
+    parser.add_argument("--ctc-stream", type=Path)
 
 
 async def connect(client, gateway, manual=None):
@@ -59,6 +70,14 @@ async def observe(ws, gateway, device, phrase, frames):
     peer = gateway.active
     emergency, call = peer.emergency, gateway.link.call
 
+    unpack = peer.codec.decode
+    row["decoded"] = 0
+
+    def decode(packet):
+        pcm = unpack(packet)
+        row["decoded"] += 1
+        return pcm
+
     def decision(value, **evidence):
         result = route(value, **evidence)
         row.update(exact=compact(phrase.text) == compact(value),
@@ -75,7 +94,8 @@ async def observe(ws, gateway, device, phrase, frames):
             row["effects"] += 1
         return await call(device, op, **fields)
 
-    with (patch.object(bian_gateway, "route", decision),
+    with (patch.object(peer.codec, "decode", decode),
+          patch.object(bian_gateway, "route", decision),
           patch.object(gateway.meter, "write", events.append),
           patch.object(peer, "emergency", brake), patch.object(gateway.link, "call", broker)):
         await ws.send_json(dict(type="listen", state="start", mode="manual" if phrase.manual else "auto"))
@@ -115,6 +135,7 @@ async def observe(ws, gateway, device, phrase, frames):
         row.update(status=events[0]["status"] if events else "no_segment")
         if events:
             row["asr_ms"] = sum(a["ms"] for a in events[0]["attempts"].values() if a["stage"] == "asr")
+    row["uplink"] = row["decoded"] == len(frames) > 0
     score(row, phrase)
     return row
 
@@ -131,6 +152,9 @@ def report(rows):
     for key in ("exact", "raw_address_ok", "ok", "effective", "miss", "false_stop",
                 "false_reply", "effects", "stops", "expected_stop", "quiet"):
         out[key] = sum(int(r[key]) for r in rows)
+    for key in ("segment", "reply_expected", "missing_reply", "wrong_reply", "uplink", "decoded"):
+        if rows and all(key in r for r in rows):
+            out[key] = sum(int(r[key]) for r in rows)
     for key in ("asr_ms", "first_ms", "stop_ms"):
         out[key] = distribution(r[key] for r in rows if key in r)
     out["paths"] = dict(Counter(r["path"] for r in rows if r["stops"]))
@@ -151,9 +175,12 @@ async def evaluate(args):
             raise ValueError("need --vits")
         source = Source(args.vits)
         ids, phrases = (DEV_IDS, DEV) if args.phase == "development" else (TEST_IDS, TEST)
+        if args.phase == "held":
+            from uplink_cases import SPEAKERS, HELD
+            ids, phrases = SPEAKERS, HELD
         groups = {str(sid): phrases for sid in ids}
     result = dict(mode=args.mode, phase=args.phase, ready_s=round(time.monotonic()-init, 2),
-                  groups={}, faults={}, cloud_limit=gateway.providers.budget.limit)
+                  groups={}, faults={}, ctc=sorted(k for k in cfg.get("asr", {}) if k.startswith("ctc_")), cloud_limit=gateway.providers.budget.limit)
     digest = hashlib.sha256()
     rows = []
     started = time.monotonic()
@@ -187,11 +214,18 @@ async def evaluate(args):
                         digest.update(bytes.fromhex(audio[k]))
                     if row["effects"] or row["stops"] > 1:
                         raise RuntimeError("unexpected effect or duplicate brake")
+                    row["goal"] = phrase.goal
+                    row["segment"] = row["status"] != "no_segment"
+                    row["reply_expected"] = phrase.goal in {"greeting", "status", "deny", "interrupt"}
+                    row["missing_reply"] = row["reply_expected"] and not row["packets"]
+                    row["wrong_reply"] = row["reply_expected"] and bool(row["packets"]) and not row["ok"]
                     row["path"] = gateway.active.last_brake_source or "legacy"
                     row.update(expected_stop=phrase.goal == "brake", quiet=phrase.goal in ("ignore", "silence"))
                     # Only fixed synthetic IDs and outcome classes leave this process.
                     failed = [k for k in ("exact", "raw_address_ok", "ok", "effective") if not row[k]]
                     failed += [k for k in ("miss", "false_stop", "false_reply") if row[k]]
+                    if row.get("uplink") is False:
+                        failed.append("uplink")
                     if failed:
                         result["faults"][f"{name}/{i+1}"] = failed
                     row.pop("transcript", None)
@@ -202,6 +236,8 @@ async def evaluate(args):
                 device.close()
             rows.extend(batch)
             result["groups"][name] = report(batch)
+    result["intents"] = {goal: report([r for r in rows if r["goal"] == goal])
+                         for goal in sorted({r["goal"] for r in rows})}
     result.update(total=report(rows), inputs=digest.hexdigest(),
                   cpu_s=round(time.process_time()-cpu, 2), input_synthesis_cpu_s=round(synth, 2),
                   wall_s=round(time.monotonic()-started, 2))
@@ -217,7 +253,8 @@ async def evaluate(args):
 
 if __name__ == "__main__":
     parser = arguments()
-    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind"))
+    ctc_options(parser)
+    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind", "held"))
     parser.add_argument("--mode", required=True, choices=("vosk", "general", "legacy", "candidate"))
     parser.add_argument("--vits", type=Path)
     options = parser.parse_args()
