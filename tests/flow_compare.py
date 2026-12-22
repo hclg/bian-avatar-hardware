@@ -49,6 +49,10 @@ def flows(file):
     results = []
     for stream,(sid,i,items) in zip(records,truth,strict=True):
         rows = stream["rows"]
+        if any("barge_frames" in r for r in rows) and (
+                sum(r["barge_frames"]+r["listening_frames"] for r in rows)!=stream["received"]
+                or sum(r["playback_frames"] for r in rows)!=stream["during_tts"]):
+            raise ValueError("incomplete ingress trace")
         if (not stream["confirmed"] or stream["frames"]!=stream["decoded"]
                 or stream["frames"]!=stream["received"] or stream["acks"]!=sum(r["stops"] for r in rows)):
             raise ValueError("missing frames or acknowledgments")
@@ -107,8 +111,11 @@ def totals(version,group,rows,sid="all"):
 def compare(args):
     reference = read(args.float_log)
     scores, trace = [],[]
-    for version,(native,flow) in (("base",args.before),("candidate",args.after)):
-        data = isolated(native,reference)
+    runs = [("base",args.before),("candidate",args.after)]
+    if args.repeat:
+        runs.append(("separate",(None,args.repeat)))
+    for version,(native,flow) in runs:
+        data = isolated(native,reference) if native else {}
         data["flow"] = flows(flow)
         for key,rows in data.items():
             scores.append(totals(version,key,rows))
@@ -120,8 +127,12 @@ def compare(args):
                     raise ValueError("chunk-dependent candidate trace")
                 item = dict(version=version, group=key)
                 item.update({k:row.get(k) for k in ("sid","flow","index","goal","family","events","status",
-                       "stops","effects","reads","miss","false_stop","false_reply","named","named_hit",
+                       "address","intent","stops","effects","reads","miss","false_stop","false_reply",
+                       "named","named_hit","path","listening_frames","barge_frames","playback_frames","max_late_ms",
                        "exact","raw_address_ok","ok","effective","stop_ms","first_ms","verdict","fp")})
+                item["reason"] = row.get("trace",{}).get("reason")
+                item["views_ms"] = "|".join(h[0]+"/"+"/".join(map(str,h[1])) if h else "_"
+                                           for h in row.get("hits",()))
                 # Candidate vocabulary events only. No raw source text or model transcripts.
                 for k in ("before","ref","short_tail","padded","lead","fp_ref"):
                     item[k] = "|".join(row.get(k,()))
@@ -135,6 +146,7 @@ def compare(args):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--repeat",type=Path,help="additional uninterrupted run, never replaces the first")
     for flag in ("before","after"):
         parser.add_argument("--"+flag,nargs=2,type=Path,required=True,metavar=("NATIVE","FLOW"))
     for flag in ("float-log","summary","trace"):

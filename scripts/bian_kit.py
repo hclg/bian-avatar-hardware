@@ -263,7 +263,7 @@ def build(args):
         "scripts/local_llm.py",
         "tests/inference_offline.py", "tests/condition_eval.py", "tests/factor_cases.py",
         "tests/acoustic_cases.py", "tests/detection_cases.py", "docs/DETECTION.md", "docs/FACTORS.md", "docs/factor-summary.csv", "docs/factor-trace.csv",
-        "docs/SHORT.md", "docs/STREAM.md",
+        "docs/SHORT.md", "docs/STREAM.md", "docs/stream-summary.csv", "docs/stream-trace.csv",
         "docs/short-scores.csv",
         "docs/short-faults.csv",
         "docs/NAMES.md",

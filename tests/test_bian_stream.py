@@ -83,6 +83,27 @@ class Streaming(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(budget.reserve())
             self.assertFalse(path.exists())
 
+    def test_independent_quota_clients_share_a_durable_ceiling(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from bian_limits import DailyLimit
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"requests.sqlite"
+            cfg = dict(cloud_calls_per_day=3,budget_database=path)
+            clients = [DailyLimit(cfg) for _ in range(12)]
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                count = sum(pool.map(lambda client: client.reserve(), clients))
+            # Busy storage may deny an attempt. It cannot grant a fourth call.
+            self.assertGreater(count,0)
+            self.assertLessEqual(count,3)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT sum(calls) FROM usage_days").fetchone(),(count,))
+            self.assertEqual(count+sum(DailyLimit(cfg).reserve() for _ in range(4)),3)
+            self.assertFalse(DailyLimit(cfg).reserve())
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE usage_days SET calls=-1")
+            self.assertFalse(DailyLimit(cfg).reserve())
+
     async def test_fallback_shares_last_credit_on_timeout(self):
         with tempfile.TemporaryDirectory() as tmp:
             cloud = dict(url="https://unused.invalid",model="fixture",cloud=True)
