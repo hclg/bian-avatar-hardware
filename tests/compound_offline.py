@@ -189,6 +189,12 @@ async def run(root, opus, provider=None):
             match = raw[count:] == [dict(condition=literal,field=field)] if provider else None
             row = agent.recent()
             result = dict(index=index,scenario=scenario,proposed=match,validated=False,correct=False)
+            if match is False and len(raw) == count+1 and isinstance(raw[-1], dict):
+                span = raw[-1].get("condition")
+                result["different_field"] = raw[-1].get("field") != field
+                result["different_span"] = span != literal
+                result["percent_only"] = (isinstance(span,str) and span != literal
+                                          and span.replace("％","%") == literal.replace("％","%"))
             rows.append(result)
             if not row or row["state"] != "pending":
                 result["clarified"] = bool(reply and "待确认" not in reply)

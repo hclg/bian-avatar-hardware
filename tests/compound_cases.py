@@ -41,3 +41,24 @@ DENY = (
 UNKNOWN = ("missing", "stale", "conflict", "different_time")
 # After a clarification submit a fresh task, cancel it and correct it with a new task.
 CORRECTION = (0, 5)
+
+# Independent full expressions, frozen after v1 diagnosis and before v2.
+# Do not count these as new speakers, or merge with the first batch.
+HOLDOUT = (
+    ("若电量不超过百分之四十九并且音量小于81时核对饮品", "电量不超过百分之四十九并且音量小于81",
+     "battery<=49", "volume<81", "all", "饮品", 49, 80, True, True),
+    ("当同时满足电量不低于6和音量大于百分之四十二时检查称呼", "电量不低于6和音量大于百分之四十二",
+     "battery>=6", "volume>42", "all", "称呼", 6, 42, True, False),
+    ("如果音量高于31且电池电量至多八十则核对我的音乐偏好", "音量高于31且电池电量至多八十",
+     "volume>31", "battery<=80", "all", "音乐", 80, 31, False, True),
+    ("若同时满足电池电量超过50％和音量不大于十八才查颜色", "电池电量超过50％和音量不大于十八",
+     "battery>50", "volume<=18", "all", "颜色", 50, 19, False, False),
+    ("如果音量不少于8%或电量至少为66％就检查是否已保存饮品", "音量不少于8%或电量至少为66％",
+     "volume>=8", "battery>=66", "any", "饮品", 66, 8, True, True),
+    ("当电量小于百分之五十六或者音量低于10时查询颜色", "电量小于百分之五十六或者音量低于10",
+     "battery<56", "volume<10", "any", "颜色", 55, 10, True, False),
+    ("若音量不足百分之九或电池电量不低于六十一才核对称呼", "音量不足百分之九或电池电量不低于六十一",
+     "volume<9", "battery>=61", "any", "称呼", 61, 9, False, True),
+    ("若电量大于百分之八十七或者音量超过75%则检查是否保留了音乐", "电量大于百分之八十七或者音量超过75%",
+     "battery>87", "volume>75", "any", "音乐", 87, 75, False, False),
+)
