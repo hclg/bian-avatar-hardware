@@ -1,0 +1,81 @@
+"""Offline host regression on a clean checkout. No installed credentials or live services."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def exercise(args, temp):
+    home = temp / "home"
+    home.mkdir()
+    env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "PATH", "DOTNET_ROOT")
+           if key in os.environ}
+    env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=str(temp), TMP=str(temp),
+               TEMP=str(temp), DOTNET_CLI_HOME=str(home), DOTNET_CLI_TELEMETRY_OPTOUT="1",
+               DOTNET_NOLOGO="1", NUGET_PACKAGES=str(temp / "packages"),
+               BIAN_TEST_OPUS=str(args.opus.resolve(strict=True)),
+               HTTP_PROXY="http://127.0.0.1:9", HTTPS_PROXY="http://127.0.0.1:9",
+               NO_PROXY="localhost,127.0.0.1,::1")
+
+    def run(*command, expected=0):
+        result = subprocess.run([sys.executable, "-I", "-B", *command], env=env, cwd=ROOT)
+        if result.returncode != expected:
+            raise RuntimeError(f"unexpected exit {result.returncode} for {command[0]}")
+
+    def suite(pattern):
+        run("-W", "error", "-m", "unittest", "discover", "-s", "tests", "-p", pattern)
+
+    def standalone(name):
+        run("-c", "import sys,runpy;sys.path.insert(0,'tests');"
+            "runpy.run_path(sys.argv.pop(1),run_name='__main__')", "tests/" + name)
+
+    # -I removes script paths. Re-add only the repository script directory.
+    runner = ("-c", "import sys,runpy;sys.path.insert(0,'scripts');"
+              "runpy.run_path(sys.argv.pop(1),run_name='__main__')")
+    kit = (*runner, "scripts/bian_kit.py")
+    run(*runner, "scripts/check_bian_runtime.py")
+    suite("test_bian*.py")
+    standalone("test_bian_address.py")
+    standalone("desktop_stop.py")
+    standalone("desktop_manual.py")
+    run(*runner, "scripts/bian_build.py", "desktop", "--source", args.feed.resolve(),
+        "--output", temp / "wpf")
+    if (temp / "wpf/Bian_Desktop_V4.exe").read_bytes()[:2] != b"MZ":
+        raise ValueError("missing desktop output")
+    for role in ("gateway", "hub"):
+        media = temp / role
+        install = temp / (role + "-installed")
+        extra = ("--nuget", args.feed.resolve()) if role == "hub" else ()
+        run(*kit, "prepare", media, "--role", role, "--target", "host", "--wheels",
+            args.wheels.resolve(), *extra)
+        digest = hashlib.sha256((media / "manifest.json").read_bytes()).hexdigest()
+        run(*kit, "verify", media, "--digest", digest)
+        module = media / "server/bian_identity.py"
+        saved = module.read_bytes()
+        module.unlink()
+        run(*kit, "install", media, install, "--digest", digest, expected=1)
+        if install.exists():
+            raise ValueError("missing module was staged")
+        module.write_bytes(saved)
+        run(*kit, "install", media, install, "--digest", digest)
+        env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
+    suite("test_bian_process.py")
+    print("PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    for name in ("wheels", "feed", "opus"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    options = parser.parse_args()
+    if sys.version_info[:2] != (3,12) or not shutil.which("dotnet"):
+        parser.error("need Python 3.12 with locked runtime packages and a pinned dotnet SDK")
+    with tempfile.TemporaryDirectory() as folder:
+        exercise(options, Path(folder))

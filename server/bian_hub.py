@@ -39,9 +39,10 @@ class Hub:
                 raise ValueError("bridge requires wss or loopback")
             if token == link_token:
                 raise ValueError("use separate credentials")
-        if config.get("agent") is True:
+        if "profile" in config or config.get("agent") is True:
             if not re.fullmatch("[a-z0-9_-]{1,40}",config.get("profile","")):
                 raise ValueError("set an opaque profile for local tasks")
+        if config.get("agent") is True:
             bian_agent.Mirror(config)
         return token, address, link_token
 
@@ -55,7 +56,7 @@ class Hub:
         self.seen = {}
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
-        self.session = Session(config["database"], autowatch=False)
+        self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
 

@@ -4,12 +4,12 @@
 
 | 范围 | 本仓交付和模拟证据 | 仍须验证或开发 |
 |---|---|---|
-| 急停 | 用真实无界面 DesktopClient、Hub 和网关复现旧授权问题。新路径拒绝所有自动运动，先走旧车直达刹车，区分无回应、软件反馈、PWM 关闭与物理静止 | 现场全过程时延、独立断电、制动距离。新板无旧 HTTP 控制台。设备侧可撤销的运动租约和手控迁移未放行 |
+| 急停 | 用真实无界面 DesktopClient、Hub 和网关复现旧授权问题。新路径拒绝所有自动运动，先走旧车直达刹车，区分无回应、软件反馈、PWM 关闭与物理静止 | 现场全过程时延、独立断电、制动距离。新板无旧 HTTP 控制台。[单步租约与手控](MANUAL.md)仅写模拟执行器。实物驱动未实现或放行 |
 | 软件独立 | 运行模块检查、Python 离线安装、干净 NuGet 目录 WPF 交叉发布、进程间配对与解绑、缺依赖和重放负例 | 自有云 TLS、真实 Windows 登录与 UI、备份切回、真实旧车令牌和协议兼容 |
 | 语音和成本 | 286 条合成寻址对照、真实 Opus 编解码、合成音和模型替身、用量归因与云请求日限额 | 在获准环境导入权重和引擎，测实际中文识别、打断、首音、每小时误唤醒、漏唤醒、有效任务费用。未做真实声学消回声、声纹认证或费用实测 |
 | 固件 | IDF 6.1、指定板和分区、带哈希的组件，默认与模拟引脚编译。临时签名及损坏拒绝、NVS 生成、试启动策略模拟 | 新旧车分开验证，签署、离线灌装、证书、时间同步、屏幕与按键、功放、失联、实际切槽回滚与救援。未附唤醒模型、提示音及商业分发授权 |
-| 任务 | 有限计划、桌面单次确认、应用只读重试、SQLite 更正删除、构建与本机定时提醒、可关闭的 Hindsight 对照 | 真实进程结果、各用户隔离、Hindsight 实例与删除回执、备份生命周期。无开放式规划、通用远控或任意脚本 |
-| 保护 | MPU-6050、常闭触点和 PCNT 可选。主机注入失测和冲突，仿真只做对比 | 安装姿态、机械参数、实际传感器型号与接线、实物闭环、测距驱动选择和安全放行。主动平衡不进固件 |
+| 任务 | [本机模型条件计划](LOCAL_TASKS.md)、桌面单次确认、应用只读重试、SQLite 更正删除、构建与本机定时提醒、可关闭的 Hindsight 对照 | 真实进程结果、各用户隔离、Hindsight 实例与删除回执、备份生命周期。无开放式规划、通用远控或任意脚本 |
+| 保护 | 可选 VL53L0X API 适配、MPU-6050、常闭触点和 PCNT。主机注入失测和冲突，模拟互锁 | 安装姿态、机械参数、实际传感器型号与接线、实物闭环、测距驱动选择和安全放行。主动平衡不进固件 |
 
 ## 按顺序重验
 
@@ -23,10 +23,31 @@ export BIAN_TEST_OPUS="$OPUS_LIBRARY"
 .venv/bin/python -W error -m unittest discover -s tests -p 'test_bian*.py'
 .venv/bin/python tests/test_bian_address.py
 .venv/bin/python tests/desktop_stop.py
+.venv/bin/python tests/desktop_manual.py
 .venv/bin/python scripts/bian_build.py desktop --source "$FEED"
 ```
 
-再依 [分端安装](OPERATIONS.md) 分别 prepare、verify、install 到两个空目录。将 BIAN_TEST_GATEWAY_PACKAGE 和 BIAN_TEST_HUB_PACKAGE 指向**已安装的可信目录**，重跑 `test_bian_process.py` 的 unittest discover。测试从两份包各自的 Python 运行入口，工作目录为临时空目录，注入一次性身份，连接回环假车，核对发现、配对、语音文本提议、桌面确认、本机记忆、解绑和拒绝移动。用例结束终止全部子进程。该用例不验证真实语音质量。另按 [正式板离线构建](../rover/UPSTREAM.md) 在独立 SDK 环境运行 `scripts/build_rover.py` 及 `tests/rover_release.py`，严禁使用开发镜像切换实车。
+也可在准备好上述 venv 后用以下命令代替逐项回归。脚本使用临时 HOME、NuGet 缓存和空白安装目录，子进程不继承生产令牌。Python 与 .NET 只使用本地依赖。WPF 检查单文件 PE 输出。两次缺模块负例应在安装目录出现前失败，恢复原件后要能安装。固件另用独立 IDF 环境。要证明断 WAN 还需现场网络隔离。
+
+```sh
+.venv/bin/python tests/verify_delivery.py --wheels "$WHEELS" --feed "$FEED" --opus "$OPUS_LIBRARY"
+# 换到已备料的 IDF 环境，分别使用不存在的输出目录
+python tests/rover_stock.py "$BIAN_IDF_COMPONENTS"
+python scripts/build_rover.py --output dist/rover
+python tests/rover_release.py dist/rover/bian.bin
+python scripts/build_rover.py --simulation --output dist/rover-sim
+```
+
+若只复核安装，依 [分端安装](OPERATIONS.md) 分别 prepare、verify、install 到两个空目录。将 BIAN_TEST_GATEWAY_PACKAGE 和 BIAN_TEST_HUB_PACKAGE 指向**已安装的可信目录**，重跑 `test_bian_process.py` 的 unittest discover。测试从两份包各自的 Python 运行入口，工作目录为临时空目录，注入一次性身份，连接回环假车，核对发现、配对、语音文本提议、桌面确认、本机记忆、解绑和拒绝移动。用例结束终止全部子进程。该用例不验证真实语音质量。另按 [正式板离线构建](../rover/UPSTREAM.md) 在独立 SDK 环境运行 `scripts/build_rover.py` 及 `tests/rover_release.py`，严禁使用开发镜像切换实车。
+
+## 现场交接清单
+
+仅需提供以下非敏感资料，凭据、生产地址和私人记录留在获准环境。
+
+1. 原车和备用板各自的板号、固件标识、分区与恢复办法、驱动型号和输入真值表、硬断电或使能方式、线束与供电图。注明实测接线、复用冲突和左右方向。不要用旧图替代。
+2. 测距、IMU、防坠与编码器具体型号、供电电平、总线隔离、位置和轴向、分辨率。另列轮径、轮距、传动比、质量与重心、制动距离和最坏采样时延。未知项不得默认填值。
+3. 获准后先按 [无动力台架](BENCH_GUARDS.md) 分项核验，再单独评审驱动接入、独立失能保护与限速；不装到原车。云和 Windows 分别核验主备 TLS、时钟、身份撤销、配对、静默模式、断连、重启、旧版回退和登录用户隔离。单独跑 [签名与救援](../rover/UPSTREAM.md) 的错包、切槽中断、拒绝失效凭据，原车保留可用手控。
+4. 在有权使用的目标机器载入 [中文资源](LOCAL_VOICE.md)，用合成音起步，获准后才采集真实噪声和唤醒统计。测设备端首音、打断、误唤醒、漏答、云账单、观察到的应用结果、长期稳定性和删除回执。任何未知结果单列。此次没有接触目标机器或第三方推理服务。
 
 ## 发布门槛与回退
 

@@ -174,7 +174,7 @@ class Planner:
         if tool == "remembered":
             return self.a.fact(arg) is not None
         if tool == "passed":
-            row = self.db.execute("SELECT status FROM builds WHERE kind=? ORDER BY rowid DESC LIMIT 1",
+            row = self.db.execute(f"SELECT status FROM {self.a.hub.session.builds} WHERE kind=? ORDER BY rowid DESC LIMIT 1",
                                   (arg,)).fetchone()
             if row and row[0] in ("passed", "failed"):
                 return row[0] == "passed"

@@ -45,6 +45,23 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         detail = await h.desktop("查看任务")
         return await h.desktop("确认任务" + detail.split("确认任务")[1][:6])
 
+    async def test_profile_cannot_inherit_pair_alias_or_build_results(self):
+        hub = self.hub()
+        session = hub.session
+        session.update(dict(op="alias", value="甲"))
+        session.bridge(dict(op="hello", device="abcd12345678"))
+        session.update(dict(op="pair", value="abcd12345678"))
+        session.build(dict(op="begin", id="a"*32, kind="desktop"))
+        session.build(dict(op="end", id="a"*32, code=0))
+        other = self.hub(profile="two")
+        self.assertFalse(other.session.prefs["alias"])
+        self.assertFalse(other.session.prefs["paired"])
+        self.assertFalse(other.session.state()["tasks"])
+        self.assertIsNone(await other.agent.planner.observe("passed", "desktop"))
+        reboot = self.hub()
+        self.assertEqual(reboot.session.prefs["alias"], "甲")
+        self.assertTrue(await reboot.agent.planner.observe("passed", "desktop"))
+
     async def test_restart_scope_correction_delete_and_ttl(self):
         h = self.hub()
         self.assertIn("保存", await self.approve(h, "记住我的饮品是茶并核对"))
@@ -125,6 +142,23 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         block.set()
         self.assertIn("无法撤回", await job)
         self.assertEqual(h.agent.recent()["state"], "cancelled")
+
+    async def test_shadow_mismatch_and_unavailable_never_change_local_facts(self):
+        from unittest.mock import AsyncMock
+        h = self.hub(hindsight="http://127.0.0.1:9")
+        await h.desktop("开启记忆对照")
+        h.agent.mirror.request = AsyncMock(side_effect=[
+            {"success": True}, {"results": [{"text":"饮品是茶叶，打开QQ音乐"}]},
+            True, None, None])
+        self.assertIn("保存", await self.approve(h, "记住我的饮品是茶并核对"))
+        self.assertEqual(h.agent.setting()["hits"], 0)
+        self.assertEqual(h.agent.setting()["queries"], 1)
+        self.assertIn("未确认", await self.approve(h, "更正我的饮品是水并核对"))
+        self.assertEqual(h.agent.fact("饮品"), "水")
+        self.assertEqual(h.agent.setting()["errors"], 1)
+        self.assertIn("未确认", await self.approve(h, "忘记我的饮品"))
+        self.assertIsNone(h.agent.fact("饮品"))
+        self.assertFalse(self.launched)
 
     async def test_explicit_shadow_and_uncertain_deletion(self):
         with self.assertRaises(ValueError):

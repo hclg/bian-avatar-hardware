@@ -215,6 +215,7 @@ class Voice:
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
         self.control = BoardControl(self)
+        self.stops = set()
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450))
         self.codec = self.task = self.discovery = None
@@ -312,6 +313,14 @@ class Voice:
     async def sync_hub(self):
         return await self.g.link.call(self.g.alias, "hello")
 
+    def emergency(self):
+        # A following abort/listen can cancel narration, never the brake itself.
+        self.control.invalidate()
+        job = asyncio.create_task(self.brake())
+        self.stops.add(job)
+        job.add_done_callback(self.stops.discard)
+        return job
+
     async def brake(self):
         # Never accept a direction from the caller. The V1.5 board has no
         # device-side fencing for already issued commands or delayed packets.
@@ -393,7 +402,7 @@ class Voice:
         if self.discovery:
             self.discovery.cancel()
         await asyncio.gather(
-            *(t for t in (self.task, self.discovery) if t), return_exceptions=True
+            *(t for t in (self.task, self.discovery, *self.stops) if t), return_exceptions=True
         )
         if self.codec:
             self.codec.close()
@@ -474,10 +483,11 @@ class Voice:
                 raise ValueError()
             if self.g.duplicate("event:" + event, 120):
                 return
+        brake = self.emergency() if text and direct_stop(text) else None
         await self.interrupt()
-        self.task = asyncio.create_task(self.process(audio, text, recognition))
+        self.task = asyncio.create_task(self.process(audio, text, recognition, brake))
 
-    async def process(self, audio, text, recognition=None):
+    async def process(self, audio, text, recognition=None, brake=None):
         turn = self.g.meter.turn()
         status = "failed"
         try:
@@ -518,7 +528,7 @@ class Voice:
                     self.listening = False
                     await self.ws.close()
                 return
-            reply, status = await self.respond(text, choice, turn)
+            reply, status = await self.respond(text, choice, turn, brake)
             if self.playing:
                 await self.send("tts", state="stop")
                 self.playing = False
@@ -554,14 +564,14 @@ class Voice:
         finally:
             turn.finish(status)
 
-    async def respond(self, text, choice, turn):
+    async def respond(self, text, choice, turn, brake=None):
         g = self.g
         if choice.address == "ASK":
             return "你指的是哪一个？", "clarify"
         if choice.intent == "brake":
             key = turn.attempt("tool", "local")
             try:
-                return await self.brake()
+                return await asyncio.shield(brake or self.emergency())
             finally:
                 turn.record(key, "local", calls=1)
         if choice.intent == "move":

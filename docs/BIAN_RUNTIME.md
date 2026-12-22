@@ -16,7 +16,7 @@ WPF ─ 独立局域网直连 ─→ 原车 /api/status、/api/move 刹车
 - 旧仓的 `server/main.py` 是 Arduino HTTP 原型。`server/receiveAudioHandle.py` 等是外部小智的镜像模块。新入口由本仓协议适配器接入，和镜像共用寻址、计量、应用识别，Hub 复用 `bian_session.Session`、`bian_apps` 及桌面 V4 合同。新入口无需另一个小智目录、WSL 或额外的上游管理平台。发版时保留仓库的 `server/`、`runtime/` 及桌面工程，不把私有配置编入包内。旧音色、唤醒应答、插件和全部管理操作未照搬。
 - 本仓已引入[正式板源码与构建说明](../rover/UPSTREAM.md)，取自[正式仓 912f0215](https://github.com/hclg/xiaozhi-esp32/tree/912f0215f2683ccf0d3e46f56c29f3ed84651d22)。现车不可直接覆盖。核对 [OTA 请求与设置保存](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/ota.cc#L74-L239)、[WS 握手](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/websocket_protocol.cc#L80-L259)、[二进制头](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/protocol.h#L20-L37) 与 [MCP 运动回执](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc#L274-L292)。现场版本须另查。
 
-新板使用 [注册表和离线身份流程](../rover/UPSTREAM.md)，发现也校验令牌，默认不发升级报价。新板无旧 HTTP 控制台。旧版直达刹车只适用于已明确配置旧车地址的桌面，不能用于新板。新板使用已认证会话的 MCP 关闭输出和现场硬断电。
+新板使用 [注册表和离线身份流程](../rover/UPSTREAM.md)，发现也校验令牌，默认不发升级报价。新板无旧 HTTP 控制台。旧版直达刹车只适用于已明确配置旧车地址的桌面，不能用于新板。新板通过已认证 WS 的 stop-v1 或 sim-v1 撤权并请求关闭输出，保留只停 MCP，实物需独立现场断电。
 
 ## 2. 准备和验证
 
@@ -49,7 +49,8 @@ mkdir -p data
 | `version` | 无更新响应中的 WS 协议号，默认 1。支持 v1 裸帧、v2 16 字节头、v3 4 字节头。协商单声道 16 kHz 输入、24 kHz 输出，支持 10/20/40/60 ms，拒绝不匹配帧。 |
 | `share_context` | 两端均为 true 且 WPF 主动配对才共享最近两轮和保存的称呼。共享范围包含网关，启用云模型还可能进入发送给提供方的上下文。默认关闭。 |
 | `app` 和 `apps` | 网关 `app=true`，配对后 Windows 端 `apps=["qqmusic","wegame"]` 只开放所列别名。使用原固定目录，进程存在不保证播放、登录或窗口置前。 |
-| `move` | 旧版开关已失效，始终关闭自动运动。当前底盘不能验证失序、在途指令和撤销代次。任何旧许可及新的单次授权请求均拒绝。保留原人工控制和直达刹车。 |
+| `move` | 旧版开关已失效，始终关闭自动运动。旧底盘拒绝远程自动授权，保留原人工控制和直达刹车。 |
+| `manual_sim` | 仅网关、Hub 和模拟设备全部显式启用时支持[单次内存点动](MANUAL.md)。无物理动作授权。 |
 | `address` | `enforce` 使用新规则。`shadow` 记录新旧寻址不同，普通对话保留旧选择；`legacy` 不记录比较。后两者都保留明确的拒绝、授权和副作用限制。 |
 | `text_input` | 仅模拟器需要时打开，接受 `listen.state=text` 和可选 `event_id`，默认关闭。音频链路不要求文字输入。 |
 
@@ -98,9 +99,9 @@ key_env = "BIAN_MODEL_KEY"
 ## 5. 降级、回退和现场准入
 
 - 本地能量分句（`threshold` 为 PCM 振幅，约 420 ms 尾静音，单句最长 15 秒），按键可显式 stop。播报时按固件 abort 或 listen start 中断。无声学回声消除或说话人识别模型。兼容识别服务若可信地给出布尔 `echo/media/overlap` 与 `speaker`，在 `[asr]` 打开 `evidence=true` 才采纳。换人清会话上下文，本连接不再共享或执行非停止动作。输入文本不会被解析成授权。短时跟问窗口 6 秒，需要重新叫名或按键才能请求动作。
-- “停止播报”与“急停”分流。听到明确停止词无需动作授权，依赖设备仍在线、ASR 可用和 MCP 已发现。**待机没有上行音频、网络中断、播放期间设备未送音或识别失败时不能保证语音停车**。现有车端实际运动能力和物理保护不由网关替代。本版不发自动行走指令，不支持巡逻、任意参数、模型直接执行、OTA 或关机。若设备提供状态，回读双轮输出。回执未知时不补发，绝不据此推断车轮静止。重复事件短期去重仅在进程内，重启后须重新确认状态。停止、取消或断开无法撤回已经提交的系统操作。
+- “停止播报”与“急停”分流。听到明确停止词无需动作授权，依赖设备在线、ASR 可用以及新板完成协议协商或旧车已发现 MCP。**待机没有上行音频、网络中断、播放期间设备未送音或识别失败时不能保证语音停车**。现有车端实际运动能力和物理保护不由网关替代。本版不发自动行走指令，不支持巡逻、任意参数、模型直接执行、OTA 或关机。若设备提供状态，回读双轮输出。回执未知时不补发，绝不据此推断车轮静止。重复事件短期去重仅在进程内，重启后须重新确认状态。停止、取消或断开无法撤回已经提交的系统操作。
 - 切换前备份旧路由、数据库、设备 WS 地址与凭据映射，保留早先人工控制与物理停机手段。新旧服务用不同端口做只读对照，不双发。回退时撤销未用许可、现场确认静止、停新入口、恢复原地址和认证路由、恢复旧桌面与配置，再验真实对话和控制。若车已缓存新 WS 地址，须确保其原有配置查询路径仍可返回旧地址。切换地址、移动与刷写分别审批。
-- 外部小智镜像接入须整组同步，不要单独替换一个文件。`scripts/check_bian_runtime.py` 只做旧目录核对。外部根目录加入 `bian_legacy.py`、`bian_meter.py` 和 `addressee_detector.py`，按原映射更新收音、hello、桥接、模型和快捷操作。仅旧桥显式配置 `BIAN_LEGACY_HUB`（HTTPS 或回环），仍使用原有凭据文件。`bian_address / bian_journal / bian_prices` 在旧连接配置中设置。主机只有在自己完成独立认证和授权后才能设置 `bian_authenticated` 与 `bian_grants`，默认无动作权限。仅语音轮关闭 SDK 隐式重试。若所有候选模型支持用量流式返回，在旧 OpenAI 提供方配置加 `bian_stream_usage: true`，否则缺失的用量单列。旧双模型的智能体按 `agent_input/agent_cached/agent_output` 计价，退回主模型按主模型单价计。主仓新入口不采用这些外部目录。
+- 外部小智镜像接入须整组同步，不要单独替换一个文件。`scripts/check_bian_runtime.py` 默认检查本仓入口，显式 --legacy-root 才核对旧目录。外部根目录加入 `bian_legacy.py`、`bian_meter.py` 和 `addressee_detector.py`，按原映射更新收音、hello、桥接、模型和快捷操作。仅旧桥显式配置 `BIAN_LEGACY_HUB`（HTTPS 或回环），仍使用原有凭据文件。`bian_address / bian_journal / bian_prices` 在旧连接配置中设置。主机只有在自己完成独立认证和授权后才能设置 `bian_authenticated` 与 `bian_grants`，默认无动作权限。仅语音轮关闭 SDK 隐式重试。若所有候选模型支持用量流式返回，在旧 OpenAI 提供方配置加 `bian_stream_usage: true`，否则缺失的用量单列。旧双模型的智能体按 `agent_input/agent_cached/agent_output` 计价，退回主模型按主模型单价计。主仓新入口不采用这些外部目录。
 
 ### 待现场逐项记录
 

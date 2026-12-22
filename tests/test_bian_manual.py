@@ -103,6 +103,18 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await pending)
         self.assertNotIn("pulse", self.ops)
 
+    async def test_spoken_stop_survives_immediate_abort(self):
+        sock = await self.setup_car()
+        old = await self.prepare()
+        await sock.send_json(dict(type="listen", state="text", text="彼岸快停下"))
+        await sock.send_json(dict(type="abort"))
+        async with asyncio.timeout(1):
+            while self.ops[-1] != "stop":
+                await asyncio.sleep(.01)
+        self.assertFalse(await self.pulse(old))
+        self.assertEqual(self.count, 0)
+        self.assertTrue(await self.pulse(await self.prepare()))
+
     async def test_bridge_loss_and_reconnect(self):
         await self.setup_car()
         old = await self.prepare()
