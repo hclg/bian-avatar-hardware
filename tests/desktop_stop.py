@@ -9,6 +9,33 @@ import test_bian_runtime as runtime
 
 
 class DesktopStop(runtime.Offline):
+    async def test_desktop_pairing_is_two_explicit_operations(self):
+        binary = await build_client(self)
+        async def invoke(pc, mode):
+            port = str(pc.port)
+            return await run_client(binary, port, mode, BIAN_HUB_PORT=port,
+                                    BIAN_ROVER_URL=str(self.server.make_url("/")))
+
+        async def history(request):
+            return web.json_response(dict(local=True,prefs=dict(paired="a"*12),
+                                          candidate="c"*12,voiceActive=False))
+        app = web.Application()
+        app.router.add_get("/api/v4/state",history)
+        legacy = await self.client(app)
+        prompt = await invoke(legacy,"pair-state")
+        self.assertIn("成套升级",prompt)
+        self.assertNotIn("已配对",prompt)
+
+        await self.add_hub()
+        await self.connect()
+        await self.pair()
+        await self.post("update",op="pair",value="")
+        self.assertIn("确认配对",await invoke(self.pc,"rediscover"))
+        self.assertFalse(self.hub.authorized or self.hub.session.prefs["paired"])
+        self.assertIn("已配对",await invoke(self.pc,"confirm"))
+        self.assertTrue(self.hub.authorized)
+        self.assertFalse(self.launches or self.hub.session.messages)
+
     async def test_desktop_cost_is_owned_by_hub(self):
         from bian_meter import budget_snapshot, combined
 
@@ -119,6 +146,7 @@ class DesktopStop(runtime.Offline):
 
 
 if __name__ == "__main__":
-    unittest.main(defaultTest=["DesktopStop.test_desktop_stop_fences_voice",
+    unittest.main(defaultTest=["DesktopStop.test_desktop_pairing_is_two_explicit_operations",
+                               "DesktopStop.test_desktop_stop_fences_voice",
                                "DesktopStop.test_desktop_cost_is_owned_by_hub",
                                "DesktopStop.test_private_condition_and_cancel_have_distinct_delivery_ids"])

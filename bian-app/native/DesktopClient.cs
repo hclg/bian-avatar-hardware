@@ -64,6 +64,30 @@ public static class DesktopClient
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
+    // A legacy settings value (or merely a live bridge) is never proof of pairing.
+    public static string PairingStatus(JsonObject? state) {
+        var info=state?["pairing"];
+        if(info==null || info["status"]?.ToString()=="upgrade_required")
+            return "语音桥协议不兼容，请成套升级网关、Hub 和桌面后重新配对";
+        if(info["status"]?.ToString()=="paired" && !Paired(state))
+            return "当前语音配对未确认，请刷新连接";
+        return info["message"]?.ToString()??"语音状态未知，请刷新连接";
+    }
+    public static bool Paired(JsonObject? state)=>
+        state?["pairing"]?["status"]?.ToString()=="paired" &&
+        state["pairing"]?["authorized"]?.GetValue<bool>()==true &&
+        state["pairing"]?["online"]?.GetValue<bool>()==true;
+    static bool Pending(JsonObject? state,string status)=>
+        state?["pairing"]?["status"]?.ToString()==status &&
+        state["pairing"]?["online"]?.GetValue<bool>()==true &&
+        state["pairing"]?["authorized"]?.GetValue<bool>()==false;
+    public static bool CanDiscover(JsonObject? state)=>Pending(state,"unpaired");
+    public static string? PairingOffer(JsonObject? state)=>
+        Pending(state,"candidate") && state?["candidate"]?.ToString() is {Length:32} token?token:null;
+    public static bool CanUnpair(JsonObject? state)=>
+        state?["pairing"]?["stored"]?.ToString() is "saved" or "legacy" ||
+        !string.IsNullOrEmpty(state?["prefs"]?["paired"]?.ToString());
+    public static Task<JsonObject> Discover()=>Post("update",new {op="discover"});
     public static Task<JsonObject> CloseMirror()=>
         Post("chat",new {message="关闭记忆对照",event_id=Guid.NewGuid().ToString("N")});
     public static Task<JsonObject> CancelTask()=>

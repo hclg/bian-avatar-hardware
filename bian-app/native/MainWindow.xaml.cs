@@ -149,7 +149,7 @@ public partial class MainWindow : Window
         try{
             await Post("update",new{op,value,id});
             await Refresh();
-            if(op=="pair")Toast(value.ToString()==""?"已解除语音共享":"已配对，共享范围依两端设置。");
+            if(op=="pair")Toast(value.ToString()==""?"已解除语音共享，重新配对请先重新发现设备。":"已提交配对，请核对当前设备状态。");
         }
         catch{Toast("中枢未确认更改");}
     }
@@ -178,13 +178,7 @@ public partial class MainWindow : Window
         if(turns.Count==0)Recent.Children.Add(T("你的对话会出现在这里",12,"Dim"));
     }
     static string JobText(JsonNode j)=>(j["kind"]?.ToString()=="firmware"?"机器人固件":"桌面应用")+"  ·  "+(j["status"]?.ToString() switch{"passed"=>"构建通过","failed"=>"构建失败","running"=>"构建中",_=>"结果未知"});
-    string VoiceStatus(){
-        if(!hub)return "桌面中枢未连接，语音共享暂停";
-        if(state?["candidate"]!=null)return "已发现语音设备 · 等待确认";
-        if(!string.IsNullOrEmpty(state?["prefs"]?["paired"]?.ToString()))
-            return state?["voiceActive"]?.GetValue<bool>()==true?"已配对 · 最近收到语音端活动":"已配对 · 等待唤醒";
-        return "未配对 · 请确认设备已连接";
-    }
+    string VoiceStatus()=>hub?PairingStatus(state):"桌面中枢未连接，语音共享暂停";
     async Task Refresh(){
         if(checking||test)return;checking=true;
         try{
@@ -297,7 +291,7 @@ public partial class MainWindow : Window
             Heading("彼岸 Rover");Line(robot);
             if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"报告运动中":"未确认静止"));
             Command("急停并核验底盘",async()=>Toast(await Brake()));
-            if(hub && ScopedHub){
+            if(hub && ScopedHub && Paired(state)){
                 Heading("新板手控 · 仅仿真");
                 Command("准备单次点动",async()=>Toast(await DesktopClient.Manual("prepare")));
                 var controls=new WrapPanel();Body.Children.Add(controls);
@@ -306,13 +300,18 @@ public partial class MainWindow : Window
             }
             Heading("跨端续聊");
             Line(VoiceStatus());
-            var consent=ScopedHub
-                ?"仅确认刚才唤醒的机器人。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，自动运动禁用。确认配对？"
-                :"仅确认刚才唤醒的机器人。配对会清空中枢历史，之后两端可共享最近 6 轮对话。确认配对？";
-            if(hub&&state?["candidate"] is JsonNode device)Command("配对语音设备 "+device,async()=>{
-                if(MessageBox.Show(consent,"彼岸",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await Update("pair",device.ToString());
+            if(hub&&CanDiscover(state))Command("重新发现语音设备",async()=>{
+                try{
+                    await Discover();
+                    await Refresh();
+                    Toast("请核实当前设备，再单独确认配对。");
+                }catch{Toast("未确认当前设备，请检查网关、设备连接和注册状态后刷新。");}
             });
-            if(hub&&!string.IsNullOrEmpty(state?["prefs"]?["paired"]?.ToString()))Command("解除语音共享",async()=>await Update("pair",""));
+            const string consent="仅确认刚才已核实归属的在线设备。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，自动运动禁用。确认配对？";
+            if(hub&&PairingOffer(state) is string offer)Command("确认配对当前语音设备",async()=>{
+                if(MessageBox.Show(consent,"彼岸",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await Update("pair",offer);
+            });
+            if(hub&&CanUnpair(state))Command("解除语音共享",async()=>await Update("pair",""));
             Command("刷新连接",async()=>{await Refresh();Go(3);});
         }
         if(n==4){
