@@ -252,7 +252,8 @@ def build(args):
         files.extend("tests/" + name for name in (
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
             "voice_probes.py", "voice_fingerprints.json", "factor_eval.py", "factor_playback.py",
-            "factor_compare.py", "factor_inputs.json", "detection_eval.py", "composition_cases.py",
+            "factor_compare.py", "factor_inputs.json", "composition_cases.py",
+            "detection_eval.py", "detection_compare.py", "detection_inputs.json", "noise_probe.py",
             "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py", "acoustic_pair.py",
             "uplink_cases.py", "status_peer.py", "name_cases.py", "short_cases.py", "short_probe.py"))
     files += ["server/bian_" + m + ".py" for m in MODULES]

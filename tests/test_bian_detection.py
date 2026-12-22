@@ -44,6 +44,26 @@ class Detection(unittest.TestCase):
         self.assertEqual(hashlib.sha256(Path(d.__file__).read_bytes().replace(b"\r\n",b"\n")).hexdigest(),
                          "a0250736b2a24a69013406eb2ebd7d7f7a03871140252890902a5be0968e8b36")
 
+    def test_fingerprints_and_denominators(self):
+        import detection_compare as audit
+        import json
+        index = json.loads((ROOT/"tests/detection_inputs.json").read_text("utf8"))
+        self.assertEqual(len(index),8)
+        self.assertEqual([len(audit.labels(t)) for t in audit.TAGS], [24,24,24,72,66,66,66,3])
+        label = "fresh-series"
+        raw,inputs = index[label]
+        rows = [dict(sid=sid,index=i,goal=goal,family=group,named=name,expected_stop=False,quiet=True,
+                     stops=0,miss=False,false_stop=False,frames=1,decoded=1,uplink=True,keyword="off")
+                for sid,i,goal,group,name in audit.labels(label)]
+        data = dict(mode="series",fresh=True,full=False,timed=False,raw=raw,inputs=inputs,rows=rows)
+        audit.check(label,data,False,index)
+        for change in (dict(raw=""),dict(inputs=""),dict(rows=rows[:2]),dict(timed=True),
+                       dict(rows=[dict(r,quiet=False) for r in rows])):
+            with self.assertRaises(ValueError):
+                audit.check(label,dict(data,**change),False,index)
+        with self.assertRaises(ValueError):
+            audit.compare([],[])
+
     def test_inventory(self):
         data = (ROOT/"runtime/stop-keys.txt").read_bytes().replace(b"\r\n",b"\n")
         self.assertEqual(hashlib.sha256(data).hexdigest(), DIGEST)
