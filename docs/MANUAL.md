@@ -9,3 +9,27 @@
 3. 按键、休眠、断开、撤权、故障和超时使旧授权失效。桌面 stop 与 Hub /api/v4/revoke 独立于模型请求。已送出的指令无法靠网络瞬间撤回。重连不重放。无新协议能力的板拒绝点动。跑 test_bian_board.py 的 1000 次失效重放及 test_bian_manual.py 的真实协议回环。
 
 实物仍需独立使能、急停、看门狗、完整传感器与方向覆盖、驱动真值表、实际布线及制动距离。当前没有现场放行开关。不要把 RAM 输出、PWM 回读或软件应答当作静止证据。
+
+## 回执过期与结果未知
+
+0868fd9 起网关在状态机真正消费回执时再次检查单调时钟。单帧 250 ms、网关票据 2.8 秒、板端 300 ms arm 和最多 100 ms 模拟输出均未延长。Hub 在 800 ms 请求窗口外不接受成功，原 850 ms 外层等待仍作清理保护。有效期也核对墙钟和会话。准备或 arm 失败不得进入 pulse。新请求在撤权未完时保守拒绝。失败只允许停车和使票失效，无自动点动重发。
+
+- HTTP 结果保留 ok。outcome 为 refused 表示本次点动未发出或模拟端明确拒绝。unknown 表示已经可能发出，必须按状态未知处理。桌面提示现场确认静止，不能假设未执行。桥断、旧票、许可过期、迟到、等不到回执、失效、格式不符分别记录原因。新的明确申请必须重新走 prepare。
+- 网关内存仅保留最近 64 条帧证据，含操作、序号、阶段和耗时。孤立应答仅记序号及阶段。不保留会话、票据、身份、文本或音频。测试另记主循环 10 ms 定时器最大超调、操作序列、模拟器累计输出差值和并发工作量。主循环抖动不代表某一帧的实际延迟。
+- 回归仍有强制正例和严格次数检查。急停后立即申请的竞争用例允许有可解释原因且零输出的安全拒绝。超时无回执不能当成功。另注入准备过期、回执已就绪但事件循环阻塞、桥回复逾期和板端执行后丢回执。已有断桥、重连、在途撤权和 1000 次 C++ 过期、故障及跨会话回放测试继续保留。
+
+在隔离验收机执行下列命令。并发测试用文字急停作为确定的控制事件，另起真实 Vosk 子进程制造负载。真实音频停词到同一 C++ 执行器的路径由 [voice_dialogue.py](../tests/voice_dialogue.py) 单独验证。这里的 c++ 仅对测试翻译单元做语法检查，没有重建固件或打开串口。
+
+```bash
+# Python 3.12 隔离环境和编译器见 ACCEPTANCE，common 是 SPEECH_RECHECK 中的 Vosk 参数。
+export BIAN_TEST_OPUS="$OPUS_LIBRARY"
+python tests/manual_pressure.py --count 10 --workers 2 --stall arm
+python tests/manual_pressure.py --count 10 --workers 2 --stall pulse
+python tests/verify_delivery.py --wheels "$WHEELS" --feed "$FEED" --opus "$BIAN_TEST_OPUS" >"$LOGDIR/host.log" 2>&1 &
+suite=$!
+python tests/manual_pressure.py --count 80 --workers 8 --audio "${common[@]}" >"$LOGDIR/load.log" 2>&1
+probe=$?
+wait "$suite" && test "$probe" = 0
+```
+
+运行负载用例时不要与实机、其他工作区或用户服务共享环境。每轮只尝试一次有效票。为验证拒绝重放，测试还提交一次同票的无效请求，绝不在超时后自动重发有效动作。实测分母和差异见 [复核记录](RECHECK.md#急停后点动复核)。
