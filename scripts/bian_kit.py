@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import venv
 import zipfile
 from email.parser import BytesParser
@@ -170,6 +171,26 @@ def stage_speech(folder, out, target):
     return inventory
 
 
+def stage_open_zh(folder, destination, record):
+    """Import the separate opt-in model only from verified gateway media."""
+    if record.get("role") != "gateway" or record.get("target") not in {"linux", "host"}:
+        raise ValueError("need gateway speech media")
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("choose a new open-zh directory")
+    sys.path.insert(0, str(ROOT / "server"))
+    from bian_spot import OPEN_ZH, checked
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        root = Path(tmp).resolve() / "open-zh"
+        root.mkdir()
+        for name, sha in OPEN_ZH.items():
+            key = "openzh-" + name
+            if record["assets"].get(key, {}).get("sha256") != sha:
+                raise ValueError("missing or unapproved speech asset: " + key)
+            shutil.copyfile(folder / "assets" / key, root / name)
+        checked(root, OPEN_ZH)
+        root.rename(destination)
+
+
 def check_assets(role, assets, full=False, inference=False):
     optional = {"llm", "inference"}
     required = optional.copy() if inference or optional.intersection(assets) else set()
@@ -214,7 +235,7 @@ def build(args):
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
             "voice_probes.py", "voice_fingerprints.json", "acoustic_cases.py",
             "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py", "acoustic_pair.py",
-            "uplink_cases.py", "status_peer.py", "name_cases.py"))
+            "uplink_cases.py", "status_peer.py", "name_cases.py", "short_cases.py", "short_probe.py"))
     files += ["server/bian_" + m + ".py" for m in MODULES]
     files += [
         "runtime/ops/" + name
@@ -331,7 +352,7 @@ if __name__ == "__main__":
         raise SystemExit("use Python 3.12")
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("prepare", "verify", "install", "voice", "inference"):
+    for cmd in ("prepare", "verify", "install", "voice", "inference", "open-zh"):
         p = commands.add_parser(cmd)
         p.add_argument("folder", type=Path)
         if cmd == "prepare":
@@ -342,7 +363,7 @@ if __name__ == "__main__":
             p.add_argument("--full", action="store_true")
         else:
             p.add_argument("--digest", required=True)
-        if cmd in ("install", "voice", "inference"):
+        if cmd in ("install", "voice", "inference", "open-zh"):
             p.add_argument("destination", type=Path)
         if cmd == "install":
             p.add_argument("--with-speech", action="store_true")
@@ -351,6 +372,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cmd == "prepare":
         build(args)
+    elif args.cmd == "open-zh":
+        stage_open_zh(args.folder, args.destination, verify(args.folder, args.digest))
+        print("verified open-zh assets only")
     elif args.cmd == "inference":
         record = verify(args.folder, args.digest)
         role, target = record["role"], record["target"]

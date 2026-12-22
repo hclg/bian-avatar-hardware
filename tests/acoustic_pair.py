@@ -17,6 +17,7 @@ REFERENCE = {
 def freeze_labels():
     # Include the speaker assignments, dialogue boundaries, modes and negative labels.
     for name, digest in {
+        "short_cases.py": "523a6fc6487a899a8d29f6abecab77510935121c6a405f0fe1bb909658bf8ae8",
         "acoustic_cases.py": "fc8f3db9b34d6aade77dd4c5fc782debaef370698a085176abdc723491d5387d",
         "name_cases.py": "3a0081dfc4f177cfb0ec2a71550c933af8b006a3adc51560cb5b81793dd1d92b",
         "uplink_cases.py": "b51592e2d47fffb850d29e2bb822c78f4777b7b9bf4a25e1f67bcc9e9adce1b6",

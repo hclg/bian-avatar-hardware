@@ -42,7 +42,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", *CTC_FILES}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "open_zh", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -57,7 +57,11 @@ class Paraformer:
             raise ValueError("install runtime/requirements-speech.lock offline") from exc
         if set(CTC_FILES).intersection(cfg) and cfg.get("acoustic_v2") is not True:
             raise ValueError("CTC requires acoustic_v2")
+        if ("fine_frames" in cfg and type(cfg["fine_frames"]) is not bool
+                or (cfg.get("fine_frames") or "open_zh" in cfg) and cfg.get("acoustic_v2") is not True):
+            raise ValueError("fine_frames (boolean) and open_zh require acoustic_v2")
         self.competitors = {k: ChineseCTC(k, cfg[k]) for k in CTC_FILES if k in cfg}
+        self.open_zh = OpenChinese(cfg["open_zh"]) if "open_zh" in cfg else None
         self.online = None
         if type(cfg.get("acoustic_v2", False)) is not bool:
             raise ValueError("acoustic_v2 must be boolean")
@@ -415,3 +419,53 @@ class NameGate:
             return False
         finally:
             self.lock.release()
+
+
+OPEN_ZH = {
+    "encoder.int8.onnx": "5ac51e27981bb4dab01bb9be4958453ba50c3b61c063ddda0eab23fd3671aa4f",
+    "decoder.onnx": "06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e",
+    "joiner.int8.onnx": "b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b",
+    "tokens.txt": "6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652",
+}
+
+
+class OpenChinese:
+    """One additional unrestricted greedy transducer. No keyword graph or transcript edits."""
+
+    def __init__(self, path):
+        root = checked(path, OPEN_ZH)
+        import sherpa_onnx as so
+        self.lock = threading.Lock()
+        self.engine = so.OnlineRecognizer.from_transducer(
+            encoder=str(root/"encoder.int8.onnx"), decoder=str(root/"decoder.onnx"),
+            joiner=str(root/"joiner.int8.onnx"), tokens=str(root/"tokens.txt"),
+            num_threads=1, provider="cpu", decoding_method="greedy_search")
+
+    def decode(self, pcm):
+        import numpy as np
+        if not pcm or len(pcm) > 96000 or not self.lock.acquire(False):
+            return {}
+        try:
+            engine = self.engine
+            s = engine.create_stream()
+            x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+            for i in range(0, len(x), 960):
+                s.accept_waveform(16000, x[i:i+960])
+                while engine.is_ready(s):
+                    engine.decode_stream(s)
+            s.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
+            s.input_finished()
+            while engine.is_ready(s):
+                engine.decode_stream(s)
+            return json.loads(engine.get_result_as_json_string(s))
+        finally:
+            self.lock.release()
+
+    @staticmethod
+    def confident(result):
+        # Scores are a rejection guard, never a probability of user identity.
+        values = result.get("ys_probs", [])
+        text = result.get("text", "")
+        return bool(text and len(values) == len(result.get("tokens", [])) >= 2
+                    and all(math.isfinite(p) and -2.4 <= p <= 0 for p in values)
+                    and sum(values) >= -1.3*len(values))

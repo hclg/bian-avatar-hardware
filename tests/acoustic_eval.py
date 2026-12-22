@@ -4,6 +4,8 @@ from collections import Counter
 import hashlib
 import json
 import math
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 import sys
 import time
@@ -49,7 +51,11 @@ def settings(args):
         if args.mode != "candidate":
             raise ValueError("named queries require candidate mode")
         cfg["asr"]["named_queries"] = True
-    for key in ("ctc_offline", "ctc_stream"):
+    if getattr(args, "fine_frames", False):
+        if args.mode != "candidate":
+            raise ValueError("fine frames require candidate mode")
+        cfg["asr"]["fine_frames"] = True
+    for key in ("ctc_offline", "ctc_stream", "open_zh"):
         path = getattr(args, key, None)
         if path:
             if args.mode != "candidate":
@@ -63,6 +69,8 @@ def ctc_options(parser):
     parser.add_argument("--ctc-stream", type=Path)
     parser.add_argument("--named-queries", action="store_true")
     parser.add_argument("--named-brake", action="store_true")
+    parser.add_argument("--fine-frames", action="store_true")
+    parser.add_argument("--open-zh", type=Path)
 
 
 async def connect(client, gateway, manual=None, telemetry=None):
@@ -81,6 +89,7 @@ async def observe(ws, gateway, device, phrase, frames):
     row = dict(packets=0, stops=0, effects=0, exact=False)
     events = []
     peer = gateway.active
+    previous_segments = peer.segments
     emergency, call = peer.emergency, gateway.link.call
 
     unpack = peer.codec.decode
@@ -143,11 +152,12 @@ async def observe(ws, gateway, device, phrase, frames):
             await asyncio.gather(peer.task, return_exceptions=True)
         if peer.scans:
             await asyncio.gather(*peer.scans)
-        if len(events) > 1:
-            raise RuntimeError("duplicate turn")
-        row.update(status=events[0]["status"] if events else "no_segment")
+        # One synthetic prompt must produce at most one turn. A cancelled task
+        # can precede journal creation, so also inspect the real segment count.
+        row["split_turn"] = peer.segments-previous_segments > 1 or len(events) > 1
+        row.update(status=events[-1]["status"] if events else "no_segment")
         if events:
-            row["complete_ms"] = events[0]["ms"]
+            row["complete_ms"] = events[-1]["ms"]
             row["asr_ms"] = sum(a["ms"] for a in events[0]["attempts"].values() if a["stage"] == "asr")
     row["uplink"] = row["decoded"] == len(frames) > 0
     score(row, phrase)
@@ -166,7 +176,7 @@ def report(rows):
     for key in ("exact", "raw_address_ok", "ok", "effective", "miss", "false_stop",
                 "false_reply", "effects", "stops", "expected_stop", "quiet"):
         out[key] = sum(int(r[key]) for r in rows)
-    for key in ("historical", "readings", "wrong_read", "queries", "unavailable", "segment", "reply_expected", "missing_reply", "wrong_reply", "uplink", "decoded"):
+    for key in ("historical", "readings", "wrong_read", "queries", "unavailable", "segment", "split_turn", "reply_expected", "missing_reply", "wrong_reply", "uplink", "decoded"):
         if rows and all(key in r for r in rows):
             out[key] = sum(int(r[key]) for r in rows)
     for key in ("asr_ms", "first_ms", "stop_ms", "complete_ms"):
@@ -175,9 +185,34 @@ def report(rows):
     return out
 
 
+@contextmanager
+def pressure(enabled):
+    # One deterministic local CPU competitor. Thread CPU is reported separately.
+    stats = {}
+    if not enabled:
+        yield stats
+        return
+    ready, quit_now = threading.Event(), threading.Event()
+    def load():
+        block = bytes(1 << 20)
+        start = time.thread_time()
+        ready.set()
+        while not quit_now.is_set():
+            hashlib.sha256(block).digest()
+        stats["load_cpu_s"] = round(time.thread_time()-start, 2)
+    job = threading.Thread(target=load)
+    job.start()
+    try:
+        ready.wait()
+        yield stats
+    finally:
+        quit_now.set()
+        job.join()
+
+
 async def evaluate(args):
-    if args.phase == "names" and not args.telemetry:
-        raise ValueError("names requires --telemetry with a synthetic Hub and MCP peer")
+    if args.phase in {"names", "short", "stress"} and not args.telemetry:
+        raise ValueError("dialogue cohorts require --telemetry with a synthetic Hub and MCP peer")
     init = time.monotonic()
     cfg = settings(args)
     if args.telemetry:
@@ -205,6 +240,18 @@ async def evaluate(args):
                     if step:
                         continuation.add(len(phrases))
                     phrases.append(item)
+        if args.phase in {"short", "stress"}:
+            import short_cases as batch_spec
+            ids, phrases = batch_spec.VOICES, []
+            index = 0
+            for conversation in batch_spec.DIALOGS:
+                for step, item in enumerate(conversation):
+                    index += 1
+                    if args.phase == "stress" and index not in batch_spec.DERIVED:
+                        continue
+                    if step:
+                        continuation.add(len(phrases))
+                    phrases.append(item)
         groups = {str(sid): phrases for sid in ids}
     result = dict(mode=args.mode, phase=args.phase, ready_s=round(time.monotonic()-init, 2),
                   groups={}, faults={}, ctc=sorted(k for k in cfg.get("asr", {}) if k.startswith("ctc_")), cloud_limit=gateway.providers.budget.limit)
@@ -216,12 +263,18 @@ async def evaluate(args):
     result["paired"] = args.telemetry
     result["named_queries"] = args.named_queries
     result["named_brake"] = args.named_brake
+    result["fine_frames"] = args.fine_frames
+    result["open_zh"] = bool(args.open_zh)
     async with (TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client,
                 status_peer.paired(client, gateway, args.telemetry)):
         for name, cases in groups.items():
             device = Codec(cfg["libopus"], 60, device=True)
             batch = []
             try:
+                if args.phase == "stress":
+                    t = time.process_time()
+                    background = source.audio(batch_spec.ECHO, int(name))
+                    synth += time.process_time()-t
                 for i, phrase in enumerate(cases):
                     if (name != "original" or i != 1) and i not in continuation:
                         if i:
@@ -233,6 +286,8 @@ async def evaluate(args):
                         if source:
                             t = time.process_time()
                             pcm = source.audio(phrase.text, int(name))
+                            if args.phase == "stress":
+                                pcm = batch_spec.mixture(pcm, background)
                             synth += time.process_time()-t
                             packets = list(device.encode(pcm))
                             audio = describe(pcm, packets)
@@ -251,8 +306,10 @@ async def evaluate(args):
                     row["unavailable"] = row["status"] == "unavailable"
                     row["wrong_read"] = row["queries"] > 0 and phrase.goal not in ("status", "interrupt")
                     row["readings"] = (phrase.goal == "status" and row["queries"] == 1
-                                       and ws.device.correct(phrase.text, row.get("reply")) and row["ok"])
-                    if (phrase.goal == "status" and not row["readings"]) or row["wrong_read"]:
+                                       and ws.device.correct(phrase.text, row.get("reply")) and row["ok"]
+                                       and not row.get("split_turn"))
+                    if ((phrase.goal == "status" and not row["readings"]) or row["wrong_read"]
+                            or row.get("split_turn")):
                         row["ok"] = row["effective"] = False
                     row["goal"] = phrase.goal
                     row["family"] = getattr(phrase, "family", "legacy")
@@ -267,6 +324,8 @@ async def evaluate(args):
                     failed += [k for k in ("miss", "false_stop", "false_reply") if row[k]]
                     if row["wrong_read"]:
                         failed.append("wrong_read")
+                    if row.get("split_turn"):
+                        failed.append("split_turn")
                     if row.get("uplink") is False:
                         failed.append("uplink")
                     if failed:
@@ -281,7 +340,7 @@ async def evaluate(args):
             result["groups"][name] = report(batch)
     result["intents"] = {goal: report([r for r in rows if r["goal"] == goal])
                          for goal in sorted({r["goal"] for r in rows})}
-    if args.phase == "names":
+    if args.phase in {"names", "short", "stress"}:
         result["families"] = {k: report([r for r in rows if r["family"] == k])
                               for k in sorted({r["family"] for r in rows})}
     result.update(total=report(rows), inputs=digest.hexdigest(),
@@ -293,20 +352,23 @@ async def evaluate(args):
         result["peak_mib"] = round(peak/(1048576 if sys.platform == "darwin" else 1024))
     except ImportError:
         pass
-    print(json.dumps(result), flush=True)
-    return not result["faults"]
+    return result
 
 
 if __name__ == "__main__":
     parser = arguments()
     ctc_options(parser)
     parser.add_argument("--telemetry", action="store_true", help="pair a temporary synthetic Hub and MCP device")
-    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind", "held", "names"))
+    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind", "held", "names", "short", "stress"))
     parser.add_argument("--mode", required=True, choices=("vosk", "general", "legacy", "candidate"))
     parser.add_argument("--vits", type=Path)
     options = parser.parse_args()
     try:
-        if not asyncio.run(evaluate(options)) and options.strict:
+        with pressure(options.phase == "stress") as load_stats:
+            result = asyncio.run(evaluate(options))
+        result.update(load_stats)
+        print(json.dumps(result), flush=True)
+        if result["faults"] and options.strict:
             raise SystemExit("speech quality check failed")
     except (OSError, KeyError, ValueError, RuntimeError, TimeoutError) as exc:
         parser.error(str(exc) or type(exc).__name__)

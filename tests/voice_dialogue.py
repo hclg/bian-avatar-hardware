@@ -130,7 +130,8 @@ if __name__ == "__main__":
     if not (args.para and args.wake and args.guard):
         parser.error("need --para --wake --guard")
     try:
-        if args.ctc_offline or args.ctc_stream or args.named_queries or args.named_brake:
+        if (args.ctc_offline or args.ctc_stream or args.named_queries or args.named_brake
+                or args.open_zh or args.fine_frames):
             args.mode = "candidate"
             config = settings(args)
         else:

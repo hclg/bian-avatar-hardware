@@ -119,23 +119,43 @@ class Codec:
 class Segment:
     """Energy endpointing only. No speaker recognition or acoustic echo cancellation."""
 
-    def __init__(self, threshold=450):
+    def __init__(self, threshold=450, *, fine=False):
         self.threshold = threshold
+        self.fine = fine
         self.clear()
 
     def clear(self):
         self.audio = bytearray()
         self.voice_ms = self.silent_ms = 0
+        self.strong_ms = self.subframe_ms = self.since_strong = 0
 
     def push(self, pcm):
         samples = array("h", pcm)
         rms = math.sqrt(sum(s * s for s in samples) / len(samples))
         ms = len(samples) // 16
+        # A weak syllable can contain clear 10 ms voiced regions even when the
+        # average of a whole Opus packet misses them. Keep the original threshold,
+        # duration floor and silence horizon. Never count an entire packet twice.
+        active = 0
+        if self.fine and len(samples) % 160 == 0:
+            energy = self.threshold**2 * 160
+            active = 10 * sum(sum(v*v for v in samples[i:i+160]) >= energy
+                              for i in range(0, len(samples), 160))
+            self.subframe_ms += active
         if rms >= self.threshold:
-            self.silent_ms = 0
-            self.voice_ms += ms
+            self.strong_ms += ms
+        self.voice_ms = max(self.strong_ms, self.subframe_ms)
+        if rms >= self.threshold or active >= min(20, ms):
+            self.silent_ms = self.since_strong = 0
         else:
-            self.silent_ms += ms
+            self.since_strong += ms
+            # Release hysteresis only after an above-threshold onset. A quiet internal
+            # syllable can bridge a gap, but cannot start or qualify a turn.
+            if (self.fine and self.voice_ms > 0 and self.since_strong <= 900
+                    and rms >= self.threshold/2):
+                self.silent_ms = 0
+            else:
+                self.silent_ms += ms
         self.audio.extend(pcm)
         if not self.voice_ms:
             self.audio = self.audio[-6400:]

@@ -121,6 +121,7 @@ class Monitor:
         self.time = 0.
         self.onset = self.end = self.brake = None
         self.source = None
+        self.secondary = ""
         self.decided = False
         self.pause_pending = self.model.manual_pause and not playback and voice.manual
         self.job = asyncio.create_task(self.run())
@@ -174,6 +175,17 @@ class Monitor:
             engine.decode_stream(self.stream)
         result = json.loads(engine.get_result_as_json_string(self.stream))
         return decisive(result, self.onset, self.end)
+
+    def alternate(self, pcm):
+        # Full, never partial, endpoint result. No cue may issue a positive command.
+        engine = self.model.open_zh
+        result = engine.decode(pcm)
+        if engine.confident(result):
+            value = result["text"]
+            if direct_stop(value) and len(command(value)) > 1:
+                return "stop"
+            self.secondary = value
+        return None
 
     def natural(self, pcm):
         # Unshifted open decoding. This pass can only request a brake or silence.
@@ -243,6 +255,8 @@ class Monitor:
                 asyncio.create_task(detect("spectral", self.guard.detect))]
         for key, recognizer in self.model.competitors.items():
             jobs.append(asyncio.create_task(detect(key, recognizer.detect)))
+        if getattr(self.model, "open_zh", None):
+            jobs.append(asyncio.create_task(detect("open_zh", self.alternate)))
         if robust:
             jobs.append(asyncio.create_task(detect("residual", lambda x: self.guard.detect(x, True))))
         mute = False

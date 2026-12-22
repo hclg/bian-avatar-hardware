@@ -243,7 +243,8 @@ class Voice:
         self.last_brake_source = None
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
-        self.segment = Segment(gateway.cfg.get("threshold", 450))
+        self.segment = Segment(gateway.cfg.get("threshold", 450),
+                               fine=gateway.cfg.get("asr", {}).get("fine_frames") is True)
         self.codec = self.task = self.discovery = None
         self.serial = 0
         self.calls = {}
@@ -352,6 +353,9 @@ class Voice:
     def uplink_summary(self):
         # Volatile counters for this connection only. An ACK is never a physical observation.
         return dict(uplink=self.uplink, voice_stop_protection=False, received=self.rx_frames,
+                    button="advertised" if self.uplink == "button-half-v1" else "unknown",
+                    playback_uplink="unavailable" if self.uplink == "button-half-v1" else "unknown",
+                    battery="unknown",
                     playback=self.playback_frames, decoded=self.decoded_frames,
                     skipped=self.rx_frames-self.decoded_frames, segments=self.segments,
                     voice_brakes=self.brake_requests, board_acks=self.brake_acks)
@@ -618,11 +622,11 @@ class Voice:
             return brake
 
         scan = monitor.job if monitor else self.scan(audio, stop=stop)
-        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop))
+        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
 
-    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None):
+    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None):
         turn = self.g.meter.turn()
         status = "failed"
         try:
@@ -686,6 +690,20 @@ class Voice:
                     return
                 if cue == "silence" and choice.intent != "brake":
                     status = "cancelled"
+                    return
+            if (limited and monitor and monitor.secondary and not self.block_shared
+                    and choice.reason in ("direct", "expired") and choice.intent in ("chat", "none")):
+                explicit = self.manual and now < self.manual_until
+                kind = bian_status.secondary_read(text, monitor.secondary, explicit=explicit,
+                                                  follow=read_window)
+                if kind:
+                    if kind == "greeting":
+                        reply, status = "我在。", "replied"
+                    else:
+                        reply, status = await bian_status.query(self, kind, turn)
+                    await self.say(reply, turn)
+                    if (explicit or NAME.match(compact(text))) and status in ("replied", "verified"):
+                        self.read_until = time.monotonic()+6
                     return
             # The brake and playback paths above have already had priority. Never
             # promote acoustic evidence into a wake, transcript, grant or agent input.

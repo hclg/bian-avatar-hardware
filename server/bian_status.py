@@ -164,3 +164,26 @@ async def query(voice, kind, turn):
         return unavailable
     finally:
         turn.record(key, "local", calls=count)
+
+
+def secondary_read(primary, alternative, *, explicit, follow):
+    """An alternative may replace a missing read-only body, never a speaker or grant."""
+    if not alternative or not primary:
+        return ""
+    for value in (primary, alternative):
+        raw = compact(value)
+        if (any(p.search(raw) for p in (QUOTED, SIDE, NEGATIVE, CONTROL))
+                or re.search(r"说|喊|老师|电视|此岸|花|小区|提到|同事|别人|转告|地名|朋友", raw)):
+            return ""
+    if question(primary) or greeting(primary):
+        return ""
+    direct = NAME.match(compact(primary))
+    other = NAME.match(compact(alternative))
+    if bool(direct) != bool(other):
+        return ""
+    if direct:
+        if direct[0] != other[0]:
+            return ""
+    elif not (explicit or follow):
+        return ""
+    return "greeting" if greeting(alternative) else question(alternative)
