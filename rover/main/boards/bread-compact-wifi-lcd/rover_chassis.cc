@@ -26,7 +26,18 @@ static constexpr uint8_t MODE1_SLEEP = 0x10;
 static constexpr uint8_t MODE2_OUTDRV = 0x04;
 
 static constexpr int TICK_MS = 20;
-static constexpr int RAMP_STEP_PCT = 25;  // Crisp ~80ms soft-start ramp to overcome N20 stiction & protect 5V rail
+constexpr bian::Wiring kWiring = {
+#ifdef CONFIG_BIAN_IMU
+    true,
+#else
+    false,
+#endif
+    CONFIG_BIAN_CLIFF, CONFIG_BIAN_FRONT, CONFIG_BIAN_LA, CONFIG_BIAN_LB,
+    CONFIG_BIAN_RA, CONFIG_BIAN_RB, CONFIG_BIAN_UP_Z, CONFIG_BIAN_TILT
+};
+static_assert(bian::valid(kWiring), "Unverified IMU, partial encoder or reserved/duplicate GPIO");
+static_assert(ROVER_CH_AIN1 == 0 && ROVER_CH_AIN2 == 1 && ROVER_CH_BIN1 == 2 && ROVER_CH_BIN2 == 3);
+static_assert(ROVER_I2C_SDA_PIN == 1 && ROVER_I2C_SCL_PIN == 2 && ROVER_PCA9685_ADDR == 0x40);
 
 RoverChassis& RoverChassis::GetInstance() {
     static RoverChassis instance;
@@ -100,6 +111,7 @@ void RoverChassis::Initialize(gpio_num_t sda_pin, gpio_num_t scl_pin, uint8_t pc
     ESP_LOGI(TAG, "I2C0 ready (SDA=%d SCL=%d): PCA9685=%d ToF=%d AHT20=%d MPU6050=%d",
              (int)sda_pin, (int)scl_pin, (int)pca_online_, (int)tof_online_, (int)aht20_online_, (int)mpu6050_online_);
 
+    sensors_.begin(i2c_bus_, kWiring);
     if (motion_task_ == nullptr) {
         xTaskCreate(
             [](void* arg) {
@@ -207,103 +219,32 @@ void RoverChassis::ApplyMotorPwmLocked(int left_pct, int right_pct, bool active_
         return;
     }
 
-    auto set_motor = [&](uint8_t ch_in1, uint8_t ch_in2, int pct, bool invert, int trim_pct) {
-        if (pct == 0) {
-            if (active_brake) {
-                // V318 (TB6612/DRV8833) active short-brake: IN1=HIGH, IN2=HIGH
-                SetPcaChannelLocked(ch_in1, 0x1000, 0);
-                SetPcaChannelLocked(ch_in2, 0x1000, 0);
-            } else {
-                // Coast stop: IN1=LOW, IN2=LOW
-                SetPcaChannelLocked(ch_in1, 0, 0x1000);
-                SetPcaChannelLocked(ch_in2, 0, 0x1000);
-            }
-            return;
-        }
-
-        if (invert) {
-            pct = -pct;
-        }
-        int mag = std::abs(pct);
-        mag = (mag * trim_pct) / 100;
-        mag = std::min(mag, cal_.max_speed_pct);
-        mag = std::clamp(mag, 0, 100);
-
-        uint16_t duty = static_cast<uint16_t>((mag * 4095) / 100);
-        if (duty >= 4095) {
-            // Full ON bit
-            if (pct > 0) {
-                SetPcaChannelLocked(ch_in1, 0x1000, 0);
-                SetPcaChannelLocked(ch_in2, 0, 0x1000);
-            } else {
-                SetPcaChannelLocked(ch_in1, 0, 0x1000);
-                SetPcaChannelLocked(ch_in2, 0x1000, 0);
-            }
-        } else if (duty == 0) {
-            SetPcaChannelLocked(ch_in1, 0, 0x1000);
-            SetPcaChannelLocked(ch_in2, 0, 0x1000);
-        } else {
-            if (pct > 0) {
-                SetPcaChannelLocked(ch_in1, 0, duty);
-                SetPcaChannelLocked(ch_in2, 0, 0x1000);
-            } else {
-                SetPcaChannelLocked(ch_in1, 0, 0x1000);
-                SetPcaChannelLocked(ch_in2, 0, duty);
-            }
-        }
-    };
-
-    set_motor(ROVER_CH_AIN1, ROVER_CH_AIN2, left_pct, cal_.left_invert, cal_.left_trim_pct);
-    set_motor(ROVER_CH_BIN1, ROVER_CH_BIN2, right_pct, cal_.right_invert, cal_.right_trim_pct);
+    // No unverified H-bridge truth table or transient active-brake pulses.
+    // Uncommissioned hardware only accepts a request to switch all PWM outputs off.
+    if (left_pct != 0 || right_pct != 0) {
+        queue_.clear();
+        step_active_ = false;
+    }
+    for (uint8_t ch = 0; ch < 4; ++ch) {
+        if (!SetPcaChannelLocked(ch, 0, 0x1000)) pca_online_ = false;
+    }
 }
 
 void RoverChassis::MotionTaskLoop() {
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+        // A single, bounded I2C read outside the command mutex. The IDF bus driver
+        // serializes transfers. No network or model call is part of this path.
+        auto observation = sensors_.sample();
         std::lock_guard<std::mutex> lock(mutex_);
-
-        int64_t now = esp_timer_get_time();
-
-        // Advance sequencer step if current step finished
-        if (step_active_ && now >= step_end_us_) {
-            if (!queue_.empty()) {
-                current_step_ = queue_.front();
-                queue_.erase(queue_.begin());
-                step_end_us_ = now + static_cast<int64_t>(current_step_.duration_ms) * 1000LL;
-            } else {
-                step_active_ = false;
-                bool brake = current_step_.active_brake;
-                current_step_ = {0, 0, 0, false};
-                cur_left_pct_ = 0;
-                cur_right_pct_ = 0;
-                active_action_ = "idle";
-                ApplyMotorPwmLocked(0, 0, brake);
-                if (brake) {
-                    // Release active brake after 80ms to save battery heat
-                    vTaskDelay(pdMS_TO_TICKS(80));
-                    ApplyMotorPwmLocked(0, 0, false);
-                }
-                continue;
-            }
-        }
-
-        if (!step_active_) {
-            continue;
-        }
-
-        // Smooth acceleration ramp toward target step speed
-        auto ramp = [](int cur, int target) -> int {
-            if (cur < target) return std::min(target, cur + RAMP_STEP_PCT);
-            if (cur > target) return std::max(target, cur - RAMP_STEP_PCT);
-            return cur;
-        };
-
-        int next_l = ramp(cur_left_pct_, current_step_.left_pct);
-        int next_r = ramp(cur_right_pct_, current_step_.right_pct);
-        if (next_l != cur_left_pct_ || next_r != cur_right_pct_) {
-            cur_left_pct_ = next_l;
-            cur_right_pct_ = next_r;
-            ApplyMotorPwmLocked(cur_left_pct_, cur_right_pct_, current_step_.active_brake);
+        last_sample_ = observation;
+        const auto flags = bian::faults(last_sample_, kWiring, esp_timer_get_time(), pca_online_);
+        if (flags && (step_active_ || cur_left_pct_ || cur_right_pct_ || !queue_.empty())) {
+            queue_.clear();
+            step_active_ = false;
+            cur_left_pct_ = cur_right_pct_ = 0;
+            active_action_ = "interlocked";
+            ApplyMotorPwmLocked(0, 0, false);
         }
     }
 }
@@ -313,35 +254,9 @@ bool RoverChassis::DriveRaw(int left_pct, int right_pct, int duration_ms, bool a
 }
 
 bool RoverChassis::Move(const std::string& direction, int speed_pct, int duration_ms) {
-    speed_pct = std::clamp(speed_pct, 15, 100);
-    duration_ms = std::clamp(duration_ms, 80, 10000);
-
-    if (direction == "stop" || direction == "brake") {
-        Stop(direction == "brake");
-        return true;
-    }
-
-    bool ok = false;
-    if (direction == "forward") {
-        ok = DriveRaw(speed_pct, speed_pct, duration_ms, false);
-    } else if (direction == "backward" || direction == "back") {
-        ok = DriveRaw(-speed_pct, -speed_pct, duration_ms, false);
-    } else if (direction == "left" || direction == "turn_left") {
-        ok = DriveRaw(-speed_pct, speed_pct, duration_ms, false);
-    } else if (direction == "right" || direction == "turn_right") {
-        ok = DriveRaw(speed_pct, -speed_pct, duration_ms, false);
-    } else if (direction == "left_wheel") {
-        ok = DriveRaw(speed_pct, 0, duration_ms, false);
-    } else if (direction == "right_wheel") {
-        ok = DriveRaw(0, speed_pct, duration_ms, false);
-    } else {
-        return false;
-    }
-    if (ok) {
-        std::lock_guard<std::mutex> lock(mutex_);
-        active_action_ = direction;
-    }
-    return ok;
+    if (direction != "stop" && direction != "brake") return false;
+    Stop(false);
+    return GetStatus().pwm_off;
 }
 
 void RoverChassis::Stop(bool active_brake) {
@@ -360,8 +275,8 @@ void RoverChassis::Stop(bool active_brake) {
 }
 
 void RoverChassis::EmergencyStop() {
-    Stop(true);
-    ESP_LOGW(TAG, "EmergencyStop executed");
+    Stop(false);
+    ESP_LOGW(TAG, "PWM off requested; check output readback");
 }
 
 void RoverChassis::SetSleep(bool sleep) {
@@ -426,6 +341,8 @@ RoverCalibration RoverChassis::GetCalibration() const {
 RoverStatus RoverChassis::GetStatus() const {
     std::lock_guard<std::mutex> lock(mutex_);
     RoverStatus st;
+    st.sample = last_sample_;
+    st.faults = bian::faults(last_sample_, kWiring, esp_timer_get_time(), pca_online_);
     st.i2c_ready = i2c_ready_;
     st.pca9685_online = pca_online_;
     st.tof_online = tof_online_;
@@ -455,6 +372,17 @@ RoverStatus RoverChassis::GetStatus() const {
 std::string RoverChassis::GetStatusJson() const {
     RoverStatus st = GetStatus();
     cJSON* root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "motion_enabled", false);
+    cJSON_AddNumberToObject(root, "guard_faults", st.faults);
+    cJSON_AddBoolToObject(root, "imu_sample", st.sample.imu);
+    if (st.sample.imu) {
+        cJSON_AddNumberToObject(root, "accel_z_g", st.sample.az);
+        cJSON_AddNumberToObject(root, "gyro_y_dps", st.sample.gyro_y);
+    }
+    if (st.sample.counters) {
+        cJSON_AddNumberToObject(root, "encoder_left_raw", st.sample.left);
+        cJSON_AddNumberToObject(root, "encoder_right_raw", st.sample.right);
+    }
     cJSON_AddBoolToObject(root, "i2c_ready", st.i2c_ready);
     cJSON_AddBoolToObject(root, "pca9685_online", st.pca9685_online);
     cJSON_AddNumberToObject(root, "pca_mode1", st.pca_mode1);
