@@ -128,6 +128,66 @@ class Plan(unittest.IsolatedAsyncioTestCase):
         for issue in ("old", "conflict", "new"):
             await check(1, issue)
 
+    async def test_explicit_local_rules_without_a_model(self):
+        self.g.cfg["condition_reads"] = True
+        await self.add_hub(agent=True, profile="rules", rule_conditions=True)
+        self.sock = await self.connect(mcp=True)
+        device = Device()
+        for _ in range(2):
+            await self.sock.send_json(device.reply(await self.sock.receive_json(timeout=2)))
+        await self.g.active.discovery
+        await self.pair()
+        agent = self.hub.agent
+        text = "若音量超过50就核对是否记录了称呼"
+        with patch("bian_plan.request", side_effect=AssertionError("no model")):
+            await self.hub.desktop("规划"+text)
+            await self.hub.desktop("规划按规则"+text+"然后启动WeGame")
+            self.assertIsNone(agent.recent())
+            await self.hub.desktop("规划按规则"+text)
+            row = agent.recent()
+            self.assertEqual(row["state"], "pending")
+            answer = asyncio.create_task(self.hub.desktop("确认任务"+row["code"]))
+            msg = device.reply(await self.sock.receive_json(timeout=2))
+            data = dict(device.state(), sampled_at=time.time())
+            msg["payload"]["result"]["content"][0]["text"] = json.dumps(data)
+            await self.sock.send_json(msg)
+            self.assertIn("是、否", await answer)
+            self.assertEqual(device.queries, 1)
+            self.assertEqual(self.launches, [])
+
+    async def test_disabled_rules_cannot_fall_back_to_model_and_bridge_loss(self):
+        await self.start()
+        with patch("bian_plan.request", side_effect=AssertionError("no model")):
+            await self.hub.desktop("规划按规则若电量低于47就检查颜色")
+        self.assertIsNone(self.a.recent())
+        key = await self.offer()
+        await self.g.link.socket.close()
+        async with asyncio.timeout(2):
+            while self.hub.connected:
+                await asyncio.sleep(.005)
+        await self.hub.desktop(key)
+        self.read.assert_not_called()
+        self.assertEqual(self.device.queries, 0)
+        self.assertNotEqual(self.a.recent()["state"], "verified")
+
+    async def test_receipt_wrong_epoch_age_and_spoofed_value(self):
+        from types import SimpleNamespace
+        class Socket:
+            closed = False
+            async def send_json(sock, msg):
+                reply = dict(ok=True, probe="battery", age=0, value=25,
+                             device=msg["device"], epoch=msg["epoch"])
+                reply.update(invalid)
+                probe.receive(dict(id=msg["id"], probe_result=reply))
+        hub = SimpleNamespace(connected=True, control=SimpleNamespace(socket=Socket()),
+            session=SimpleNamespace(epoch="current", prefs=dict(paired="registered")))
+        probe = cond.Probe(hub)
+        for invalid in (dict(epoch="old"), dict(device="other"), dict(age=2), dict(age=-1),
+                        dict(value=True), dict(probe="volume"), dict(ok=1), dict(value=112)):
+            self.assertIsNone(await probe.check("battery"))
+        hub.session.prefs["paired"] = ""
+        self.assertIsNone(await probe.check("battery"))
+
     def test_condition_cannot_be_dropped_or_added(self):
         unconditional = [dict(tool="remembered", arg="颜色", when="always")]
         for goal in ("电量充足就检查颜色", "当电量不足时检查颜色", "假如昨天失败则检查颜色"):

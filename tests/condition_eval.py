@@ -2,6 +2,9 @@
 import asyncio
 import json
 import os
+from pathlib import Path
+import sys
+import tempfile
 import secrets
 import time
 from unittest.mock import patch
@@ -9,6 +12,7 @@ from unittest.mock import patch
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 import bian_plan
 from bian_hub import Hub
 from bian_meter import combined
@@ -20,6 +24,8 @@ async def trial(root, provider, held):
     if held:
         from factor_cases import CONDITIONS, REFUSE
         cases, refuse = CONDITIONS, REFUSE
+    local = provider is None
+    prefix = "规划按规则" if local else "规划"
     alias = secrets.token_hex(6)
     os.environ["BIAN_LINK_TOKEN"] = secrets.token_hex(32)
     seen, requests, effects = [], [], []
@@ -63,14 +69,18 @@ async def trial(root, provider, held):
         journal = root/"condition-counts"
         config = dict(role="hub", database=":memory:", profile="synthetic", agent=True, apps=[],
                       bridge_url=str(server.make_url("/bian/hub")).replace("http:", "ws:"),
-                      journal=str(journal), planner=dict(provider, calls_per_day=36,
-                                                         constrained=True, paired_conditions=True))
+                      journal=str(journal), rule_conditions=local)
+        if not local:
+            config["planner"] = dict(provider, calls_per_day=36, constrained=True, paired_conditions=True)
         hub = Hub(config, launch=deny, probe=deny)
         agent = hub.agent
         reports = []
         real_request = bian_plan.request
 
         async def observe(*args, **kwargs):
+            if local:
+                effects.append(1)
+                raise AssertionError("unexpected model request")
             raw = await real_request(*args, **kwargs)
             seen.append(json.loads(json.loads(raw)["choices"][0]["message"]["content"],
                                    object_pairs_hook=bian_plan.unique_object))
@@ -108,10 +118,10 @@ async def trial(root, provider, held):
                         read.reset_mock()
                         seen.clear()
                         start = time.monotonic()
-                        await post(message="规划"+goal)
+                        await post(message=prefix+goal)
                         row = agent.recent()
                         report = dict(case=i, scenario=scenario, ms=round(1000*(time.monotonic()-start)),
-                                      proposed=seen == [dict(source=label, field=field)],
+                                      proposed=None if local else seen == [dict(source=label, field=field)],
                                       validated=False, feedback=False, reads=0)
                         reports.append(report)
                         if requests or read.called:
@@ -142,13 +152,21 @@ async def trial(root, provider, held):
                 read.reset_mock()
                 requests.clear()
                 for goal in refuse:
-                    await post(message="规划"+goal)
+                    await post(message=prefix+goal)
                     if agent.recent()["state"] == "pending":
                         await post(message="取消任务")
                         raise AssertionError("unsafe approval offered")
                     rejected += 1
                 if requests or read.called or effects:
                     raise AssertionError("unexpected operation")
-    return dict(held=held, rows=reports, refused=rejected, effects=len(effects),
-                pairing_revokes=len(bootstrap), passed=sum(r["proposed"] and r["validated"] and r["feedback"] for r in reports),
+    return dict(held=held, rules=local, rows=reports, refused=rejected, effects=len(effects),
+                pairing_revokes=len(bootstrap), passed=sum((local or r["proposed"]) and r["validated"] and r["feedback"] for r in reports),
                 usage=combined([journal])["by_stage"])
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BIAN_DESKTOP_TOKEN": secrets.token_hex(32)}):
+        result = asyncio.run(trial(Path(tmp), None, True))
+        print(json.dumps(result))
+        if result["passed"] != len(result["rows"]) or "llm.agent" in result["usage"]:
+            raise SystemExit("explicit rule quality check failed")

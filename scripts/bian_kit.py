@@ -239,7 +239,7 @@ def build(args):
                       "docs/ACOUSTIC.md", "docs/UPLINK.md"])
         files.extend("tests/" + name for name in (
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
-            "voice_probes.py", "voice_fingerprints.json", "factor_eval.py",
+            "voice_probes.py", "voice_fingerprints.json", "factor_eval.py", "factor_playback.py",
             "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py", "acoustic_pair.py",
             "uplink_cases.py", "status_peer.py", "name_cases.py", "short_cases.py", "short_probe.py"))
     files += ["server/bian_" + m + ".py" for m in MODULES]

@@ -68,6 +68,9 @@ def describe(steps):
 
 
 def check(config):
+    if (type(config.get("rule_conditions", False)) is not bool
+            or config.get("rule_conditions") and config.get("agent") is not True):
+        raise ValueError("rule_conditions requires the local agent and a boolean")
     cfg = config.get("planner")
     if cfg is not None:
         if (config.get("agent") is not True or not isinstance(cfg, dict)
@@ -179,6 +182,7 @@ class Planner:
         self.a = agent
         self.cfg = check(config)
         self.bound = None
+        self.rules = config.get("rule_conditions", False)
         self.db = agent.db
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS plan_steps(
@@ -286,14 +290,23 @@ class Planner:
             turn.finish(status)
 
     async def propose(self, goal, ident, source):
-        if not self.cfg or not 2 <= len(goal) <= 200 or UNTRUSTED.search(goal):
+        # Explicit local mode only. An invalid model proposal can never switch
+        # to this mode automatically or retain a previous approval.
+        local = goal.startswith("按规则")
+        predicate = condition.parse(goal[3:]) if local else None
+        if local and (not self.rules or not predicate):
+            return "本机规则未开启或条件不明确。请核对单个条件和要检查的字段。", "clarify"
+        if (not local and not self.cfg) or not 2 <= len(goal) <= 200 or UNTRUSTED.search(goal):
             return "请开启本机规划并直接说明目标、应用和条件。", "clarify"
         with self.db:
             self.db.execute("INSERT INTO plans VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (ident, self.a.scope, source, self.a.hub.session.epoch,
                  "planning", "plan", "", "", "", int(time.time()) + 60))
         try:
-            steps = await self.generate(dict(goal=goal))
+            if local:
+                steps = validate(condition.steps(predicate), self.a.hub.allowed, goal)
+            else:
+                steps = await self.generate(dict(goal=goal))
             if not self.current(ident, "planning"):
                 return "任务已中断。", "cancelled"
             if requires_receipt(steps):

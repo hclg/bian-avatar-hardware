@@ -4,6 +4,7 @@ database = "data/hub.sqlite"
 share_context = false
 move = false
 agent = false
+# rule_conditions = false  # explicit 规划按规则, requires agent and matching gateway condition_reads
 # profile = "local01"  # 每位用户应有独立 Windows 账户、令牌、数据库和不重复的代号
 # hindsight = "http://127.0.0.1:8888"  # 专用本机服务，仍需桌面明确开启
 apps = []

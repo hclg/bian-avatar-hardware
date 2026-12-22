@@ -29,8 +29,8 @@ def mix(raw, ref, mode):
     if mode == "stress":
         return old.mixture(raw, ref)
     signal = np.frombuffer(raw, "<i2").astype(np.float64)
-    if mode == "gain":
-        signal *= .64
+    if mode in ("gain", "quarter"):
+        signal *= .64 if mode == "gain" else .25
     if mode in ("noise", "combined"):
         signal += np.random.default_rng(5932).normal(0., 105., len(signal))
     if mode in ("echo", "combined"):
@@ -40,7 +40,7 @@ def mix(raw, ref, mode):
     return np.clip(np.rint(signal), -32768, 32767).astype("<i2").tobytes()
 
 
-def corpus(source, fresh):
+def corpus(source, fresh, full=False):
     if hashlib.sha256(Path(held.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest() != SEALED:
         raise ValueError("holdout changed")
     bank = held if fresh else old
@@ -50,7 +50,7 @@ def corpus(source, fresh):
         for dialog in bank.DIALOGS:
             for turn, item in enumerate(dialog):
                 n += 1
-                if fresh or n in old.DERIVED:
+                if full or fresh or n in old.DERIVED:
                     rows.append((n, turn, item, source.audio(item.text, sid)))
         yield sid, echo, rows
 
@@ -93,7 +93,7 @@ async def collect(ws, gateway, codec, item, frames):
     original = audit.route
     prior = ws.device.queries
     peer.last_brake_source = None
-    name = NAME.match(compact(item.text))
+    name = NAME.match(compact(item.text)) if item.goal != 'ignore' else None
 
     def route(text, **kw):
         heard = NAME.match(compact(text))
@@ -129,6 +129,8 @@ async def collect(ws, gateway, codec, item, frames):
             faint = cls.faint
 
             def fallback(instance, data):
+                from bian_acoustic import lift
+                record["contrast"] = lift(data, instance.voice.segment.threshold) is not None
                 accepted = faint(instance, data)
                 record["recovered"] = bool(accepted)
                 return accepted
@@ -217,7 +219,9 @@ async def evaluate(args):
     gateway = audit.bian_gateway.Gateway(cfg)
     if gateway.providers.budget.limit or cfg.get("text_input") or not gateway.providers.guard:
         raise ValueError("local binary only")
-    stimuli = list(corpus(audit.Source(args.vits), args.fresh))
+    if "quarter" in args.conditions and (args.fresh or args.conditions != ["quarter"]):
+        raise ValueError("quarter requires its own run on all 72 old cases")
+    stimuli = list(corpus(audit.Source(args.vits), args.fresh, "quarter" in args.conditions))
     startup = round(time.monotonic()-start, 2)
     failed = False
     async with (TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client,
@@ -234,7 +238,7 @@ if __name__ == "__main__":
     parser = audit.arguments()
     audit.ctc_options(parser)
     parser.add_argument("--vits", required=True, type=Path)
-    parser.add_argument("--conditions", nargs="+", choices=FACTORS, default=FACTORS)
+    parser.add_argument("--conditions", nargs="+", choices=(*FACTORS, "quarter"), default=FACTORS)
     parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--enhance", action="store_true")
     options = parser.parse_args()
