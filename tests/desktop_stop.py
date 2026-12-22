@@ -9,6 +9,30 @@ import test_bian_runtime as runtime
 
 
 class DesktopStop(runtime.Offline):
+    async def test_private_condition_and_cancel_have_distinct_delivery_ids(self):
+        binary = await build_client(self)
+        self.g.cfg.update(condition_reads=True, agent=True)
+        await self.add_hub(agent=True, profile="one", rule_conditions=True)
+        await self.connect()
+        await self.pair()
+        self.hub.delivery.admit = AsyncMock(wraps=self.hub.delivery.admit)
+        port = str(self.pc.port)
+        result = await run_client(binary, port, "routing", BIAN_ROVER_URL=str(self.server.make_url("/")),
+                                  BIAN_HUB_PORT=port)
+        self.assertIn("已取消", result)
+        ids = [call.args[0] for call in self.hub.delivery.admit.await_args_list]
+        self.assertEqual(len(ids), 2)
+        self.assertNotEqual(*ids)
+        for event in ids:
+            self.assertRegex(event, r"^[0-9a-f]{32}$")
+        self.assertIn("待确认", await self.hub.desktop("若电量小于19就检查饮品"))
+        replay = await self.pc.post("/api/v4/chat", headers=runtime.DESKTOP,
+                                    json=dict(message="取消任务", event_id=ids[1]))
+        self.assertEqual(replay.status, 409)
+        self.assertEqual(self.hub.agent.recent()["state"], "pending")
+        self.assertFalse(self.hub.session.messages)
+        self.assertFalse(self.launches)
+
     async def test_desktop_stop_fences_voice(self):
         binary = await build_client(self)
         await self.add_hub()
@@ -54,4 +78,5 @@ class DesktopStop(runtime.Offline):
 
 
 if __name__ == "__main__":
-    unittest.main(defaultTest="DesktopStop.test_desktop_stop_fences_voice")
+    unittest.main(defaultTest=["DesktopStop.test_desktop_stop_fences_voice",
+                               "DesktopStop.test_private_condition_and_cancel_have_distinct_delivery_ids"])

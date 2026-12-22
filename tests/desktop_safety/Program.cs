@@ -9,6 +9,14 @@ if (!rover.IsLoopback || !DesktopClient.ScopedHub) throw new InvalidOperationExc
 if (port.ToString() != Environment.GetEnvironmentVariable("BIAN_HUB_PORT")) throw new Exception();
 var state = await DesktopClient.Get("state");
 if (state?["local"]?.GetValue<bool>() != true) throw new InvalidOperationException();
+if (args.Length == 2 && args[1] == "routing") {
+    var sensitive = false;
+    var offer = await DesktopClient.Chat("若音量低于38且电量不超过六十才查称呼", true, "", "talk",
+        Array.Empty<Turn>(), _ => {}, CancellationToken.None, () => sensitive = true);
+    if (!sensitive || !offer.Contains("待确认")) throw new InvalidOperationException();
+    Console.WriteLine((await DesktopClient.CancelTask())["reply"]!.ToString());
+    return;
+}
 if (args.Length == 2 && args[1] == "simulation") {
     Environment.SetEnvironmentVariable("BIAN_ROVER_URL", null);
     Console.WriteLine(await DesktopClient.Manual("prepare"));

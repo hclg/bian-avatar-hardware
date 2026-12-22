@@ -239,7 +239,7 @@ public partial class MainWindow : Window
         if(IsStop(text)){Input.Clear();Interrupt();Toast(await Brake());return;}
         if(text=="取消任务" && hub){
             Input.Clear();
-            try{Toast((await Post("chat",new{message=text}))["reply"]!.ToString());}
+            try{Toast((await DesktopClient.CancelTask())["reply"]!.ToString());}
             catch{Toast("未确认取消，请在本机查看任务。");}
             return;
         }
