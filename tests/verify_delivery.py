@@ -128,6 +128,12 @@ def exercise(args, temp):
                 or summary["unknown"]!=1 or summary["physical_stop_verified"]):
             raise ValueError("inconsistent kit diagnostics")
         if role=="gateway":
+            missing = subprocess.run([python, "-B", "tests/recovery_eval.py", "--inventory"],
+                                     cwd=install, env=env, text=True, capture_output=True,
+                                     check=True, timeout=8)
+            if json.loads(missing.stdout) != dict(status="not_evaluated", complete=False, groups=[], seconds=0):
+                raise ValueError("missing human evaluation was marked complete")
+            print("PENDING: human voice evaluation not run (no materials)")
             snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
                                          events=[[1,"onset",1,1],[2,"stop_request",1,3]]))
             process = subprocess.run([python,"-I","server/bian_phase.py"],cwd=install,env=env,

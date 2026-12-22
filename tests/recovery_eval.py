@@ -8,6 +8,12 @@ import secrets
 import sys
 import time
 
+# Inventory without a source is an explicit deferral. It must work in a
+# minimal gateway kit before installing any optional acoustic dependencies.
+if __name__ == "__main__" and sys.argv[1:] == ["--inventory"]:
+    print(json.dumps(dict(status="not_evaluated",complete=False,groups=[],seconds=0)))
+    raise SystemExit(0)
+
 import psutil
 from aiohttp.test_utils import TestClient,TestServer
 import authorized_speech as local

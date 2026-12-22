@@ -8,6 +8,21 @@ import wave
 import authorized_speech as corpus
 
 
+class Deferred(unittest.TestCase):
+    def test_no_materials_is_not_a_pass(self):
+        import subprocess
+        import sys
+        cmd = [sys.executable, "-B", str(Path(__file__).with_name("recovery_eval.py")), "--inventory"]
+        result = subprocess.run([cmd[0], '-I', '-S', *cmd[1:]], capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout),
+                         dict(status="not_evaluated", complete=False, groups=[], seconds=0))
+        for bad in ("--strict", "--synthetic", "--split", "--restart"):
+            args = [bad, "dev"] if bad == "--split" else [bad]
+            result = subprocess.run(cmd + args, capture_output=True, text=True, timeout=8)
+            self.assertNotEqual(result.returncode, 0)
+
+
 class LocalConsent(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
