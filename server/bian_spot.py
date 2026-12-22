@@ -42,7 +42,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "open_zh", *CTC_FILES}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "open_zh", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -60,6 +60,9 @@ class Paraformer:
         if ("fine_frames" in cfg and type(cfg["fine_frames"]) is not bool
                 or (cfg.get("fine_frames") or "open_zh" in cfg) and cfg.get("acoustic_v2") is not True):
             raise ValueError("fine_frames (boolean) and open_zh require acoustic_v2")
+        if (type(cfg.get("weak_stop", False)) is not bool
+                or cfg.get("weak_stop") and cfg.get("fine_frames") is not True):
+            raise ValueError("weak_stop requires fine_frames and a boolean")
         self.competitors = {k: ChineseCTC(k, cfg[k]) for k in CTC_FILES if k in cfg}
         self.open_zh = OpenChinese(cfg["open_zh"]) if "open_zh" in cfg else None
         self.online = None

@@ -119,13 +119,15 @@ class Codec:
 class Segment:
     """Energy endpointing only. No speaker recognition or acoustic echo cancellation."""
 
-    def __init__(self, threshold=450, *, fine=False):
+    def __init__(self, threshold=450, *, fine=False, weak_stop=False):
         self.threshold = threshold
         self.fine = fine
+        self.weak_stop = weak_stop
         self.clear()
 
     def clear(self):
         self.audio = bytearray()
+        self.weak = bytearray() if self.weak_stop else None
         self.voice_ms = self.silent_ms = 0
         self.strong_ms = self.subframe_ms = self.since_strong = 0
 
@@ -156,6 +158,13 @@ class Segment:
                 self.silent_ms = 0
             else:
                 self.silent_ms += ms
+        # The normal 200 ms pre-roll may already have discarded a quiet onset.
+        # Preserve only an entire short utterance. Never classify a detached suffix.
+        if self.weak is not None:
+            if self.voice_ms >= 120 or len(self.weak)+len(pcm) > 96000:
+                self.weak = None
+            else:
+                self.weak.extend(pcm)
         self.audio.extend(pcm)
         if not self.voice_ms:
             self.audio = self.audio[-6400:]

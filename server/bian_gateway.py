@@ -244,7 +244,8 @@ class Voice:
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450),
-                               fine=gateway.cfg.get("asr", {}).get("fine_frames") is True)
+                               fine=gateway.cfg.get("asr", {}).get("fine_frames") is True,
+                               weak_stop=gateway.cfg.get("asr", {}).get("weak_stop") is True)
         self.codec = self.task = self.discovery = None
         self.serial = 0
         self.calls = {}
@@ -594,9 +595,15 @@ class Voice:
                     await self.submit(text=text, event=obj.get("event_id"))
 
     async def finish_segment(self):
+        weak = self.segment.weak
         audio = self.segment.flush()
         recognition, self.recognition = self.recognition, None
         monitor, self.monitor = self.monitor, None
+        if weak and not audio and self.reference:
+            if not monitor and len(self.scans) < 2:
+                monitor = Monitor(self)
+            if monitor:
+                monitor.weak = weak
         if monitor:
             monitor.finish(audio)
         if audio:

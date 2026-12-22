@@ -107,6 +107,22 @@ def decisive(result, onset, end):
             and -.12 <= stamps[0]-onset <= .24 and -.16 <= end-stamps[-1] <= .32)
 
 
+def lift(pcm, threshold):
+    """16 kHz, short full turns only. No gain on the conversation channel."""
+    import numpy as np
+    if not 3840 <= len(pcm) <= 96000 or len(pcm) % 320:
+        return None
+    x = np.frombuffer(pcm, "<i2").astype(np.float32)
+    level = np.sqrt(np.mean(x.reshape(-1, 160)**2, axis=1))
+    # Recover at most 12 dB. Require both foreground contrast and the normal
+    # minimum duration above the normal threshold on the recovered copy.
+    floor = np.quantile(level, .20)
+    gain = min(4., 30000./max(1., np.max(np.abs(x))))
+    if gain <= 1 or np.count_nonzero((level > 2*floor) & (gain*level >= threshold)) < 12:
+        return None
+    return x*(gain/32768.)
+
+
 class Monitor:
     """One segment, one brake. Only completed decisions survive an ordinary abort."""
 
@@ -122,6 +138,7 @@ class Monitor:
         self.onset = self.end = self.brake = None
         self.source = None
         self.secondary = ""
+        self.weak = None
         self.decided = False
         self.pause_pending = self.model.manual_pause and not playback and voice.manual
         self.job = asyncio.create_task(self.run())
@@ -213,6 +230,17 @@ class Monitor:
         finally:
             self.model.lock.release()
 
+    def faint(self, pcm):
+        x = lift(pcm, self.voice.segment.threshold)
+        if x is None or not self.model.lock.acquire(blocking=False):
+            return False
+        try:
+            # Require agreement across raw tempo and the existing primary decoder.
+            # No keyword fragments, text substitution or delivery to the agent.
+            return direct_stop(self.model.decode(x, 1., 0)) and direct_stop(self.model.decode(x))
+        finally:
+            self.model.lock.release()
+
     async def run(self):
         while True:
             frame = await self.frames.get()
@@ -237,6 +265,14 @@ class Monitor:
                     pass  # The normal endpoint is still active.
         if self.brake:
             return "stop", self.brake
+        if not pcm and self.weak and not self.playback:
+            try:
+                if await asyncio.to_thread(self.faint, self.weak):
+                    return await self.signal("stop", "weak")
+            except (OSError, RuntimeError, ValueError, TypeError):
+                pass
+            finally:
+                self.weak = None
         if not pcm or len(pcm) > 96000:
             return None, None
         # Compete rather than gating the first brake on the slower recognizer.
