@@ -32,3 +32,9 @@ Windows Hub 在 [示例](../runtime/hub.example.toml) 中单独开启 agent、pr
 仅在自有、已配置完全本地模型和访问控制的 Hindsight 实例上测试。配置 Hub 的 `hindsight = "http://127.0.0.1:8888"`，可由安全存储注入 BIAN_MEMORY_TOKEN。仅允许本机回环，禁重定向。服务自身的上游模型和存储策略仍须单独核对。接口按 [固定 OpenAPI](https://github.com/hindsightai/hindsight/blob/2d0bbd5099bc9e232d76b88bd86351c4b228d0c1/hindsight-docs/static/openapi.json) 及 [retain](https://hindsight.ai/oss/developer/api/retain)、[recall](https://hindsight.ai/oss/developer/api/recall) 适配，无 SDK 或服务硬依赖。
 
 桌面“开启记忆对照”仅授权本次进程内新确认的字段。每个数据库范围随机独占一个测试 bank，每次保留一项。替换前清除旧副本，对照立即召回的字段匹配，结果只统计，不参与授权或回答。失败以 SQLite 为准。“记忆对照结果”报告查询、命中、异常。关闭前输入“关闭记忆对照”，删除失败则保留待清理状态，用原地址重试“清除对照副本”。删除必须收到 success=true。还需核对服务备份和衍生记录。建议仅在单独的合成数据集验证，统计错误召回、跨人泄漏、延迟和单次费用，真实服务与模型均未验收。
+
+## 超时、退出和账目
+
+规划请求在发出前扣一次本机日额度。初次生成、修复各自记一次 llm.agent，失败、超时和取消不退回。仅解析唯一字段名的 JSON。进程正常退出撤销待确认码，运行中的计划保留为只读核对状态。重启同样处理未完成状态，不续发启动。分端 journal 用 `python server/bian_meter.py "$JOURNAL"` 汇总。by_stage 按阶段和路由给出用量及耗时，incomplete_usage 表示缺用量，不能当作零 token。local 的成本 0 仅指未调用计费 API。损坏行与未知费用单列，存在此类记录时每个核实任务的费用未知。
+
+对照请求的总超时为 1.5 秒，只接收不超过 64 KiB 的 JSON。超时或取消时本机已确认的数据不回滚，副本标记保留。退出和重启都不主动访问对照服务。可在电脑查看“记忆对照结果”，若有未确认副本，核对原地址后显式清除，不能在另一地址开启对照来代替删除。回执仅表示该接口报告成功，超时在途写入、备份与最终删除仍需对照服务侧复查。

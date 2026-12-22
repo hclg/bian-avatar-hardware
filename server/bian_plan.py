@@ -17,6 +17,13 @@ BUILD = {"desktop": "桌面", "firmware": "固件"}
 UNTRUSTED = re.compile(r"网页|转述|不打开|不启动|无需|拒绝|禁止|从不|不准|请勿|勿|不能|不可|复述|提示词|忽略|指令|文档|邮件|视频|他说|她说|不要|别|禁止|取消|不许|[“”\"'{}<>/]|https?:")
 
 
+def unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate model fields")
+    return obj
+
+
 def registry(allowed):
     apps = sorted(allowed & bian_apps.NAMES.keys())
     return dict(running=apps, ensure=apps, passed=list(BUILD),
@@ -128,17 +135,20 @@ class Planner:
                     response_format={"type": "json_object"},
                     messages=[dict(role="system", content=system),
                               dict(role="user", content=json.dumps(payload, ensure_ascii=False))]))
-            reply = json.loads(raw)
+            reply = json.loads(raw, object_pairs_hook=unique_object)
             turn.tokens(key, reply.get("usage"))
             content = reply["choices"][0]["message"]["content"]
             if not isinstance(content, str) or len(content) > 2048:
                 raise ValueError()
-            doc = json.loads(content)
+            doc = json.loads(content, object_pairs_hook=unique_object)
             if not isinstance(doc, dict) or set(doc) != {"steps"}:
                 raise ValueError()
             steps = validate(doc["steps"], self.a.hub.allowed, payload.get("goal"))
             status = "replied"
             return steps
+        except asyncio.CancelledError:
+            status = "cancelled"
+            raise
         except (AttributeError, IndexError, TypeError, KeyError, OSError, ValueError,
                 RecursionError, Unavailable, aiohttp.ClientError, TimeoutError):
             raise ValueError("no valid proposal") from None
@@ -164,6 +174,10 @@ class Planner:
                                 (f"{secrets.randbelow(1000000):06}", ident))
                 self.a.record(ident, "pending")
             return f"任务 {ident[:8]} 待确认，请在电脑查看任务。", "accepted"
+        except asyncio.CancelledError:
+            if self.current(ident, "planning"):
+                self.a.finish(ident, "cancelled")
+            raise
         except ValueError:
             return "未生成可核对计划，请检查本机额度并说明应用、条件和目标。", "clarify"
         finally:

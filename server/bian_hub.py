@@ -270,6 +270,8 @@ class Hub:
             if job:
                 job.cancel()
                 await asyncio.gather(job, return_exceptions=True)
+            if self.agent:
+                self.agent.shutdown()
             self.session.db.close()
 
     def application(self):

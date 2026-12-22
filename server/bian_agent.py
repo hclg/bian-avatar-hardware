@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -61,7 +62,8 @@ class Mirror:
                 parsed.scheme != "http"
                 or parsed.hostname not in ("127.0.0.1", "::1")
                 or parsed.path
-                or parsed.username
+                or parsed.username is not None
+                or parsed.password is not None
                 or parsed.query
                 or parsed.fragment
                 or not parsed.port
@@ -87,16 +89,19 @@ class Mirror:
                     json=data,
                     allow_redirects=False,
                 ) as r:
+                    if r.status != 200 or r.content_type != "application/json":
+                        return None
+                    body = bytearray()
+                    async for chunk in r.content.iter_chunked(8192):
+                        body.extend(chunk)
+                        if len(body) > 65536:
+                            return None
+                    reply = json.loads(body)
                     if data is None:
-                        if r.status != 200:
-                            return False
-                        reply = await r.json()
                         return isinstance(reply, dict) and reply.get("success") is True
-                    if r.status == 200:
-                        reply = await r.json()
-                        if isinstance(reply, dict):
-                            return reply
-        except (aiohttp.ClientError, OSError, TimeoutError, ValueError):
+                    if isinstance(reply, dict):
+                        return reply
+        except (aiohttp.ClientError, OSError, TimeoutError, ValueError, RecursionError):
             pass
         return None
 
@@ -136,6 +141,12 @@ class Agent:
         self.planner = bian_plan.Planner(self, config)
         self.expire(all_pending=True)
         self.db.commit()
+
+    def shutdown(self):
+        # Never contact a remote bank on exit or restart. Preserve unconfirmed deletion debt.
+        self.expire(all_pending=True)
+        with self.db:
+            self.db.execute("UPDATE mirror_state SET enabled=0 WHERE who=?", (self.scope,))
 
     def expire(self, all_pending=False, voice_only=False):
         sql = "UPDATE plans SET state='expired',code='',value='' WHERE who=? AND state='pending'"
@@ -420,10 +431,14 @@ class Agent:
             if cmd == "记忆对照结果":
                 m = self.setting()
                 return (
-                    f"对照 {m['queries']} 次，命中 {m['hits']}，异常 {m['errors']}。",
+                    f"对照 {m['queries']} 次，命中 {m['hits']}，异常 {m['errors']}。"
+                    + ("有副本未确认清除。" if m["dirty"] else ""),
                     "replied",
                 )
             if cmd in ("开启记忆对照", "关闭记忆对照", "清除对照副本"):
+                state = self.setting()
+                if state["dirty"] and self.mirror.url != state["origin"]:
+                    return "对照副本未清除，请核对原服务配置后清除。", "denied"
                 if not self.mirror.url:
                     return "未配置本机对照服务。", "denied"
                 enabled = cmd == "开启记忆对照"

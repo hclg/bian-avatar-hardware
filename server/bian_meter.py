@@ -20,6 +20,38 @@ UNITS = {
     "tool": ("calls",),
 }
 SOURCES = {"measured", "estimated", "missing", "local"}
+ROUTES = {"primary", "agent", "retry_primary", "fallback", "local"}
+RESULTS = {"verified", "replied", "accepted", "ignored", "cancelled", "denied",
+           "unavailable", "failed", "clarify"}
+
+
+def quantity(value):
+    return type(value) in (float, int) and 0 <= value <= 1e100 and math.isfinite(value)
+
+
+def valid_row(row):
+    def duration(value):
+        return type(value) is int and 0 <= value <= 2**63 - 1
+
+    if (not isinstance(row, dict) or not isinstance(row.get("turn"), str) or not row["turn"]
+            or not isinstance(row.get("status"), str) or row["status"] not in RESULTS
+            or not duration(row.get("ms")) or "first_audio_ms" not in row
+            or (row["first_audio_ms"] is not None and not duration(row["first_audio_ms"]))
+            or (row.get("shadow") is not None and type(row["shadow"]) is not bool)
+            or not isinstance(row.get("attempts"), dict)):
+        return False
+    for item in row["attempts"].values():
+        if (not isinstance(item, dict) or not duration(item.get("ms"))
+                or any(not isinstance(item.get(k), str) or item[k] not in choices
+                       for k, choices in (("stage", UNITS), ("route", ROUTES), ("source", SOURCES)))
+                or not isinstance(item.get("units"), dict)
+                or not item["units"].keys() <= set(UNITS[item["stage"]])
+                or not all(quantity(v) for v in item["units"].values())
+                or "cost" not in item or (item["cost"] is not None and not quantity(item["cost"]))
+                or (item["source"] == "missing" and item["cost"] is not None)
+                or (item["source"] == "local" and item["cost"] != 0)):
+            return False
+    return True
 
 
 class Meter:
@@ -27,7 +59,7 @@ class Meter:
         self.path = path
         self.prices = prices or {}
         for rate in self.prices.values():
-            if not isinstance(rate, (int, float)) or not math.isfinite(rate) or rate < 0:
+            if not quantity(rate):
                 raise ValueError("invalid unit price")
         self.errors = 0
 
@@ -61,7 +93,7 @@ class Turn:
         return round((time.monotonic() - self.started) * 1000)
 
     def attempt(self, stage, route="primary"):
-        if stage not in UNITS or route not in ("primary", "agent", "retry_primary", "fallback", "local"):
+        if stage not in UNITS or route not in ROUTES:
             raise ValueError("invalid stage or route")
         key = str(len(self.events))
         self.events[key] = dict(
@@ -81,7 +113,7 @@ class Turn:
         stage = e["stage"]
         if source not in SOURCES or not units.keys() <= set(UNITS[stage]):
             raise ValueError("invalid usage schema")
-        if any(type(n) not in (float, int) or n < 0 or not math.isfinite(n) for n in units.values()):
+        if any(not quantity(n) for n in units.values()):
             raise ValueError("invalid usage")
         cost = None
         if source == "local":
@@ -114,17 +146,7 @@ class Turn:
     def finish(self, status):
         if self.closed:
             return
-        if status not in (
-            "verified",
-            "replied",
-            "accepted",
-            "ignored",
-            "cancelled",
-            "denied",
-            "unavailable",
-            "failed",
-            "clarify",
-        ):
+        if status not in RESULTS:
             raise ValueError("invalid result")
         self.closed = True
         for event in self.events.values():
@@ -154,14 +176,10 @@ def summarize(lines):
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:
+        except (ValueError, TypeError, RecursionError):
             totals["invalid_lines"] += 1
             continue
-        if (not isinstance(row, dict) or not isinstance(row.get("turn"), str)
-                or not isinstance(row.get("status"), str) or type(row.get("ms")) is not int
-                or "first_audio_ms" not in row or not isinstance(row.get("attempts"), dict)
-                or any(not isinstance(e, dict) or not {"units","stage","route","source","ms","cost"} <= e.keys()
-                       for e in row.get("attempts", {}).values())):
+        if not valid_row(row):
             totals["invalid_lines"] += 1
             continue
         if row["turn"] in seen:
@@ -178,6 +196,11 @@ def summarize(lines):
             units.update(e["units"])
             group = by_stage.setdefault(e["stage"] + "." + e["route"], Counter())
             group[e["source"]] += 1
+            if e["units"].keys() != set(UNITS[e["stage"]]):
+                group["incomplete_usage"] += 1
+                totals["incomplete_usage"] += 1
+            for name, value in e["units"].items():
+                group[name] += value
             group["ms"] += e["ms"] or 0
             if e["cost"] is None:
                 group["unpriced"] += 1

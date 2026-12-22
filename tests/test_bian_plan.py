@@ -155,3 +155,32 @@ class Dynamic(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未确认", await job)
         self.assertIn("核对记录", await self.hub.desktop("继续任务"))
         self.assertEqual(len(self.launches), 1)
+
+    async def test_timeout_duplicate_fields_and_cancellation_charge_once(self):
+        from unittest.mock import patch
+        from bian_meter import summarize
+        await self.setup_model(3)
+        self.hub.meter.path = self.journal
+        bad = '{"steps":[],"steps":[{"tool":"running","arg":"qqmusic","when":"always"}]}'
+        duplicate = json.dumps({"choices": [{"message": {"content": bad}}]})
+        with patch("bian_plan.request", side_effect=[TimeoutError(), duplicate, asyncio.CancelledError()]):
+            for _ in range(2):
+                self.assertIn("未生成", await self.hub.desktop(GOAL))
+                self.assertEqual(self.a.recent()["state"], "failed")
+            with self.assertRaises(asyncio.CancelledError):
+                await self.hub.desktop(GOAL)
+        self.assertEqual(self.a.recent()["state"], "cancelled")
+        self.assertIn("额度", await self.hub.desktop(GOAL))
+        self.assertFalse(self.requests)
+        self.assertFalse(self.launches)
+        stats = summarize(self.journal.read_text().splitlines())
+        self.assertEqual(stats["by_stage"]["llm.agent"]["local"], 3)
+        self.assertEqual(stats["by_stage"]["llm.agent"]["incomplete_usage"], 3)
+
+    async def test_shutdown_invalidates_pending_approval(self):
+        await self.setup_model()
+        code = await self.propose()
+        self.a.shutdown()
+        self.assertEqual(self.a.recent()["state"], "expired")
+        self.assertIn("需要有效", await self.hub.desktop(code))
+        self.assertFalse(self.launches)

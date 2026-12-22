@@ -63,3 +63,24 @@ class MeterTests(unittest.TestCase):
             t.finish("verified")
             m.turn().finish("accepted")
             self.assertEqual(summarize(path.read_text().splitlines())["cost_per_verified"], 0.5)
+
+    def test_malformed_nested_usage_never_counts_as_a_verified_turn(self):
+        import json
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "events"
+            turn = Meter(path).turn()
+            turn.record(turn.attempt("llm", "agent"), "local")
+            turn.finish("cancelled")
+            good = path.read_text()
+            lines = [good]
+            for key, bad in (("cost", float("nan")), ("units", {"input": -1}),
+                             ("units", True), ("route", []), ("ms", "0"), ("source", "fake")):
+                row = json.loads(good)
+                row["status"] = "verified"
+                row["attempts"]["0"][key] = bad
+                lines.append(json.dumps(row))
+            stats = summarize(lines)
+            self.assertEqual(stats["costs_and_counts"]["invalid_lines"], 6)
+            self.assertEqual(stats["by_stage"]["llm.agent"]["incomplete_usage"], 1)
+            self.assertEqual(stats["outcomes"], {"cancelled": 1})
+            self.assertIsNone(stats["cost_per_verified"])

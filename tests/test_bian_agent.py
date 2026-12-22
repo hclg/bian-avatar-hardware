@@ -195,3 +195,67 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
             fail = False
             self.assertIn("已清除", await h.desktop("清除对照副本"))
             self.assertFalse(h.agent.setting()["dirty"])
+
+    async def test_timeout_shutdown_and_recovery_preserve_delete_debt(self):
+        started, resume = asyncio.Event(), asyncio.Event()
+        deletes = []
+        async def local(req):
+            if req.method == "DELETE":
+                deletes.append(req.path)
+                return web.json_response(dict(success=True))
+            started.set()
+            await resume.wait()
+            return web.json_response(dict(success=True))
+
+        api = web.Application()
+        api.router.add_route("*", "/{tail:.*}", local)
+        async with TestServer(api, host="127.0.0.1") as server:
+            url = str(server.make_url("/")).rstrip("/")
+            h = self.hub(hindsight=url)
+            await h.desktop("开启记忆对照")
+            job = asyncio.create_task(self.approve(h, "记住我的颜色是蓝并核对"))
+            await asyncio.wait_for(started.wait(), 2)
+            try:
+                self.assertIn("未确认", await asyncio.wait_for(job, 4))
+            finally:
+                resume.set()
+            self.assertEqual(h.agent.fact("颜色"), "蓝")
+            h.agent.shutdown()
+            self.assertFalse(h.agent.setting()["enabled"])
+            self.assertTrue(h.agent.setting()["dirty"])
+            other = self.hub(hindsight="http://127.0.0.1:9")
+            self.assertIn("原服务", await other.desktop("开启记忆对照"))
+            self.assertIn("未确认清除", await other.desktop("记忆对照结果"))
+            self.assertIn("待清理", await self.approve(other, "忘记我的颜色"))
+            self.assertIsNone(other.agent.fact("颜色"))
+            self.assertFalse(deletes)
+            again = self.hub(hindsight=url)
+            self.assertIn("已清除", await again.desktop("清除对照副本"))
+            self.assertEqual(len(deletes), 1)
+            self.assertFalse(again.agent.setting()["dirty"])
+
+    async def test_cancelled_retain_and_oversized_delete_reply(self):
+        started, resume = asyncio.Event(), asyncio.Event()
+        async def local(req):
+            if req.method == "DELETE":
+                return web.json_response(dict(success=True, extra="*" * 70000))
+            started.set()
+            await resume.wait()
+            return web.json_response(dict(success=True))
+
+        api = web.Application()
+        api.router.add_route("*", "/{tail:.*}", local)
+        async with TestServer(api, host="127.0.0.1") as server:
+            h = self.hub(hindsight=str(server.make_url("/")).rstrip("/"))
+            await h.desktop("开启记忆对照")
+            job = asyncio.create_task(self.approve(h, "记住我的饮品是水并核对"))
+            await asyncio.wait_for(started.wait(), 2)
+            job.cancel()
+            resume.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await job
+            self.assertTrue(h.agent.setting()["dirty"])
+            self.assertEqual(h.agent.fact("饮品"), "水")
+            self.assertIn("未确认", await self.approve(h, "忘记我的饮品"))
+            self.assertTrue(h.agent.setting()["dirty"])
+            self.assertIsNone(h.agent.fact("饮品"))
