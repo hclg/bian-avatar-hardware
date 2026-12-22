@@ -11,6 +11,7 @@ agent = false
 # hindsight = "http://127.0.0.1:8888"  # 仅限审批过的专用回环服务，写入结果未知时停用对照
 apps = []
 # bridge_url = "wss://gateway.invalid/bian/hub"
+# owner_chat = false  # 配对且浏览器逐次勾选才可交给本机回环主模型。无历史、不调用工具。
 # journal = "data/desktop-usage.jsonl"
 # 门限按本端每个 UTC 日的外部请求次数，示例保持关闭。与网关分配不同额度、路径和日志。
 # cloud_calls_per_day = 0

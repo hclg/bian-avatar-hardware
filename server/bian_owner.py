@@ -1,0 +1,407 @@
+"""One explicit, revocable owner grant for one gateway and device registration.
+
+No provisioning API, desktop proxy, motion command, audio capture or message store.
+"""
+import argparse
+import asyncio
+from contextlib import closing
+import datetime
+import hashlib
+import hmac
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import time
+import tomllib
+from urllib.parse import urlsplit
+
+from aiohttp import web
+
+import bian_identity as identity
+import bian_status
+from bian_limits import Deliveries
+from bian_link import record, secret
+from bian_providers import Unavailable
+
+ROOT = Path(__file__).resolve().parent.parent / "runtime" / "companion"
+HEADERS = {
+    "Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
+    "Content-Security-Policy":("default-src 'none'; script-src 'self'; style-src 'self'; "
+                               "connect-src 'self'; img-src 'self'; frame-ancestors 'none'; "
+                               "base-uri 'none'; form-action 'none'"),
+    "X-Content-Type-Options":"nosniff",
+    "Permissions-Policy":"microphone=(), camera=(), geolocation=()",
+}
+EVENT = re.compile("[0-9a-f]{32}")
+COMMANDS = {"chat","volume","battery","speak","silence","stop"}
+
+
+def settings(cfg):
+    if not {"owner_origin","owner_database"}.intersection(cfg):
+        return
+    origin = cfg.get("owner_origin","")
+    url = urlsplit(origin)
+    if (cfg.get("role") != "gateway" or not cfg.get("owner_database")
+            or cfg["owner_database"] == ":memory:" or not url.hostname
+            or origin != "https://" + url.netloc or not origin.isascii()
+            or not re.fullmatch(r"[a-zA-Z0-9.-]+(?::[0-9]{1,5})?",url.netloc)
+            or url.port == 0):
+        raise ValueError("owner access needs an exact HTTPS origin and a dedicated persistent database")
+    return Path(cfg["owner_database"]).absolute(), origin
+
+
+def registration(cfg, ident):
+    return (identity.active(cfg["registry"],ident) if cfg.get("registry")
+            else identity.digest(secret("BIAN_ROVER_TOKEN")))
+
+
+def scope(ident, fingerprint):
+    return identity.digest("owner-v1:" + ident + ":" + fingerprint)
+
+
+def provision(cfg, device, client, output=None, hours=24):
+    """Local CLI only. The device key never becomes a browser credential."""
+    path, _ = settings(cfg) or (None,None)
+    if (not path or path.is_symlink() or not 1 <= hours <= 168
+            or (device.lower(),client) != (os.environ["BIAN_DEVICE_ID"].lower(),os.environ["BIAN_CLIENT_ID"])):
+        raise ValueError("check explicit target and owner settings")
+    ident = identity.key(device,client)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE IF NOT EXISTS owner (id TEXT PRIMARY KEY, binding TEXT, token TEXT, until INTEGER)")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM owner WHERE id=?", (ident,))
+        if output is None:
+            return
+        fingerprint = registration(cfg,ident)
+        if not fingerprint:
+            raise ValueError("registration unavailable")
+        token = secrets.token_urlsafe(32)
+        db.execute("INSERT INTO owner VALUES(?,?,?,?)",
+                   (ident,scope(ident,fingerprint),identity.digest(token),int(time.time())+hours*3600))
+        with os.fdopen(os.open(output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as target:
+            target.write(token+"\n")
+            target.flush()
+            os.fsync(target.fileno())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation",choices=("grant","revoke"))
+    parser.add_argument("config",type=Path)
+    parser.add_argument("--device",required=True)
+    parser.add_argument("--client",required=True)
+    parser.add_argument("--output",type=Path)
+    parser.add_argument("--hours",type=int,default=24)
+    args = parser.parse_args()
+    if bool(args.output) != (args.operation == "grant"):
+        parser.error("use a new --output file only for grant")
+    try:
+        from bian_runtime import storage
+        with args.config.open("rb") as file:
+            cfg = tomllib.load(file)
+        storage(cfg)
+        provision(cfg,args.device,args.client,args.output,args.hours)
+    except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
+        raise SystemExit("Owner change unconfirmed. Check target, paths, permissions and registration.") from None
+    print("Owner change committed locally.")
+
+
+def reply(message, outcome="unavailable", via="gateway"):
+    return dict(message=message,outcome=outcome,via=via,physical_stop_verified=False)
+
+
+def local(cfg, name):
+    provider = cfg.get(name)
+    return bool(provider and provider.get("cloud", False) is False)
+
+
+class Console:
+    def __init__(self, gateway):
+        self.g = gateway
+        self.path, self.origin = settings(gateway.cfg)
+        self.events = Deliveries(self.path,"owner:"+gateway.ident)
+        self.urgent = Deliveries(None,"owner-stop")
+        self.boot = secrets.token_hex(16)
+        self.busy = False
+        self.speaking = None
+        self.revision = 0
+        self.clients = 0
+
+    def permitted(self, digest):
+        try:
+            fingerprint = registration(self.g.cfg,self.g.ident)
+            if not fingerprint or self.path.is_symlink():
+                return False
+            with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=0)) as db:
+                row = db.execute("SELECT binding,token,until FROM owner WHERE id=?", (self.g.ident,)).fetchone()
+            return bool(row and row[0] == scope(self.g.ident,fingerprint)
+                        and hmac.compare_digest(digest,row[1]) and time.time() < row[2]
+                        and digest != fingerprint
+                        and (not self.g.link.token or digest != identity.digest(self.g.link.token)))
+        except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
+            return False
+
+    def peer(self):
+        peer = self.g.active
+        if peer and not peer.ws.closed and peer.valid():
+            return peer
+
+    def view(self, peer, digest):
+        return identity.digest(self.boot+digest+(peer.session if peer else "offline"))
+
+    async def computer(self, peer):
+        link = self.g.link
+        if not link.token:
+            return "disabled", {}
+        ws = link.socket
+        if not ws or ws.closed:
+            return "offline", {}
+        if not link.compatible:
+            return "incompatible", {}
+        if not peer:
+            return "no_device", {}
+        result = await link.call(self.g.alias,"capabilities",peer_session=peer.session)
+        if ws is not link.socket or not link.compatible or self.peer() is not peer:
+            return "unknown", {}
+        if result == {"paired":False}:
+            return "unpaired", {}
+        if (result.get("paired") is True and isinstance(result.get("epoch"),str)
+                and EVENT.fullmatch(result["epoch"]) and result.get("session")==peer.session):
+            return "paired", result
+        return "unknown", {}
+
+    def ticket(self, capabilities, view):
+        if capabilities.get("owner_chat") is True:
+            return identity.digest(view + capabilities["epoch"] + self.g.link.generation)
+
+    async def snapshot(self, peer, digest):
+        pc, caps = await self.computer(peer)
+        if peer is not self.peer():
+            peer, pc, caps = self.peer(), "unknown", {}
+        view = self.view(peer,digest)
+        config = self.g.cfg
+        return dict(cloud="online", device=bool(peer), computer=pc, view=view,
+                    windows=self.ticket(caps,view),
+                    model=local(config,"llm"), task=bool(caps.get("agent") and config.get("agent")),
+                    apps=bool(caps.get("apps") and config.get("app")),
+                    reads=bool(peer and bian_status.TOOL in peer.tools),
+                    speak=bool(peer and peer.uplink=="button-half-v1" and local(config,"tts")),
+                    playing=bool(peer and (peer.playing or self.speaking is peer.task and self.speaking)),
+                    stop=bool(peer and (peer.control.mode or "self.chassis.move" in peer.tools)),
+                    uplink=peer.uplink if peer else "disconnected", motion=False)
+
+    def routes(self, app):
+        for name in ("","app.css","app.js"):
+            if not (ROOT/(name or "index.html")).is_file():
+                raise ValueError("missing companion UI files")
+            app.router.add_get("/companion/"+name,self.asset)
+        app.router.add_post("/companion/api",self.api)
+
+    async def asset(self, request):
+        if request.host != urlsplit(self.origin).netloc or request.query_string:
+            raise web.HTTPNotFound()
+        name = request.path.rsplit("/",1)[-1] or "index.html"
+        return web.FileResponse(ROOT/name,headers=HEADERS)
+
+    async def api(self, request):
+        if (request.host != urlsplit(self.origin).netloc or request.query_string
+                or request.headers.getall("Origin",[]) != [self.origin]
+                or request.content_type != "application/json"):
+            raise web.HTTPForbidden()
+        headers = request.headers.getall("Authorization",[])
+        if len(headers)!=1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}",headers[0]):
+            raise web.HTTPUnauthorized()
+        digest = identity.digest(headers[0][7:])
+        if not self.permitted(digest):
+            raise web.HTTPUnauthorized()
+        if not request.content_length or request.content_length > 4096:
+            raise web.HTTPBadRequest()
+        try:
+            data = await request.json(loads=record)
+            op = data["op"]
+            if data == {"op":"state"}:
+                if self.clients >= 4:
+                    raise web.HTTPTooManyRequests()
+                self.clients += 1
+                try:
+                    result = await self.snapshot(self.peer(),digest)
+                finally:
+                    self.clients -= 1
+            else:
+                fields = {"op","id","view"}
+                if op in ("chat","speak"):
+                    fields.add("text")
+                    if not (isinstance(data["text"],str) and 0 < len(data["text"].strip()) <= 180):
+                        raise ValueError()
+                if op == "chat" and "windows" in data:
+                    fields.add("windows")
+                    if not re.fullmatch("[a-f0-9]{64}",data["windows"]):
+                        raise ValueError()
+                if op not in COMMANDS or set(data)!=fields or not EVENT.fullmatch(data["id"]):
+                    raise ValueError()
+                result = await self.command(data,digest)
+        except (ValueError,TypeError,KeyError):
+            raise web.HTTPBadRequest() from None
+        if not self.permitted(digest):
+            raise web.HTTPUnauthorized()
+        return web.json_response(result,headers=HEADERS)
+
+    async def command(self, data, digest):
+        op = data["op"]
+        peer = self.peer()
+        if data["view"] != self.view(peer,digest):
+            raise web.HTTPConflict(text="session_changed")
+        if not self.permitted(digest):
+            raise web.HTTPUnauthorized()
+        if op in ("stop","silence"):
+            # A slow database writer, model or previous question must never queue a stop.
+            urgent = await self.urgent.admit(data["id"],bridge=op)
+            if urgent=="duplicate":
+                raise web.HTTPConflict(text="duplicate")
+            if urgent=="unavailable":
+                # Never disable a new brake because a replay window is full.
+                self.urgent.memory.pop(next(iter(self.urgent.memory)))
+                await self.urgent.admit(data["id"],bridge=op)
+            if not peer:
+                return reply("机器人离线，未发送。请现场确认。")
+            job = peer.emergency() if op=="stop" else None
+            self.revision += 1
+            active = peer.playing or self.speaking is not None and peer.task is self.speaking
+            if active:
+                await peer.interrupt(playback_only=True,defer=True)
+            if job:
+                message, status = await asyncio.shield(job)
+                return reply(message,status if status=="accepted" else "unknown")
+            if not active:
+                return reply("当前没有进行中的播报，未发送制动请求。")
+            try:
+                if peer.cut:
+                    async with asyncio.timeout(1):
+                        await asyncio.shield(peer.cut)
+                return reply("已取消网关播报，设备是否静音未确认。没有制动。","cancelled")
+            except (TimeoutError,ConnectionError,RuntimeError):
+                return reply("设备端停播未确认。没有制动。","unknown")
+        if self.busy:
+            raise web.HTTPTooManyRequests()
+        self.busy = True
+        revision = self.revision
+        turn = None
+        status = "failed"
+        try:
+            admitted = await self.events.admit(data["id"])
+            if admitted=="duplicate":
+                raise web.HTTPConflict(text="duplicate")
+            if admitted!="new":
+                raise web.HTTPServiceUnavailable()
+            def valid():
+                return self.peer() is peer and self.permitted(digest) and self.revision == revision
+            if not valid():
+                raise web.HTTPConflict(text="session_changed")
+            turn = self.g.meter.turn()
+            result = await self.execute(data,peer,valid,turn)
+            status = result["outcome"]
+            if status not in ("verified","accepted","replied","denied","cancelled"):
+                status = "unavailable"
+            if not valid():
+                return reply("连接、授权或当前轮次已变化，结果未知。不会补发。","unknown")
+            return result
+        except (Unavailable,TimeoutError,ConnectionError,RuntimeError,OSError):
+            return reply("本次请求未获确认，不会自动重试。","unknown")
+        finally:
+            self.busy = False
+            if turn:
+                turn.defer(status)
+
+    async def execute(self, data, peer, valid, turn):
+        op = data["op"]
+        if op=="chat":
+            return await self.chat(data,peer,valid,turn)
+        if not peer:
+            return reply("机器人离线，未向设备发送请求。")
+        if op=="speak":
+            if peer.uplink!="button-half-v1":
+                return reply("设备没有声明按键半双工能力，未主动推送语音。")
+            if not local(self.g.cfg,"tts"):
+                return reply("网关未配置本地语音合成，未播报。")
+            # The button window is owned by firmware. No listen, wake or
+            # extension is sent from the browser. Avoid interrupting a live turn.
+            if (peer.playing or peer.manual or peer.segment.voice_ms or peer.stops or peer.retired
+                    or peer.task and not peer.task.done()):
+                return reply("设备正在收音、播报或处理请求，未插入播报。")
+            async def ready():
+                return valid() and not peer.manual and not peer.stops
+            job = peer.task = self.speaking = asyncio.create_task(
+                peer.say(data["text"],turn,bound=ready,continuous=valid))
+            try:
+                await asyncio.shield(job)
+                return reply("音频已发到当前连接，设备没有播放回执，未确认出声。","accepted")
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise
+                return reply("播报已中断或合成失败，设备播放结果未知。","unknown")
+            except (ValueError,OSError,Unavailable):
+                return reply("语音合成或发送未完成，设备播放结果未知。","unknown")
+            finally:
+                if self.speaking is job:
+                    self.speaking = None
+                if peer.task is job and (not job.done() or peer.playing):
+                    await peer.interrupt(playback_only=True,defer=True)
+        if bian_status.TOOL not in peer.tools:
+            return reply("设备没有声明状态读取工具，无法核实读数。")
+        start = time.monotonic()
+        key = turn.attempt("tool","local")
+        try:
+            async with asyncio.timeout(bian_status.MAX_AGE):
+                result = await peer.rpc("tools/call",name=bian_status.TOOL,arguments={})
+            if not valid() or time.monotonic()-start >= bian_status.MAX_AGE:
+                raise ValueError()
+            # Same strict data checks as paired voice. Owner consent does not
+            # create a pairing, grant a voice turn, or satisfy an agent predicate.
+            readings = bian_status.readings(result,peer)
+            message, outcome = bian_status.render(op,readings)
+            return reply(message,outcome)
+        except (TimeoutError,ValueError,KeyError,IndexError,TypeError,AttributeError,
+                RecursionError,OverflowError,ConnectionError):
+            return reply("没有核实到本次读数，不使用历史值。","unknown")
+        finally:
+            turn.record(key,"local",calls=1)
+
+    async def chat(self, data, peer, valid, turn):
+        text = data["text"].strip()
+        plain = text.rstrip("。！!?？")
+        if plain in ("你好","在吗","彼岸","你好彼岸","彼岸你好"):
+            return reply("我在。可以问我时间、查看连接，或用设备面板发送请求。","replied")
+        if plain in ("现在几点","现在几点了","几点了","今天几号","今天星期几"):
+            stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
+            return reply(stamp.strftime("北京时间 %m 月 %d 日 %H:%M") + "，星期" + "一二三四五六日"[stamp.weekday()]+"。","replied")
+        if plain in ("帮助","你能做什么","怎么用"):
+            return reply("聊天只回复文字。读数、播报、停播和请求制动请使用设备面板。电脑任务须在 Windows 端确认。","replied")
+        if re.search(r"打开|运行|执行|应用|程序|文件|记忆|偏好|确认任务|审批|记住|我叫|授权|提醒",text):
+            return reply("电脑任务和个人数据只可在已授权的 Windows 端处理。本次未执行，不会补做。","denied")
+        if re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
+            return reply("聊天不会控制设备。请使用设备面板查询或发出只停请求。","denied")
+        if local(self.g.cfg,"llm"):
+            try:
+                answer = await self.g.providers.chat(text,[],turn,primary_only=True)
+                return reply(answer,"replied","gateway_model")
+            except (Unavailable,TimeoutError,OSError):
+                return reply("网关本地模型没有应答，未转发其他服务。","unknown")
+        if "windows" not in data:
+            return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
+        ws = self.g.link.socket
+        _, caps = await self.computer(peer)
+        if not valid() or ws is not self.g.link.socket or data["windows"] != self.ticket(caps,data["view"]):
+            return reply("电脑连接、配对或授权已变化，未转发。","denied")
+        result = await self.g.link.call(self.g.alias,"owner_chat",peer_session=peer.session,
+            epoch=caps["epoch"],event=data["id"],text=text)
+        if (valid() and ws is self.g.link.socket and result.get("epoch")==caps["epoch"]
+                and isinstance(result.get("answer"),str) and 0 < len(result["answer"]) <= 180):
+            return reply(result["answer"],"replied","windows_model")
+        return reply("电脑未确认结果，不重试，也不切换模型。","unknown","windows_model")
+
+
+if __name__=="__main__":
+    main()

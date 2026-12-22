@@ -7,6 +7,9 @@ address = "enforce"
 threshold = 450
 timeout = 10
 bridge = false
+# 浏览器入口默认关闭。先读 docs/CLOUD.md，单独签发限时主人访问码并选择配套代理配置。
+# owner_origin = "https://robot.example.invalid"
+# owner_database = "data/owner.sqlite"
 # condition_reads = false  # 只在已配对桥接上开启。与 Hub 同版，逐次核验会话和采样时标
 # registry = "data/rover.db"  # 新板或迁移后启用，替代 BIAN_ROVER_TOKEN
 # legacy_discovery = true  # 仅旧固件允许无令牌发现，不提供口令或升级包
