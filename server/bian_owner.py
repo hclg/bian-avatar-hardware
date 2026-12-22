@@ -387,7 +387,7 @@ class Console:
             return reply("电脑任务和个人数据只可在已授权的 Windows 端处理。本次未执行，不会补做。","denied")
         if re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
             return reply("聊天不会控制设备。请使用设备面板查询或发出只停请求。","denied")
-        if local(self.g.cfg,"llm"):
+        if "windows" not in data and local(self.g.cfg,"llm"):
             try:
                 answer = await self.g.providers.chat(text,[],turn,primary_only=True)
                 return reply(answer,"replied","gateway_model")

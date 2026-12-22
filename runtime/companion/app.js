@@ -69,7 +69,7 @@ function render(s) {
         "电脑程序、文件、私人记忆和审批当前不可用，不会在恢复后补做。";
     el("model").textContent=!s?"云端连接中断。":s.model?"优先使用云端规则。已配置本地模型，可用性以本次应答为准。":
         "基础问答由云端处理。"+(s.windows?"可单次选择电脑模型。":"未配置可用的本地模型。");
-    el("permission").hidden=!s?.windows||s.model;
+    el("permission").hidden=!s?.windows;
     controls();
 }
 function bubble(text,source) {
@@ -111,7 +111,7 @@ async function action(op,text) {
     const data={op,id:crypto.randomUUID().replaceAll("-",""),view:state.view};
     if(text)data.text=text;
     if(op==="chat"){
-        if(el("usePc").checked && state.windows && !state.model)data.windows=state.windows;
+        if(el("usePc").checked && state.windows)data.windows=state.windows;
         el("usePc").checked=false;
         bubble(text);
         el("text").value="";

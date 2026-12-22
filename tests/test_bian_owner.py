@@ -339,12 +339,19 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         unavailable=await self.client(web.Application())
         self.cfg.update(llm={"url":str(unavailable.make_url("/")).rstrip("/"),"model":"offline"},
                         fallback=await self.model())
-        data=await self.event("chat",text="描述白云",windows=ticket)
+        data=await self.event("chat",text="描述白云")
         result=await self.act(data)
         self.assertEqual(result["outcome"],"unknown")
         self.assertIn("未转发",result["message"])
         self.assertFalse(self.hits)
-        self.assertEqual((await self.raw(data)).status,409)
+        self.assertEqual((await self.raw(dict(data,windows=ticket))).status,409)
+        self.assertFalse(self.hits)
+        # No fallback for this event. A new, explicitly scoped question may
+        # use a healthy computer without changing gateway settings.
+        next_question=await self.event("chat",text="介绍一座山",windows=ticket)
+        self.assertEqual((await self.act(next_question))["via"],"windows_model")
+        self.assertEqual(len(self.hits),1)
+        self.assertNotIn("描述白云",str(self.hits))
 
     async def test_no_pc_configuration_device_heartbeat_and_replacement(self):
         # The first registration and owner login must not require a PC secret.
