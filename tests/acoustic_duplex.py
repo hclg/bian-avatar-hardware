@@ -148,7 +148,8 @@ class Duplex(manual.Manual):
             await until(lambda: "stop" in self.ops[boundary:] and not peer.stops)
         except TimeoutError:
             pass  # Still send the real endpoint once. Count any late brake separately.
-        early = peer.last_brake_source == "stream" and self.ops[boundary:] == ["stop"]
+        early = peer.last_brake_source in (("stream", "manual_pause") if args.manual_pause
+                                           else ("stream",)) and self.ops[boundary:] == ["stop"]
         elapsed = round((time.monotonic()-start)*1000)
         consumed.clear()
         await ws.send_json(dict(type="listen", state="stop"))
@@ -162,6 +163,32 @@ class Duplex(manual.Manual):
         self.assertTrue(early, "no confirmed streaming brake before endpoint")
         if not args.stale_first:
             await overlap("stale", "我在", halt, .0, 0, 0, "stop", stale=True)
+        if args.manual_pause:
+            # Challenge the optional hold with non-commands after a successful brake.
+            for i, phrase in enumerate(("电视说停车", "听一下", "停止播报", "不要前进"), 1):
+                audio = await near(phrase)
+                boundary = len(self.ops)
+                trigger = asyncio.Event()
+                loop = asyncio.get_running_loop()
+                pause = bian_acoustic.Monitor.paused_stop
+
+                def checked(monitor, pcm):
+                    value = pause(monitor, pcm)
+                    loop.call_soon_threadsafe(trigger.set)
+                    return value
+
+                with patch.object(bian_acoustic.Monitor, "paused_stop", checked):
+                    await ws.send_json(dict(type="listen", state="start", mode="manual"))
+                    for packet in codec.encode(np.pad(audio, (0, 6400)).astype("<i2").tobytes()):
+                        await ws.send_bytes(packet)
+                    await asyncio.wait_for(trigger.wait(), 2)
+                    consumed.clear()
+                    await ws.send_json(dict(type="listen", state="stop"))
+                    await ws.send_json(dict(type="abort"))
+                    await asyncio.wait_for(consumed.wait(), 2)
+                    await until(lambda: not peer.stops and not peer.scans)
+                self.assertEqual(self.ops[boundary:], [])
+                print(json.dumps(dict(fixture="manual_negative", i=i, requests=0)), flush=True)
         self.assertEqual(self.count, 1)
         self.assertEqual(self.launches, [])
 
@@ -170,10 +197,13 @@ if __name__ == "__main__":
     parser = arguments()
     parser.add_argument("--vits", type=Path, required=True)
     parser.add_argument("--stale-first", action="store_true")
+    parser.add_argument("--manual-pause", action="store_true")
     args = parser.parse_args()
     args.mode = "candidate"
     try:
         config = settings(args)
+        if args.manual_pause:
+            config["asr"]["manual_pause"] = True
     except (ValueError, OSError, RuntimeError) as exc:
         parser.error(str(exc))
     unittest.main(argv=[sys.argv[0]], defaultTest="Duplex.exercise")

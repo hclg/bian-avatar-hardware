@@ -38,6 +38,10 @@ class Acoustic(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "read-only"):
                 Providers(dict(asr=dict(engine=engine, acoustic_v2=True)))
 
+    def test_pause_probe_cannot_enable_legacy_actions(self):
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            Providers(dict(asr=dict(engine="vosk", manual_pause=True)))
+
     def test_vits_hash_before_native_load(self):
         from acoustic_source import Source
         with self.assertRaisesRegex(ValueError, "missing offline speech file"):

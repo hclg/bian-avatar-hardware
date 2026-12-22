@@ -122,6 +122,7 @@ class Monitor:
         self.onset = self.end = self.brake = None
         self.source = None
         self.decided = False
+        self.pause_pending = self.model.manual_pause and not playback and voice.manual
         self.job = asyncio.create_task(self.run())
         voice.scans.add(self.job)
         self.job.add_done_callback(self._done)
@@ -188,6 +189,18 @@ class Monitor:
                     cues.append("silence")
             return "silence" if len(cues) == 2 else None
 
+    def paused_stop(self, pcm):
+        # The button may stay held after a rejected pinyin stream. One independent,
+        # full-buffer pass, never a substring and never a conversation or grant.
+        import numpy as np
+        if not self.model.lock.acquire(blocking=False):
+            return False
+        try:
+            x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+            return any(direct_stop(self.model.decode(x, 1., pad)) for pad in (0, 1280))
+        finally:
+            self.model.lock.release()
+
     async def run(self):
         while True:
             frame = await self.frames.get()
@@ -201,6 +214,15 @@ class Monitor:
                 continue
             if match:
                 return await self.signal("stop", "stream")
+            if (self.pause_pending and self.decided and not self.brake and self.frames.empty()
+                    and self.voice.monitor is self and self.voice.segment.silent_ms >= 240
+                    and 0 < len(self.voice.segment.audio) <= 96000):
+                self.pause_pending = False
+                try:
+                    if await asyncio.to_thread(self.paused_stop, bytes(self.voice.segment.audio)):
+                        return await self.signal("stop", "manual_pause")
+                except (OSError, RuntimeError, ValueError, TypeError):
+                    pass  # The normal endpoint is still active.
         if self.brake:
             return "stop", self.brake
         if not pcm or len(pcm) > 96000:

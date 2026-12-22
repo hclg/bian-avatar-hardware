@@ -12,6 +12,8 @@ wake_model = "/opt/bian/experimental/kws"
 stop_guard = true
 # Optional experimental stream and echo checks. Requires both settings above.
 # acoustic_v2 = true
+# Optional one-shot check while a manual listen is still open. Requires acoustic_v2.
+# manual_pause = true
 
 [tts]
 engine = "espeak-ng"
