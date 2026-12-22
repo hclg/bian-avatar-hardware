@@ -53,6 +53,9 @@ class Loop:
         self.prefix = "彼岸规划" if provider else "彼岸规划按规则"
         self.journals = [root/"gateway.log", root/"hub.log"]
 
+    def configure(self, config):
+        """Allow the route comparison to select a declared Hub profile."""
+
     @asynccontextmanager
     async def opened(self):
         async with AsyncExitStack() as stack:
@@ -81,6 +84,7 @@ class Loop:
             if self.provider:
                 config["planner"] = dict(self.provider, constrained=True, paired_conditions=True,
                                          calls_per_day=20)
+            self.configure(config)
             bian_runtime.check(config)
             self.hub = Hub(config,launch=forbidden,probe=forbidden)
             self.agent = self.hub.agent
