@@ -52,7 +52,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         return c
 
     async def asyncSetUp(self):
-        env = patch.dict(os.environ, ENV)
+        env = patch.dict(os.environ, ENV, BIAN_MEMORY_TOKEN="")
         env.start()
         self.addCleanup(env.stop)
         tmp = tempfile.TemporaryDirectory()

@@ -28,7 +28,7 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        env = patch.dict(os.environ, BIAN_DESKTOP_TOKEN=uuid.uuid4().hex)
+        env = patch.dict(os.environ, BIAN_DESKTOP_TOKEN=uuid.uuid4().hex, BIAN_MEMORY_TOKEN="")
         env.start()
         self.addCleanup(env.stop)
         self.config = dict(

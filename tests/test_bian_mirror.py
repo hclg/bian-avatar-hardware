@@ -54,6 +54,8 @@ class MirrorReceipt(unittest.IsolatedAsyncioTestCase):
         self.url = str(server.make_url("/")).rstrip("/")
         self.journal = Path(self.tmp.name) / "journal"
         self.h = self.hub(hindsight=self.url, journal=str(self.journal))
+        if "Authorization" in self.h.agent.mirror.headers:
+            self.fail("loopback tests inherited an ambient credential")
         self.assertIn("已开启", await self.h.desktop("开启记忆对照"))
 
     async def pending(self, op, task="记住我的饮品是水并核对"):
