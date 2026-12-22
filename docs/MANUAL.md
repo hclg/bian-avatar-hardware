@@ -1,5 +1,7 @@
 # 新板点动与撤权
 
+桌面 POST /api/v4/revoke 只有在收到明确、及时且一致的撤权回执时才返回 ok=true 与 revoked=true。未确认时两项均为 false，outcome=unknown。physical_stop_verified 始终为 false。详见[独立回环与本地诊断](CLOCKS.md)。
+
 原版 [方向键](../bian-app/index.html) 由 mv() 向 /api/rover/move 发四向或刹车请求，旧代理再转到 /api/move。新板沿用四个方向名称，不继承网页的速度、持续时间、动作编排或通用代理。旧车保留原版手控台和原固件，WPF 仍通过 BIAN_ROVER_URL 独立发送 /api/move 刹车并读 /api/status。不要将新镜像用于现车。新板没有开放 HTTP 方向接口。默认 stop-v1 只接受急停，沿用四路关闭策略。远端回执只证明软件受理。失联或任何不确定状态请立即现场停机。
 
 在无动力测试环境中，网关和 Hub 的 TOML 顶层均显式设 manual_sim=true，测试固件显式选 CONFIG_BIAN_SIM_MANUAL=y，或者运行 tests/test_bian_manual.py 的主机 C++ 替身。模拟器无物理输出接口。设备需先通过现有身份认证、建立音频 WS 并配对。在 WPF 设备页选择准备单次点动，三秒内选一个方向。无自动重复，每一步重新准备。语音、模型与原 permit 均不能启动。断桥时桌面直达仅适用于原车，新板依靠本地超时与独立现场停机。

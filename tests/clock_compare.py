@@ -74,7 +74,12 @@ def trace(version,session,record):
         if data["path"] not in (None,"stream","natural","primary","barge_primary","spectral",
                                 "open_zh","named_brake","keyword","ctc_offline","weak","residual"):
             raise ValueError("unrecognized stop path")
+        if r["status"] not in ("no_segment","ignored","replied","failed","verified","accepted",
+                               "cancelled","denied","unavailable"):
+            raise ValueError("unknown result")
         data.update(session=session,seq=seq,send_frame=sent,device_ack_frame=latest,device_reply_ms=ack,
+                    status=r["status"],reads=r["reads"],reply_packets=r["packets"],events=r["events"],
+                    unknown=any(k=="ack_unknown" for k,*_ in r["stages"]),
                     natural_cpu_us=cpu.get(first),natural_result=next(
                         (key for key,*_ in r["stages"] if key in
                          ("natural_stop","natural_reject","natural_silence","natural_error")),None))
@@ -161,7 +166,7 @@ def compare(args):
             writer.writeheader()
             for row in rows:
                 for column,value in row.items():
-                    if column not in ("version","goal","path","echo","natural_result","group","sid"):
+                    if column not in ("version","goal","path","echo","natural_result","group","sid","status"):
                         if value is not None and (type(value) not in (float,int,bool)
                                                   or not math.isfinite(value)):
                             raise ValueError("non-numeric timing field")

@@ -1,5 +1,7 @@
 # 本地中文链路
 
+[分进程复核](CLOCKS.md)含云端和 Windows 端独立离线自检。两端临时安装包均可执行 `python -I tests/clock_selftest.py`。新增本地只停独立推理会话 isolated_stop 与 Hub 时间统计 hub_timing 均默认关闭。
+
 [连续打断诊断和回退](PHASES.md)默认关闭。网关 TOML 顶层 `voice_timing = true` 可开启内存阶段计数，授权读取的快照由 `python -I server/bian_phase.py` 从标准输入离线汇总。独立实验 `[asr]` 下的 `barge_primary = true` 仅适用于本地 `acoustic_v2`，仅可提出只停请求。正式板播报期间无上行，不能依赖语音制动。
 
 [原生解码复验](STREAM.md)含可选原生解码对照和连续流、播放、断线、前置静音与缺件恢复。网关探针只读取合成或清单锁定的公开单音，严格语音未通过。

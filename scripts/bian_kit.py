@@ -258,7 +258,7 @@ def build(args):
         "scripts/bian_kit.py",
         "scripts/bian_build.py",
         "scripts/check_bian_runtime.py",
-        "docs/LOCAL_TASKS.md",
+        "docs/LOCAL_TASKS.md", "docs/CLOCKS.md",
         "docs/MANUAL.md",
         "scripts/local_llm.py",
         "tests/clock_selftest.py",
