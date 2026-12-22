@@ -242,6 +242,8 @@ class Voice:
         self.reference = self.monitor = None
         self.last_brake_source = None
         self.keyword_start = False
+        self.keyword_until = 0.
+        self.pending_keyword = None
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450),
@@ -457,7 +459,16 @@ class Voice:
             self.recognition.cancel()
             self.recognition = None
 
+    def retire_keyword(self):
+        # A monitor handed to process() is no longer self.monitor. Explicit
+        # session boundaries must also retire its unfinished keyword work.
+        # Already issued stop requests are separate, shielded tasks.
+        job, self.pending_keyword = self.pending_keyword, None
+        if job and not job.done():
+            job.cancel()
+
     async def close(self):
+        self.retire_keyword()
         self.cancel()
         if self.discovery:
             self.discovery.cancel()
@@ -585,12 +596,15 @@ class Voice:
                 ):
                     future.set_result(data.get("result", {}))
             elif kind == "abort":
+                self.retire_keyword()
                 self.read_until = self.manual_until = self.wake_until = 0
                 await self.interrupt()
             elif kind == "listen":
                 state = obj["state"]
                 if state in ("start", "detect"):
+                    self.retire_keyword()
                     await self.interrupt()
+                    self.keyword_until = time.monotonic()+6
                     self.listening = True
                     self.keyword_start = True
                     self.manual = state == "start" and obj.get("mode") == "manual"

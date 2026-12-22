@@ -168,7 +168,8 @@ class Monitor:
 
     def start_keywords(self, model):
         if not self.playback:
-            self.window = Window(model)
+            self.window = Window(model, self.voice.keyword_until)
+            self.voice.pending_keyword = self.window.job
             self.window.job.add_done_callback(self.keyword_done)
 
     def keyword_done(self, task):

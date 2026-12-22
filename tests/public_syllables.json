@@ -1,0 +1,47 @@
+[
+  {
+    "file": "0.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/4/45/Zh-t%C3%ADng.ogg",
+    "sha256": "b44684feddf456908afcb96021cef2bf651f72927feab018cc779f54b33f044f"
+  },
+  {
+    "file": "1.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/7/74/Zh-t%C4%ABng.ogg",
+    "sha256": "b9abdaf20c5bc3eb33f42af6664db816d9004d1321c94c4907f2d60930ef711a"
+  },
+  {
+    "file": "2.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/f/f2/Zh-t%C7%90ng.ogg",
+    "sha256": "b494a0fa3803486a4d40e086ea0635aa3ad530b7bb7cd69586c2a45b6b687aa3"
+  },
+  {
+    "file": "5.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/4/4a/Zh-j%C3%AD.ogg",
+    "sha256": "1d0bbb60889680e05e9c811c207077e20f5a523df730bca71f1f8dba4a9922f5"
+  },
+  {
+    "file": "7.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/b/b5/Zh-bi%C3%A9.ogg",
+    "sha256": "a50313a064f8cada547f2bd20d6571e0eb661699c5fed793b66df381ef5d3620"
+  },
+  {
+    "file": "8.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/2/2f/Zh-d%C3%B2ng.ogg",
+    "sha256": "73f6c9ba046a7f747e7df6871e2d1d112ae4f9d30a305dd1dfd3d38eb17feb7f"
+  },
+  {
+    "file": "11.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/8/8e/Zh-ku%C3%A0i.ogg",
+    "sha256": "15c8afae02e435d673535285c964350709d3a0f7e30e9b08aaf2a676a70e7b8f"
+  },
+  {
+    "file": "12.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/9/95/Zh-xi%C3%A0.ogg",
+    "sha256": "8099dba234c3f004f0d5d86ffcda3410f22bec6428bf39a9d7e37d84fff3ab91"
+  },
+  {
+    "file": "14.ogg",
+    "source": "https://upload.wikimedia.org/wikipedia/commons/8/81/Zh-ch%C4%93.ogg",
+    "sha256": "5b449731b6983a4faf2325a0137b718ff59cc87dc28e5e30506f19ed26d50158"
+  }
+]

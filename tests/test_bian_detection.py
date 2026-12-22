@@ -116,5 +116,5 @@ class Events(unittest.IsolatedAsyncioTestCase):
                     await job.job
             else:
                 with patch.object(job.search, "push", side_effect=RuntimeError):
-                    job.feed(bytes(320))
+                    job.feed(b"\xff\x00"*160)
                     self.assertEqual(await job.job, "unavailable")

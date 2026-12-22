@@ -4,6 +4,8 @@ import hashlib
 import math
 from pathlib import Path
 import threading
+import time
+from array import array
 
 DIGEST = "2f8d3a9d07968ffe53d09df451baa92740089c437587b147b83104465549cd63"
 PADS = (0, 4800)
@@ -55,6 +57,15 @@ class Search:
         import numpy as np
         if self.rejected:
             return "unknown"
+        # Interleave the two views at least once per maximum Opus packet.
+        # Otherwise an early duplicate in view zero can hide the first event
+        # in view one when the exact same samples arrive as a whole buffer.
+        if 1920 < len(pcm) <= 96000 and len(pcm)%320 == 0:
+            for offset in range(0,len(pcm),1920):
+                result = self.push(pcm[offset:offset+1920])
+                if result:
+                    return result
+            return None
         self.length += len(pcm)
         if self.length > 96000 or len(pcm) % 320 or not self.model.lock.acquire(False):
             self.rejected = True
@@ -107,25 +118,53 @@ class Search:
 
 class Window:
     """Bounded, cancellable, online KWS. Emit only after the complete segment."""
-    def __init__(self, model):
+    def __init__(self, model, deadline=None):
+        self.deadline = deadline if deadline is not None else time.monotonic()+6
+        self.total = 0
+        self.lead = bytearray()
         self.search = Search(model)
         self.frames = asyncio.Queue(maxsize=302)
         self.size = 0
         self.job = asyncio.create_task(self.run())
 
     def feed(self, frame):
+        if self.job.done() or self.job.cancelling():
+            return
+        self.total += len(frame)
+        if (self.total > 192000 or len(frame)>1920 or len(frame)%320
+                or time.monotonic() >= self.deadline):
+            self.job.cancel()
+            return
+        if self.lead is not None:
+            # Opus 1.5.2 digital zero decodes within two signed PCM16 units.
+            # Preserve the ordinary 200 ms pre-roll. Once ANY non-floor
+            # packet arrives, never trim the window again or classify a suffix.
+            if frame and all(-2 <= x <= 2 for x in array("h",frame)):
+                self.lead.extend(frame)
+                del self.lead[:-6400]
+                return
+            if self.lead:
+                self.frames.put_nowait(bytes(self.lead))
+                self.size = len(self.lead)
+            self.lead = None
         self.size += len(frame)
         if self.size > 96000:
             self.job.cancel()
-        elif not self.job.done():
+        else:
             self.frames.put_nowait(frame)
 
     async def run(self):
         try:
             while True:
-                frame = await self.frames.get()
+                frame = await asyncio.wait_for(self.frames.get(), self.deadline-time.monotonic())
                 result = await asyncio.to_thread(self.search.push, frame)
                 if result:
-                    return result
+                    return result if time.monotonic()<self.deadline else "expired"
+        except TimeoutError:
+            return "expired"
         except (AttributeError, RuntimeError, OSError, ValueError, TypeError):
             return "unavailable"
+        finally:
+            self.lead = None
+            while not self.frames.empty():
+                self.frames.get_nowait()
