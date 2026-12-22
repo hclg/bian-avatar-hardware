@@ -214,7 +214,8 @@ async def answer(control, ws, data):
     """Gateway side. No text, operator, action, threshold or arbitrary RPC from the bridge."""
     ident, field = data["id"], data["probe"]
     fields = {"id", "probe", "device", "epoch", "expires"}
-    if field == "levels":
+    numeric = field in ("levels", "battery", "volume")
+    if numeric:
         fields.add("session")
     if (not control or field not in ("battery", "volume", "paired", "levels")
             or set(data) != fields
@@ -223,7 +224,7 @@ async def answer(control, ws, data):
             or not time.time() < data["expires"] <= time.time()+3):
         return {}
     peer = control.voice
-    if (field == "levels" and peer.session != data["session"]
+    if (numeric and peer.session != data["session"]
             or peer.g.cfg.get("condition_reads") is not True or peer.g.link.socket is not ws
             or peer.g.alias != data["device"] or peer.g.active is not peer):
         return {}
@@ -233,7 +234,7 @@ async def answer(control, ws, data):
         result = await bian_status.probe(peer, field, data["epoch"], turn)
         if result is not None and peer.g.active is peer and time.time() < data["expires"]:
             status = "verified"
-            if field == "levels":
+            if numeric:
                 result["session"] = peer.session
             return dict(ok=True, device=data["device"], epoch=data["epoch"], probe=field, **result)
         return {}
@@ -262,7 +263,7 @@ class Probe:
             return None
         device, epoch, ws = binding
         extra = {}
-        if source == "levels":
+        if source in ("levels", "battery", "volume"):
             if not session or session != self.hub.sensor_session:
                 return None
             extra["session"] = session
@@ -284,12 +285,13 @@ class Probe:
                     return True if set(result) == fields else None
                 if set(result) != fields | {"value", "age"} | set(extra):
                     return None
+                if not session == self.hub.sensor_session == result["session"]:
+                    return None
                 level, age = result["value"], result["age"]
                 if type(age) not in (float,int) or not 0 <= age < 2-(time.monotonic()-start):
                     return None
                 if source == "levels":
-                    if (session == self.hub.sensor_session == result["session"]
-                            and isinstance(level, dict) and set(level) == {"battery", "volume"}
+                    if (isinstance(level, dict) and set(level) == {"battery", "volume"}
                             and all(type(v) is int and 0 <= v <= 100 for v in level.values())):
                         return level, start + 2 - age
                     return None

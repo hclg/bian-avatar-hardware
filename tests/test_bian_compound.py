@@ -81,6 +81,19 @@ class Compound(unittest.IsolatedAsyncioTestCase):
         self.assertIn("需要有效",await loop.desktop(key))
         loop.read.assert_not_called()
 
+    async def test_threshold_approval_must_not_survive_sensor_reconnect(self):
+        loop = await self.start()
+        self.assertIn("待确认", await loop.desktop("规划按规则若电量低于50就检查称呼"))
+        code = "确认任务"+loop.agent.recent()["code"]
+        await loop.ws.close()
+        await loop.connect()
+        with patch.object(loop.hub.probe, "check", return_value=23) as probe:
+            self.assertIn("重新发起", await loop.desktop(code))
+            probe.assert_not_awaited()
+        self.assertIn("需要有效", await loop.desktop(code))
+        self.assertEqual(loop.device.queries, 0)
+        loop.read.assert_not_called()
+
     async def test_cancel_during_read_blocks_late_result(self):
         loop = await self.start()
         key = await self.offer()

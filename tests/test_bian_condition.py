@@ -187,16 +187,18 @@ class Plan(unittest.IsolatedAsyncioTestCase):
         class Socket:
             closed = False
             async def send_json(sock, msg):
-                reply = dict(ok=True, probe="battery", age=0, value=25,
+                reply = dict(ok=True, probe="battery", age=0, value=25, session=msg["session"],
                              device=msg["device"], epoch=msg["epoch"])
                 reply.update(invalid)
                 probe.receive(dict(id=msg["id"], probe_result=reply))
-        hub = SimpleNamespace(connected=True, control=SimpleNamespace(socket=Socket()),
+        hub = SimpleNamespace(connected=True, sensor_session="active", control=SimpleNamespace(socket=Socket()),
             session=SimpleNamespace(epoch="current", prefs=dict(paired="registered")))
         probe = cond.Probe(hub)
-        for invalid in (dict(epoch="old"), dict(device="other"), dict(age=2), dict(age=-1),
+        invalid = {}
+        self.assertEqual(await probe.check("battery", session="active"), 25)
+        for invalid in (dict(session="old"), dict(epoch="old"), dict(device="other"), dict(age=2), dict(age=-1),
                         dict(stale=True), dict(value=True), dict(probe="volume"), dict(ok=1), dict(value=112)):
-            self.assertIsNone(await probe.check("battery"))
+            self.assertIsNone(await probe.check("battery", session="active"))
         hub.session.prefs["paired"] = ""
         self.assertIsNone(await probe.check("battery"))
 

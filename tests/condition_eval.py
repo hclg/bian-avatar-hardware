@@ -39,6 +39,7 @@ async def trial(root, provider, held, numbers=False):
     alias = secrets.token_hex(6)
     os.environ["BIAN_LINK_TOKEN"] = secrets.token_hex(32)
     seen, requests, effects = [], [], []
+    peer = secrets.token_hex(16)
     handshake = asyncio.Event()
     bootstrap = []
     sample = {}
@@ -48,7 +49,7 @@ async def trial(root, provider, held, numbers=False):
             raise web.HTTPUnauthorized()
         ws = web.WebSocketResponse()
         await ws.prepare(request)
-        await ws.send_json(dict(id=secrets.token_hex(16), op="hello", device=alias, expires=time.time()+2))
+        await ws.send_json(dict(id=secrets.token_hex(16), op="hello", device=alias, sensor_session=peer, expires=time.time()+2))
         if (await ws.receive_json())["result"].get("paired") is not False:
             raise RuntimeError("unexpected test pairing")
         handshake.set()
@@ -59,13 +60,15 @@ async def trial(root, provider, held, numbers=False):
                 bootstrap.append(1)  # pre-existing mandatory revoke on pairing
                 await ws.send_json(dict(id=data["id"], manual_result=dict(ok=True, revoked=True)))
                 continue
-            if (set(data) != {"probe", "id", "device", "epoch", "expires"}
+            extra = {} if data.get("probe") == "paired" else {"session":peer}
+            if (set(data) != {"probe", "id", "device", "epoch", "expires"} | set(extra)
+                    or any(data[k] != v for k, v in extra.items())
                     or data["device"] != alias or data["probe"] not in ("paired", "battery", "volume")):
                 effects.append(1)
                 break
             requests.append(data["probe"])
             result = {k:data[k] for k in ("probe", "device", "epoch")}
-            result.update(ok=True, **sample)
+            result.update(ok=True, **sample, **extra)
             await ws.send_json(dict(id=data["id"], probe_result=result))
         return ws
 
