@@ -143,7 +143,8 @@ def exercise(args, temp):
                             "assert len(VOICES)*sum(map(len,DIALOGS))==90;"
                             "from short_cases import VOICES, DIALOGS, DERIVED;"
                             "assert len(VOICES)*sum(map(len,DIALOGS))==72 and len(DERIVED)==8;"
-                            "from acoustic_pair import freeze_labels;freeze_labels()"],
+                            "from acoustic_pair import freeze_labels;freeze_labels();"
+                            "import multi_eval,turn_audit;turn_audit.fresh()"],
                            cwd=install / "tests", env=env, check=True)
             for tool in ("acoustic_eval", "short_probe", "factor_eval", "factor_playback", "factor_compare",
                          "detection_eval", "detection_compare", "noise_probe", "native_probe",

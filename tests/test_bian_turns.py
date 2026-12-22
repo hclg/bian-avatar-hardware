@@ -279,3 +279,45 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.peer.read_until)
         await self.word("音量")
         self.assertFalse(self.reads)
+
+    async def test_fixed_packet_clock_moves_end_without_moving_six_second_budget(self):
+        # 488 ms of nonzero samples and 301 ms of zero padding. Packet clock only.
+        self.peer.say = bian_gateway.Voice.say.__get__(self.peer)
+        self.g.providers.synthesize = AsyncMock(return_value=b"\x01\x00"*(488*24)+bytes(301*48))
+        async def tick(duration):
+            self.assertAlmostEqual(duration,.06)
+            self.now += duration
+        for compact,uplink,packets in ((False,"unknown",14),(True,"unknown",10),
+                                      (True,"button-half-v1",14)):
+            self.g.cfg["tts"] = dict(engine="espeak-ng",compact_tail=compact)
+            self.peer.uplink = uplink
+            begin = self.now
+            with patch.object(bian_gateway,"asyncio",wraps=asyncio) as loop:
+                loop.sleep = tick
+                await self.word("彼岸你好")
+            self.assertAlmostEqual(self.now-begin,.06*packets)
+            self.assertAlmostEqual(self.peer.read_until,self.now+6)
+            self.assertFalse(self.peer.playing)
+
+
+class PacketTail(unittest.TestCase):
+    def test_opus_prefix_unchanged_and_never_cut_quiet_nonzero_samples(self):
+        for duration in (10,20,40,60):
+            size = duration*48
+            pcm = b"\x01\x00"*47+bytes(24000)+b"\x00\x01"+bytes(14400)
+            result = bian_gateway.compact_tail(pcm,duration)
+            self.assertEqual(pcm[:len(result)],result)
+            self.assertEqual(len(result)%size,0)
+            self.assertFalse(any(pcm[len(result)-2880:]))
+            self.assertLess(len(result),len(pcm))
+            first,other = rt.Codec(rt.OPUS,duration),rt.Codec(rt.OPUS,duration)
+            self.addCleanup(first.close)
+            self.addCleanup(other.close)
+            self.assertEqual(list(first.encode(result)),list(other.encode(pcm))[:len(result)//size])
+            for protected in (bytes(9000),pcm+b"\x01\x00",b"",pcm[:40]):
+                self.assertEqual(bian_gateway.compact_tail(protected,duration),protected)
+
+    def test_tail_option_requires_the_local_experiment(self):
+        for value in (True,1,"false"):
+            with self.assertRaisesRegex(ValueError,"compact_tail"):
+                rt.Providers(dict(tts=dict(compact_tail=value)))

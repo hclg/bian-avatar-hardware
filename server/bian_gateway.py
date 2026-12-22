@@ -34,6 +34,15 @@ def status_question(text):
     return bool(bian_status.question(text))
 
 
+def compact_tail(pcm, duration):
+    """Keep every nonzero 24 kHz sample, plus at least 60 ms for encoder drain."""
+    used = len(pcm.rstrip(b"\0"))
+    if not used:
+        return pcm
+    size = duration * 48
+    return pcm[:((used + 60 * 48 + size - 1) // size) * size]
+
+
 class ReadTurn:
     """Consume a single conversational opportunity, never an action grant."""
 
@@ -1214,6 +1223,9 @@ class Voice:
         pcm = b""
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
+            if (bound and not stream and self.uplink != "button-half-v1"
+                    and self.g.cfg["tts"].get("compact_tail") is True):
+                pcm = compact_tail(pcm, self.codec.duration)
         if asyncio.current_task() in self.retired:
             raise asyncio.CancelledError()
         if self.cut:

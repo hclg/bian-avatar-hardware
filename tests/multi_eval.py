@@ -150,6 +150,8 @@ async def evaluate(args):
     if not args.para or not args.wake:
         raise ValueError("need Paraformer and wake models")
     cfg = configure(args)
+    if args.compact_tail:
+        cfg["tts"]["compact_tail"] = True
     cfg["asr"].update(acoustic_v2=True,barge_primary=True,weak_stop=True,composed_cues=True,
                       timed_stops=True,fine_frames=True,named_queries=True,named_brake=True,
                       manual_pause=True,ctc_offline=str(args.ctc_offline),ctc_stream=str(args.ctc_stream),
@@ -165,7 +167,7 @@ async def evaluate(args):
     results,rows = [],[]
     sha = hashlib.sha256()
     fault = args.mode if args.mode not in ("thread","isolated") else None
-    report = dict(mode=args.mode)
+    report = dict(mode=args.mode,compact_tail=args.compact_tail)
     failed = False
     async with (TestClient(TestServer(g.application("voice"),host="127.0.0.1")) as client,
                 clock.audit.status_peer.paired(client,g)):
@@ -217,6 +219,7 @@ if __name__=="__main__":
     parser = clock.audit.arguments()
     parser.add_argument("--mode",required=True,choices=("thread","isolated","asr","stream","natural"))
     parser.add_argument("--dialogue",choices=("original","fresh","edge"))
+    parser.add_argument("--compact-tail",action="store_true")
     parser.add_argument("--guard-bank")
     parser.add_argument("--guard-digest")
     for option in ("ctc-offline","ctc-stream","open-zh","vits"):

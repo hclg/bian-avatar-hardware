@@ -41,3 +41,6 @@ stop_guard = true
 engine = "espeak-ng"
 binary = "/opt/bian/assets/bin/espeak-ng"
 data = "/opt/bian/assets/share"
+# Optional local acoustic_v2 read replies only. Retain 60 ms of eSpeak digital
+# silence when available. Does not change button-half-v1. See docs/TURNS.md.
+# compact_tail = true

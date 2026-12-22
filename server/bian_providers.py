@@ -95,6 +95,12 @@ class Providers:
         asr = cfg.get("asr", {})
         self.guard = None
         self.read_only = asr.get("engine") == "paraformer-small"
+        tts = cfg.get("tts", {})
+        compact = tts.get("compact_tail", False)
+        if type(compact) is not bool or (compact and (
+                not self.read_only or asr.get("acoustic_v2") is not True
+                or tts.get("engine") != "espeak-ng" or tts.get("cloud"))):
+            raise ValueError("compact_tail requires local acoustic_v2 and eSpeak NG")
         bank = {}
         if set(asr).intersection(("guard_bank","guard_digest")):
             if (not self.read_only or asr.get("acoustic_v2") is not True
