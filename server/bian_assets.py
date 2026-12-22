@@ -122,3 +122,55 @@ def configure(cfg):
     cfg.update(require_voice=True, libopus=str(root / "libopus.so"),
                asr=dict(engine="vosk", library=str(root / "vosk/libvosk.so"), model=str(root / CN)),
                tts=dict(engine="espeak-ng", binary=str(root / "bin/espeak-ng"), data=str(root / "share")))
+
+
+def inference_tree(root, target):
+    """Separate CPU-only pair, no voice dependency on the desktop."""
+    if target not in ("windows", "linux") or root.is_symlink() or not root.is_dir():
+        raise ValueError("invalid inference directory or target")
+    name = "llama-server.exe" if target == "windows" else "llama-server"
+    binary = root / name
+    files = {}
+    for path in root.iterdir():
+        if path.is_symlink() or not path.is_file() or path.name not in {name, "model.gguf"}:
+            raise ValueError("unexpected inference file")
+        files[path.name] = sha(path)
+    if files.get("model.gguf") != GGUF or name not in files:
+        raise ValueError("missing or incorrect Q4_K_M model or local executable")
+    with binary.open("rb") as stream:
+        header = stream.read(64)
+        if target == "windows":
+            if len(header) != 64 or header[:2] != b"MZ":
+                raise ValueError("expected Windows x64 executable")
+            offset = int.from_bytes(header[60:], "little")
+            if not 64 <= offset <= 1048576:
+                raise ValueError("invalid PE offset")
+            stream.seek(offset)
+            pe = stream.read(26)
+            if (len(pe) != 26 or pe[:6] != b"PE\0\0\x64\x86" or pe[24:] != b"\x0b\x02"
+                    or int.from_bytes(pe[22:24], "little") & 0x2002 != 2):
+                raise ValueError("expected PE32+ x64 executable")
+        elif (header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00"
+              or not os.access(binary, os.X_OK)):
+            raise ValueError("expected x86-64 Linux executable")
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def stage_inference(assets, destination, target, inventory):
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("choose a new inference directory")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+        root = Path(work) / "local"
+        root.mkdir(mode=0o700)
+        name = "llama-server.exe" if target == "windows" else "llama-server"
+        for key, filename in (("llm", "model.gguf"), ("inference", name)):
+            if not inventory.get(key, {}).get("sha256"):
+                raise ValueError("need both approved llm and inference assets")
+            out = root / filename
+            shutil.copyfile(assets / key, out)
+            if sha(out) != inventory[key]["sha256"]:
+                raise ValueError("inference asset changed during import")
+        (root / name).chmod(0o700)
+        digest = inference_tree(root, target)
+        root.rename(destination)
+        return digest

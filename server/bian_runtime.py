@@ -21,6 +21,16 @@ def check(config):
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")
+    if role == "gateway" and {"planner", "profile", "hindsight", "database", "bridge_url"}.intersection(config):
+        raise ValueError("profiles, tasks and memory belong on the Windows Hub")
+    if role == "hub" and {"bridge", "registry", "advertise", "libopus"}.intersection(config):
+        raise ValueError("device and speech settings belong on the gateway")
+    if "agent" in config and type(config["agent"]) is not bool:
+        raise ValueError("agent must be boolean")
+    if role == "hub" and "hindsight" in config and config.get("agent") is not True:
+        raise ValueError("memory comparison needs the local agent")
+    if role == "gateway" and config.get("agent") is True and config.get("bridge") is not True:
+        raise ValueError("voice tasks need an authenticated Windows Hub bridge")
     ports = (
         [config.get("hub_port", 8010)]
         if role == "hub"

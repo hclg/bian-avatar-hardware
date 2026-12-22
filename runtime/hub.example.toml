@@ -16,4 +16,4 @@ apps = []
 # calls_per_day = 12
 # [llm]
 # url = "http://127.0.0.1:8080/v1"
-# model = "local"
+# model = "bian-local"

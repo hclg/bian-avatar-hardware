@@ -6,7 +6,7 @@
 
 1. 在受控备料机用 Python 3.12 和 pip 执行 `python scripts/bian_kit.py prepare OUT --role gateway --target linux` 或 `--role hub --target windows --nuget FEED`。OUT 为全新目录。目标为 x86_64，其他架构在目标同平台用 host。已有 wheel 用 `--wheels WHEELS`。默认只做代码及 Python 依赖包。仅从可信源备料，离线机另备可信 Python 3.12 含 venv、ensurepip，平台依赖及其许可。
 2. WPF 使用 global.json 固定的 .NET 8 SDK，win-x64 Windows Desktop Runtime 与匹配的离线引用包。联网备料时设置临时 NUGET_PACKAGES，在干净环境对 Bian.csproj 执行 `dotnet restore -p:EnableWindowsTargeting=true`，从包缓存收集脚本列出的两个 .nupkg 到独立 FEED。离线用 `python scripts/bian_build.py desktop --source nuget`，实际产物在 dist/desktop。构建命令只在提供 BIAN_DESKTOP_TOKEN 时向回环端口 BIAN_HUB_PORT 上报任务，不发送编译输出。
-3. `--full --assets inventory.json` 要求预先核准的本地归档。输入为数组，每项包含 name、file（相对清单）、source（无凭据的公开 HTTPS 来源）、version、license（许可及声明路径）、sha256、approved 布尔值。网关至少备 python、opus、asr、tts、voice、llm、inference，Hub 备 python、desktop-runtime、dotnet-sdk 及 FEED。将模型配置、发音字典、原许可、依赖和安装说明一并置入对应归档。无授权资产不能打包，使用方自行取得后离线导入。工具校验归档字节，不代为授权，不执行安装程序。
+3. `--full --assets inventory.json` 要求预先核准的本地归档。输入为数组，每项包含 name、file（相对清单）、source（无凭据的公开 HTTPS 来源）、version、license（许可及声明路径）、sha256、approved 布尔值。网关至少备 python、opus、asr、tts、voice，Hub 备 python、desktop-runtime、dotnet-sdk 及 FEED。可选本地推理在各自目标介质同时备 llm 和 inference，缺一项即拒绝。独立导入见[本地语音与推理](LOCAL_VOICE.md#分端可选推理)。将模型配置、发音字典、原许可、依赖和安装说明一并置入对应归档。无授权资产不能打包，使用方自行取得后离线导入。工具校验归档字节，不代为授权，不执行安装程序。
 4. 通过可信独立渠道交付清单摘要。用已核验的脚本执行 `python scripts/bian_kit.py verify OUT --digest SHA256`，按各归档说明将依赖放到本次版本的专用目录，运行 `python scripts/bian_kit.py install OUT NEW --digest SHA256`。NEW 必须为空缺目录。联网备料与离线安装分开，后者仅从本地 wheels 创建环境并检查依赖和入口。代码包不含配置、令牌、数据库、历史媒体、旧插件或上游目录。校验失败直接弃用该版本目录。
 
 ## 两端上线前检查

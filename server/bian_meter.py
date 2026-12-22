@@ -1,6 +1,7 @@
 """Content-free turn journal. Rates are currency per unit (tokens per million)."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -166,7 +167,7 @@ class Turn:
 
 
 def summarize(lines):
-    seen = set()
+    seen = {}
     totals = Counter()
     units = Counter()
     outcomes = Counter()
@@ -176,15 +177,20 @@ def summarize(lines):
     for line in lines:
         try:
             row = json.loads(line)
-        except (ValueError, TypeError, RecursionError):
+        except (ValueError, TypeError, RecursionError, UnicodeError):
             totals["invalid_lines"] += 1
             continue
         if not valid_row(row):
             totals["invalid_lines"] += 1
             continue
+        fingerprint = hashlib.sha256(json.dumps(row, sort_keys=True, separators=(",", ":")).encode()).digest()
         if row["turn"] in seen:
+            if fingerprint == seen[row["turn"]]:
+                totals["duplicate_lines"] += 1
+            else:
+                totals["conflicting_lines"] += 1
             continue
-        seen.add(row["turn"])
+        seen[row["turn"]] = fingerprint
         outcomes[row["status"]] += 1
         latency.append(row["ms"])
         if row["first_audio_ms"] is not None:
@@ -228,13 +234,26 @@ def summarize(lines):
         first_audio_send_p95_ms=p95(first),
         first_audio_samples=len(first),
         cost_per_verified=totals["known_cost"] / valid
-        if valid and not totals["unpriced_attempts"] and not totals["invalid_lines"]
+        if (valid and not totals["unpriced_attempts"] and not totals["invalid_lines"]
+            and not totals["conflicting_lines"] and not totals["incomplete_usage"])
         else None,
     )
 
 
+def combined(paths):
+    """Count service turns, not unique conversations or physical results."""
+    def lines():
+        for path in paths:
+            with path.open("rb") as stream:
+                yield from stream
+    return summarize(lines())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("journal", type=Path)
-    with parser.parse_args().journal.open(encoding="utf-8") as stream:
-        print(json.dumps(summarize(stream), indent=2))
+    parser.add_argument("journal", type=Path, nargs="+")
+    try:
+        result = combined(parser.parse_args().journal)
+    except OSError:
+        parser.error("cannot read every requested journal")
+    print(json.dumps(result, indent=2))

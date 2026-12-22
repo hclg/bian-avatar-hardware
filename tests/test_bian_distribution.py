@@ -119,3 +119,17 @@ class Bundle(unittest.TestCase):
             ]:
                 with self.assertRaises(ValueError):
                     check(dict(base, **fields))
+
+    def test_optional_stock_and_role_mismatch(self):
+        core = dict.fromkeys(("python", "opus", "asr", "tts", "voice"))
+        bian_kit.check_assets("gateway", core, full=True)
+        for key in ("llm", "inference"):
+            with self.assertRaisesRegex(ValueError, "missing approved"):
+                bian_kit.check_assets("gateway", core | {key: {}}, full=True)
+        with self.assertRaisesRegex(ValueError, "missing approved"):
+            bian_kit.check_assets("hub", {}, inference=True)
+        for cfg in (dict(role="gateway", planner={}), dict(role="gateway", agent=True),
+                    dict(role="hub", hindsight="http://127.0.0.1:8888"),
+                    dict(role="hub", bridge=True), dict(role="hub", agent="false")):
+            with self.assertRaises(ValueError):
+                check(cfg)

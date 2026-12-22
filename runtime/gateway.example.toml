@@ -27,7 +27,7 @@ text_input = false
 
 # [llm]
 # url = "http://127.0.0.1:8080/v1"
-# model = "local"
+# model = "bian-local"
 # [fallback]
 # cloud = true
 # url = "https://provider.invalid/v1"

@@ -96,3 +96,20 @@ cp root/usr/lib/x86_64-linux-gnu/libopus.so.0.10.1 opus
 ```
 
 用 opus 与 tts.zip 实际摘要填介质清单，tts 版本填上游 1.52.0。该 ZIP 只包含程序和数据，目标系统还须依法备齐相同版本的 libespeak-ng1、libpcaudio0、libsonic0、libc6 和递归依赖。保留各包许可。目标机在隔离环境跑验收工具才可确认动态链接与执行。导入允许 bin/ 和 share/ 目录项，拒绝额外可执行文件、链接与路径穿越。
+
+## 分端可选推理
+
+网关和 Windows 分机各自的 127.0.0.1 只到达该机。语音只读实验不使用对话模型。需要动态规划时，将 [planner] 放在 Windows Hub 配置，顶层启用 agent 和独立 profile，每日上限应单独设置。网关的 agent 仅用于显式开启桥接后的语音提议。SQLite 保存在 Windows 本机，对照服务可省略。两端的可选 [llm] 与 Windows [planner] 示例均使用本机别名 bian-local。没有配置时只保留确定性入口。
+
+如需推理，按上文固定版本分别核准 CPU 单文件程序和 GGUF，放入相应目标的 inventory。推理介质中 inference 必须是目标平台的独立可执行文件，llm 是同一 Q4_K_M。以下离线检查只复制、核对清单摘要和文件头，不启动服务。示例变量为绝对路径，Windows 可在 PowerShell 设置同名变量。
+
+```sh
+python -B scripts/bian_kit.py inference "$MEDIA" "$OUT" --digest "$TRUSTED_MANIFEST_SHA256"
+# 在匹配目标上使用刚输出并经独立保存的 INFERENCE_DIGEST
+# Windows Hub
+python -B scripts/local_llm.py "$OUT/llama-server.exe" "$OUT/model.gguf" --check --inference-digest "$INFERENCE_DIGEST"
+# Linux 网关
+python -B scripts/local_llm.py "$OUT/llama-server" "$OUT/model.gguf" --check --inference-digest "$INFERENCE_DIGEST"
+```
+
+使用未安装、摘要与受信副本一致的目标介质及新的外部目录。Hub 导入不要求 Vosk 或任何 TTS。Linux 仍可用 voice --inference 一并导入，配套使用 --voice-digest。分端独立包仅支持静态或已备齐系统运行库的 x64 程序。不能将带额外 DLL 的压缩包改名充当程序。头部和哈希检查无法证明动态库、CPU 指令支持、真实权重装载或推理质量。未在开发机执行真实推理服务。

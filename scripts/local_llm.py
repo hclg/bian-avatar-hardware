@@ -45,8 +45,19 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("model", type=Path)
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--voice-digest", help="bind both files to an approved offline voice directory")
+    pin = parser.add_mutually_exclusive_group()
+    pin.add_argument("--inference-digest", help="bind both files to the target inference stock")
+    pin.add_argument("--voice-digest", help="bind both files to an approved offline voice directory")
     args = parser.parse_args()
+    if args.inference_digest:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+        from bian_assets import inference_tree
+        root = args.model.parent
+        target = {"win32": "windows", "linux": "linux"}.get(sys.platform)
+        expected = "llama-server.exe" if target == "windows" else "llama-server"
+        if (not target or args.binary != root / expected or args.model.name != "model.gguf"
+                or inference_tree(root, target) != args.inference_digest):
+            parser.error("incorrect target or inference stock")
     if args.voice_digest:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
         from bian_assets import tree

@@ -84,3 +84,30 @@ class MeterTests(unittest.TestCase):
             self.assertEqual(stats["by_stage"]["llm.agent"]["incomplete_usage"], 1)
             self.assertEqual(stats["outcomes"], {"cancelled": 1})
             self.assertIsNone(stats["cost_per_verified"])
+
+    def test_combined_service_journals_deduplicate_and_flag_conflicts(self):
+        import json
+        from bian_meter import combined
+        with tempfile.TemporaryDirectory() as root:
+            a, b = Path(root) / "gateway", Path(root) / "hub"
+            m = Meter(a, dict(seconds=.1))
+            t = m.turn()
+            t.record(t.attempt("asr"), "measured", seconds=2)
+            t.finish("verified")
+            Meter(b).turn().finish("replied")
+            result = combined([a, b, a])
+            self.assertEqual(result["turns"], 2)
+            self.assertEqual(result["costs_and_counts"]["duplicate_lines"], 1)
+            self.assertEqual(result["cost_per_verified"], .2)
+            row = json.loads(a.read_bytes())
+            row["status"] = "cancelled"
+            b.write_text(json.dumps(row))
+            result = combined([a, b])
+            self.assertIsNone(result["cost_per_verified"])
+            self.assertEqual(result["costs_and_counts"]["conflicting_lines"], 1)
+            self.assertNotIn(row["turn"], json.dumps(result))
+            b.write_bytes(bytes([255]))
+            self.assertIsNone(combined([a, b])["cost_per_verified"])
+            b.unlink()
+            with self.assertRaises(FileNotFoundError):
+                combined([a, b])

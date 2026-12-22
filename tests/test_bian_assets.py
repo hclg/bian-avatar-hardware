@@ -111,3 +111,27 @@ class Assets(unittest.TestCase):
         with self.assertRaises(ValueError):
             bian_kit.copy_approved(spec, self.dest)
         self.assertFalse(self.dest.exists())
+
+    def test_import_inference_independent_of_voice_and_reject_wrong_target(self):
+        (self.assets / "llm").write_bytes(b"synthetic")
+        binary = self.assets / "inference"
+        executable = (b"MZ" + bytes(58) + (64).to_bytes(4, "little")
+                      + b"PE\0\0\x64\x86" + bytes(16) + b"\x02\0\x0b\x02")
+        with patch.object(stock, "GGUF", stock.sha(self.assets / "llm")):
+            for target, payload, other in [("windows", executable, "linux"), ("linux", ELF, "windows")]:
+                dest = self.base / target
+                binary.write_bytes(payload)
+                inventory = {k: dict(sha256=stock.sha(self.assets / k)) for k in ("llm", "inference")}
+                with self.assertRaises(ValueError):
+                    stock.stage_inference(self.assets, dest, other, inventory)
+                self.assertFalse(dest.exists())
+                value = stock.stage_inference(self.assets, dest, target, inventory)
+                self.assertEqual(stock.inference_tree(dest, target), value)
+                (dest / "model.gguf").write_bytes(b"tampered")
+                with self.assertRaises(ValueError):
+                    stock.inference_tree(dest, target)
+                with self.assertRaises(ValueError):
+                    stock.stage_inference(self.assets, dest, target, inventory)
+                binary.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "changed during import"):
+                    stock.stage_inference(self.assets, self.dest, target, inventory)

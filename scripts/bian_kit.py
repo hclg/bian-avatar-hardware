@@ -170,20 +170,24 @@ def stage_speech(folder, out, target):
     return inventory
 
 
+def check_assets(role, assets, full=False, inference=False):
+    optional = {"llm", "inference"}
+    required = optional.copy() if inference or optional.intersection(assets) else set()
+    if full:
+        required.update({"python", "opus", "asr", "tts", "voice"} if role == "gateway"
+                        else {"python", "desktop-runtime", "dotnet-sdk"})
+    missing = required - assets.keys()
+    if missing:
+        raise ValueError("missing approved archives: " + ", ".join(sorted(missing)))
+
+
 def build(args):
     out = args.folder.resolve()
     out.mkdir(parents=True, exist_ok=False)
     role = args.role
     assets = copy_approved(args.assets, out) if args.assets else {}
+    check_assets(role, assets, args.full)
     if args.full:
-        required = (
-            {"python", "opus", "asr", "tts", "voice", "llm", "inference"}
-            if role == "gateway"
-            else {"python", "desktop-runtime", "dotnet-sdk"}
-        )
-        missing = required - assets.keys()
-        if missing:
-            raise ValueError("missing approved archives: " + ", ".join(sorted(missing)))
         if role == "hub" and not args.nuget:
             raise ValueError("supply NuGet packages")
     files = [
@@ -327,7 +331,7 @@ if __name__ == "__main__":
         raise SystemExit("use Python 3.12")
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("prepare", "verify", "install", "voice"):
+    for cmd in ("prepare", "verify", "install", "voice", "inference"):
         p = commands.add_parser(cmd)
         p.add_argument("folder", type=Path)
         if cmd == "prepare":
@@ -338,7 +342,7 @@ if __name__ == "__main__":
             p.add_argument("--full", action="store_true")
         else:
             p.add_argument("--digest", required=True)
-        if cmd in ("install", "voice"):
+        if cmd in ("install", "voice", "inference"):
             p.add_argument("destination", type=Path)
         if cmd == "install":
             p.add_argument("--with-speech", action="store_true")
@@ -347,10 +351,21 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cmd == "prepare":
         build(args)
+    elif args.cmd == "inference":
+        record = verify(args.folder, args.digest)
+        role, target = record["role"], record["target"]
+        if (role, target) not in {("hub", "windows"), ("gateway", "linux")}:
+            parser.error("expected Windows Hub or Linux gateway media")
+        check_assets(role, record["assets"], inference=True)
+        sys.path.insert(0, str(ROOT / "server"))
+        from bian_assets import stage_inference
+        print("inference_digest", stage_inference(args.folder / "assets", args.destination,
+                                                 target, record["assets"]))
     elif args.cmd == "voice":
         record = verify(args.folder, args.digest)
         if record["role"] != "gateway" or record["target"] != "linux":
             parser.error("need verified Linux gateway media")
+        check_assets("gateway", record["assets"], inference=args.inference)
         versions = {"asr":"0.3.45", "voice":"0.22", "tts":"1.52.0"}
         if any(record["assets"].get(k, {}).get("version") != v for k, v in versions.items()):
             parser.error("need approved Vosk, Chinese model and eSpeak NG versions")

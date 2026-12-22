@@ -92,7 +92,11 @@ key_env = "BIAN_MODEL_KEY"
 
 ```sh
 .venv/bin/python server/bian_meter.py data/usage.jsonl
+# 如已有两端同一计费周期、相同币种的脱敏副本
+.venv/bin/python server/bian_meter.py data/usage.jsonl data/desktop-usage.jsonl
 ```
+
+合计按服务事件 ID 去重。规划模型请求也计一次服务事件，不能据此推算独立用户意图数。内容相同的重复行记入 duplicate_lines，同一 ID 内容不一致记入 conflicting_lines 并保留首条供排错。缺文件时拒绝部分输出。冲突、坏行、未定价或用量不完整时不输出单位成功成本。无日志或无单价不能解释为免费，实际金额仍需账单核对。
 
 每轮一个随机 ID，按阶段和尝试记账。流式累计用量同次覆盖，重复行按轮去重。`measured` 表示返回用量，缺缓存拆分则按未缓存估算。远端音频秒数、字符按请求估算，超时也可能收费。`missing` 或缺单价单列，不能当零。`local` 表示本地无额外 API 账单，未含电费、硬件或人力。`verified` 只指代码实际核验的结果，例如读回状态或进程匹配。运动回执只计 accepted，普通回答不计成功任务。存在未计价项时不输出每验证任务成本。首音是分句提交至网关发出首个音频包的时间，不是用户端听到声音的时刻。日志仅包含用量与分类，需自行设置保留周期和文件权限。
 
