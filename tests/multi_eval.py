@@ -44,8 +44,8 @@ def dialogue_stages(rows):
     return result
 
 
-def aggregate(rows):
-    result = totals("v2","continuous",rows,76)
+def aggregate(rows,sid=76):
+    result = totals("v2","continuous",rows,sid)
     for key in ("source_miss","source_false","ack","by_source"):
         result[key] = sum(int(r[key]) for r in rows)
     for key in ("request_ms","ack_ms","stop_ms","first_ms"):
@@ -88,12 +88,15 @@ class Usage:
             self.sample()
 
 
-async def measure(client,g,cfg,source,index,fault):
-    items = clock.flow.held.FLOWS[index]
-    pcm,bounds = clock.flow.waveform(source,76,items)
-    observer = clock.Clock(bounds,"speech")
+async def measure(client,g,cfg,source,index,fault,bank,sid,trace):
+    items = bank.FLOWS[index]
+    pcm,bounds = clock.flow.waveform(source,sid,items,bank)
+    observer = trace(bounds,"speech")
     async def run():
-        return await clock.flow.measure(client,g,cfg,pcm,bounds,items,76,index,observer)
+        r = await clock.flow.measure(client,g,cfg,pcm,bounds,items,sid,index,observer)
+        if hasattr(observer,"edges"):
+            r["edges"] = observer.edges
+        return r
     if not fault:
         return await run(),None
     lane = g.providers.workers[fault]
@@ -134,6 +137,14 @@ async def measure(client,g,cfg,source,index,fault):
 
 async def evaluate(args):
     assert_source()
+    bank,sid,pin,trace = clock.flow.held,76,PIN,clock.Clock
+    if args.dialogue:
+        import turn_audit
+        trace = turn_audit.Turns
+        if args.dialogue=="fresh":
+            if args.mode not in ("thread","isolated"):
+                raise ValueError("independent cohort excludes injected exits")
+            bank,sid,pin = turn_audit.fresh()
     args.isolate = args.mode!="thread"
     args.guard = True
     if not args.para or not args.wake:
@@ -169,8 +180,9 @@ async def evaluate(args):
         sampler = asyncio.create_task(usage.run())
         start = time.monotonic()
         try:
-            for i in range(3):
-                r,log = await measure(client,g,cfg,source,i,fault if i==1 else None)
+            for i in range(len(bank.FLOWS)):
+                observer = turn_audit.Edge if args.dialogue=="edge" and i==0 else trace
+                r,log = await measure(client,g,cfg,source,i,fault if i==1 else None,bank,sid,observer)
                 if log:
                     report["fault"] = log
                 sha.update(bytes.fromhex(r["pcm"]+r["opus"]))
@@ -181,11 +193,13 @@ async def evaluate(args):
             sampler.cancel()
             await asyncio.gather(sampler,return_exceptions=True)
             usage.sample()
-        if sha.hexdigest()!=PIN:
+        if sha.hexdigest()!=pin:
             raise RuntimeError("different input")
         report.update(wall_ms=elapsed(start),sample_mib=round(usage.peak,2),cpu_s=round(usage.cpu,3),
                       frames=sum(r["frames"] for r in results),received=sum(r["received"] for r in results),
-                      decoded=sum(r["decoded"] for r in results),inputs=PIN,total=aggregate(rows))
+                      decoded=sum(r["decoded"] for r in results),inputs=pin,total=aggregate(rows,sid))
+        if args.dialogue:
+            report["turns"] = turn_audit.breakdown(results)
     report["workers"] = {k:w.report() for k,w in workers.items()}
     if any(w.reaped!=w.starts or w.proc is not None for w in workers.values()):
         raise RuntimeError("worker not reaped")
@@ -202,6 +216,7 @@ async def evaluate(args):
 if __name__=="__main__":
     parser = clock.audit.arguments()
     parser.add_argument("--mode",required=True,choices=("thread","isolated","asr","stream","natural"))
+    parser.add_argument("--dialogue",choices=("original","fresh","edge"))
     parser.add_argument("--guard-bank")
     parser.add_argument("--guard-digest")
     for option in ("ctc-offline","ctc-stream","open-zh","vits"):
