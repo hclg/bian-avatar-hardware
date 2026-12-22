@@ -4,7 +4,8 @@ database = "data/hub.sqlite"
 share_context = false
 move = false
 agent = false
-# rule_conditions = false  # explicit 规划按规则, requires agent and matching gateway condition_reads
+# rule_conditions = false  # 先开启 agent、profile、配对与网关 condition_reads，仍须本机逐次确认
+# prefer_rules = true  # 仅配合 rule_conditions=true，省略即优先。设 false 恢复显式“规划按规则”
 # profile = "local01"  # 每位用户应有独立 Windows 账户、令牌、数据库和不重复的代号
 # hindsight = "http://127.0.0.1:8888"  # 专用本机服务，仍需桌面明确开启
 apps = []
@@ -17,6 +18,7 @@ apps = []
 # calls_per_day = 12
 # paired_conditions = false  # requires constrained and a paired gateway with condition_reads
 # constrained = true  # optional local llama.cpp proposal schema, still requires approval
+# condition_candidates = false  # 仅 paired_conditions + constrained，联合数值题可选整段候选
 # key_env = "BIAN_LOCAL_LLM_KEY"  # optional, dedicated local inference credential only
 # [llm]
 # url = "http://127.0.0.1:8080/v1"
