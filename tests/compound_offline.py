@@ -21,7 +21,7 @@ import bian_runtime
 from bian_hub import Hub
 from bian_meter import combined
 from bian_phase import distribution
-from compound_cases import AMBIGUOUS, CASES, CORRECTION, DENY, UNKNOWN
+from compound_cases import AMBIGUOUS, CASES, CORRECTION, DENY, HOLDOUT, UNKNOWN
 from dialogue_offline import wait_for
 from status_peer import Device
 
@@ -147,7 +147,14 @@ class Loop:
         return pending.result()
 
 
-async def run(root, opus, provider=None):
+def expected_proposal(literal, field):
+    # Test-only oracle from the frozen span, independent of the production parser.
+    left, join, right = re.split("(并且|或者|和|且|或)",literal)
+    return dict(first=left,join=join,second=right,field=field)
+
+
+async def run(root, opus, provider=None, *, held=False):
+    cases = HOLDOUT if held else CASES
     raw, rows, rejected, waits, total_ms = [], [], [], [], []
     original = bian_plan.request
 
@@ -174,7 +181,7 @@ async def run(root, opus, provider=None):
                                  ms=round(1000*(time.monotonic()-start),2)))
 
         async def check(index, scenario):
-            goal, literal, a, b, join, field, device.level, device.volume, x, y = CASES[index]
+            goal, literal, a, b, join, field, device.level, device.volume, x, y = cases[index]
             device.fault = scenario
             cancelled, unknown = scenario == "cancel", scenario in UNKNOWN
             expected = [dict(tool="threshold",arg=term,when="always") for term in (a,b)]
@@ -186,15 +193,12 @@ async def run(root, opus, provider=None):
             waits.append(round(1000*(time.monotonic()-start),2))
             if device.queries != before or read.called:
                 raise AssertionError("premature read")
-            match = raw[count:] == [dict(condition=literal,field=field)] if provider else None
+            expected_doc = expected_proposal(literal,field)
+            match = raw[count:] == [expected_doc] if provider else None
             row = agent.recent()
             result = dict(index=index,scenario=scenario,proposed=match,validated=False,correct=False)
             if match is False and len(raw) == count+1 and isinstance(raw[-1], dict):
-                span = raw[-1].get("condition")
-                result["different_field"] = raw[-1].get("field") != field
-                result["different_span"] = span != literal
-                result["percent_only"] = (isinstance(span,str) and span != literal
-                                          and span.replace("％","%") == literal.replace("％","%"))
+                result["different"] = [k for k,v in expected_doc.items() if raw[-1].get(k) != v]
             rows.append(result)
             if not row or row["state"] != "pending":
                 result["clarified"] = bool(reply and "待确认" not in reply)
@@ -223,23 +227,24 @@ async def run(root, opus, provider=None):
             result.update(correct=good,reads=read.call_count)
             total_ms.append(round(1000*(time.monotonic()-start),2))
 
-        for i in range(len(CASES)):
+        for i in range(len(cases)):
             await check(i,"boundary")
-        for fault in UNKNOWN:
-            await check(4,fault)
-        for goal in DENY:
-            await reject("deny",goal)
-        for goal in AMBIGUOUS:
-            await reject("clarify",goal)
-        await check(CORRECTION[0],"cancel")
-        await check(CORRECTION[1],"correct")
+        if not held:
+            for fault in UNKNOWN:
+                await check(4,fault)
+            for goal in DENY:
+                await reject("deny",goal)
+            for goal in AMBIGUOUS:
+                await reject("clarify",goal)
+            await check(CORRECTION[0],"cancel")
+            await check(CORRECTION[1],"correct")
         await loop.gateway.meter.drain()
         summary = combined(loop.journals)
         calls = summary["costs_and_counts"].get("llm_attempts",0)
         reservations = agent.db.execute("SELECT coalesce(sum(calls),0) FROM plan_budget").fetchone()[0]
         if calls != len(raw) or calls != reservations or calls != (len(rows) if provider else 0):
             raise AssertionError("unexpected cost or reservation")
-        return dict(rows=rows,passed=sum(r["correct"] for r in rows),attempts=calls,
+        return dict(held=held,rows=rows,passed=sum(r["correct"] for r in rows),attempts=calls,
                     refused=rejected,proposal_ms=distribution(waits),completed_ms=distribution(total_ms),
                     usage=summary["by_stage"].get("llm.agent",{}),samples=device.queries,
                     reads=sum(r.get("reads",0) for r in rows),actions=0)
@@ -251,15 +256,16 @@ async def main(args):
         if not (args.binary and args.model and args.binary_sha):
             raise ValueError("need local executable, digest and model")
         async def audit(root, provider):
-            return await run(root,args.opus,provider)
+            return await run(root,args.opus,provider,held=args.holdout)
         return await evaluate(args.binary,args.model,args.binary_sha,True,audit=audit)
     with tempfile.TemporaryDirectory() as tmp:
-        return await run(Path(tmp),args.opus)
+        return await run(Path(tmp),args.opus,held=args.holdout)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--opus",required=True)
+    parser.add_argument("--holdout",action="store_true")
     parser.add_argument("--binary",type=Path)
     parser.add_argument("--binary-sha")
     parser.add_argument("--model",type=Path)
