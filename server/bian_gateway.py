@@ -183,6 +183,10 @@ class Gateway:
             return
         voice.forget_read()
         voice.wake_until = 0
+        self.revoke_simulation(voice)
+
+    @staticmethod
+    def revoke_simulation(voice):
         control = voice.control
         # No unprompted command to the legacy car. Invalidate the simulation
         # lease synchronously. Never replace an already outstanding stop/ACK.
@@ -193,6 +197,8 @@ class Gateway:
             voice.fault_stop = voice.capture_id, job
             voice.stops.add(job)
             job.add_done_callback(voice.stops.discard)
+            return True
+        return False
 
     async def start_workers(self, app):
         for worker in self.providers.workers.values():
@@ -398,7 +404,7 @@ class Voice:
         self.trace = Timeline() if gateway.cfg.get("voice_timing") is True else None
         self.uplink = "unknown"
         self.rx_frames = self.decoded_frames = self.playback_frames = 0
-        self.segments = self.brake_requests = self.brake_acks = 0
+        self.segments = self.brake_requests = self.brake_acks = self.abort_revocations = 0
         self.control = BoardControl(self)
         self.stops = set()
         self.fault_stop = None
@@ -534,7 +540,8 @@ class Voice:
                     battery="unknown",
                     playback=self.playback_frames, decoded=self.decoded_frames,
                     skipped=self.rx_frames-self.decoded_frames, segments=self.segments,
-                    voice_brakes=self.brake_requests, board_acks=self.brake_acks)
+                    voice_brakes=self.brake_requests, board_acks=self.brake_acks,
+                    abort_revocations=self.abort_revocations)
         if self.trace:
             info["timing"] = self.trace.report()
         return info
@@ -863,6 +870,10 @@ class Voice:
                 if self.trace:
                     self.trace.add("abort",self.rx_frames,0)
                 self.capture_id += 1
+                # Cancellation retires unfinished detectors. Revoke an outstanding
+                # simulated lease here, not on a late hypothesis in the next listen.
+                if self.g.revoke_simulation(self):
+                    self.abort_revocations += 1
                 self.retire_keyword()
                 self.forget_read()
                 self.manual_until = self.wake_until = 0

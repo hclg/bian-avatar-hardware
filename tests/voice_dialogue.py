@@ -102,6 +102,8 @@ class Dialogue(manual.Manual):
                 await until(lambda: self.packets > before)
             ticket = await self.prepare()
             prior = len(self.ops)
+            voice = self.g.active
+            requests,revocations = voice.brake_requests,voice.abort_revocations
             start = time.monotonic()
             await send("急停", None if playback else "auto")
             if not playback:
@@ -110,7 +112,13 @@ class Dialogue(manual.Manual):
                         and not self.g.active.scans and not self.g.active.playing)
             self.assertEqual(self.ops[prior:], ["stop"])
             self.assertEqual(self.g.active.control.events[-1]["phase"], "confirmed")
-            print("simulated stop ACK ms", round((time.monotonic()-start)*1000), "playback", playback)
+            recognized = voice.brake_requests - requests
+            revoked = voice.abort_revocations - revocations
+            self.assertEqual(recognized + revoked, 1)
+            if playback:
+                self.assertEqual(recognized, 1)
+            print(json.dumps(dict(sim_ack_ms=round((time.monotonic()-start)*1000),
+                                  playback=playback,voice_requests=recognized,abort_revocations=revoked)))
             self.assertFalse(await self.pulse(ticket))
         # A follow-up must not authorize motion, even with a separate pending manual ticket.
         await self.prepare()

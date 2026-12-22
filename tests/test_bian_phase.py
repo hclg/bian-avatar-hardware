@@ -79,6 +79,60 @@ class Phase(unittest.IsolatedAsyncioTestCase):
             release.set()
             await asyncio.gather(job,return_exceptions=True)
 
+    async def test_abort_with_manual_lease_revokes_before_any_late_detection(self):
+        sock = await self.setup_car()
+        peer = self.g.active
+        old = await self.prepare()
+        entered, release = threading.Event(), threading.Event()
+
+        def delayed(_):
+            entered.set()
+            release.wait(3)
+            return "stop"
+
+        self.g.providers.guard = Mock(detect=delayed)
+        job = peer.scan(bytes(1920))
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait,1))
+            before = len(self.ops)
+            capture = peer.capture_id
+            await sock.send_json(dict(type="abort"))
+            async with asyncio.timeout(1):
+                while peer.capture_id == capture or peer.stops:
+                    await asyncio.sleep(.005)
+            self.assertIsNone(peer.control.ticket)
+            self.assertEqual(self.ops[before:],["stop"])
+            self.assertEqual(peer.control.events[-1]["phase"],"confirmed")
+            self.assertFalse(peer.brake_requests or peer.brake_acks)
+            self.assertEqual(peer.uplink_summary()['abort_revocations'],1)
+            self.assertFalse(await self.pulse(old))
+            new = await self.prepare()
+            count = len(self.ops)
+        finally:
+            release.set()
+            await asyncio.gather(job,return_exceptions=True)
+        self.assertEqual(self.ops[count:],[])
+        self.assertEqual(peer.control.ticket[0],new)
+        self.assertFalse(self.count)
+
+    async def test_abort_never_duplicates_an_issued_stop_or_promotes_a_missing_receipt(self):
+        sock = await self.setup_car()
+        peer = self.g.active
+        await self.prepare()
+        prior = len(self.ops)
+        with patch.object(peer.control,"receive") as withheld:
+            stopped = peer.emergency()
+            async with asyncio.timeout(1):
+                while not withheld.called:
+                    await asyncio.sleep(.005)
+            await sock.send_json(dict(type="abort"))
+            await asyncio.wait_for(asyncio.shield(stopped),1)
+        self.assertEqual(self.ops[prior:],["stop"])
+        self.assertEqual(peer.control.events[-1]["phase"],"timeout")
+        self.assertEqual((peer.brake_requests,peer.brake_acks,peer.abort_revocations),(1,0,0))
+        self.assertIsNone(peer.control.ticket)
+        self.assertFalse(self.count)
+
     async def test_delayed_guard_from_retired_listen_cannot_touch_new_ticket(self):
         sock = await self.setup_car()
         peer = self.g.active
