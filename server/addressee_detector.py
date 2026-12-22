@@ -281,6 +281,7 @@ def decide(
     grants=(),
     moving=False,
     composed=False,
+    condition_request=False,
 ):
     raw = compact(text)
     cmd = command(text)
@@ -302,8 +303,15 @@ def decide(
     # explicit name and the entire existing greeting grammar, never a fragment.
     if composed and named and not changed and contact(text):
         return Decision("YES", "direct", "chat")
-    planning = named and not changed and cmd.startswith("规划")
-    quoted = raw.replace("如果", "") if planning else raw
+    if condition_request and (not named or changed):
+        return Decision("NO", "aside")
+    planning = named and not changed and (cmd.startswith("规划") or condition_request)
+    if condition_request:
+        # Only remove the leading conditional marker for a direct private text
+        # request. Nested quotes, other speakers and background stay excluded.
+        quoted = re.sub(r"^(?:规划(?:按规则|按模型)?)?(?:请|帮我|麻烦你)*(?:如果|假如)", "", cmd)
+    else:
+        quoted = raw.replace("如果", "") if planning else raw
     if QUOTED.search(quoted) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):
         return Decision("NO", "aside")
     if changed and not (manual or named):

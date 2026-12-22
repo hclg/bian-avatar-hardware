@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import bian_apps
+from bian_condition import read_request
 import bian_plan
 from bian_meter import current
 
@@ -40,7 +41,8 @@ COMMANDS = {
 
 def matches(cmd):
     return bool(
-        cmd in APPS
+        read_request(cmd)
+        or cmd in APPS
         or cmd in COMMANDS
         or CONFIRM.fullmatch(cmd)
         or REMIND.fullmatch(cmd)
@@ -478,6 +480,8 @@ class Agent:
             return "重复任务未执行。", "denied"
         if cmd.startswith("规划"):
             return await self.planner.propose(cmd[2:].strip(), ident, source)
+        if read_request(cmd):
+            return await self.planner.propose(cmd, ident, source, ordinary=True)
         write, remove = WRITE.fullmatch(cmd), REMOVE.fullmatch(cmd)
         reminder = REMIND.fullmatch(cmd)
         if reminder:

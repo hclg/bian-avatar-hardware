@@ -10,9 +10,9 @@ import bian_status
 FIELDS = ("称呼", "颜色", "音乐", "饮品")
 SUBJECTS = {"桌面": "desktop", "固件": "firmware", "电量": "battery", "音量": "volume"}
 LIMIT = re.compile(r"(battery|volume)([<>]=?)(100|[1-9]?[0-9])")
-MARKER = re.compile(r"如果|若|假如|否则|只有|只要|除非|才|则|低于|高于|超过|小于|大于|当.+时|通过后|失败后|成功后|就|假使|一旦|倘若|前提|前后|满足|不足|超过|不低|不高|非得|等到|时再")
+MARKER = re.compile(r"如果|若|假如|否则|只有|只要|除非|才|则|低于|高于|超过|小于|大于|当.+时|通过后|失败后|成功后|就|假使|一旦|倘若|前提|前后|满足|不足|不到|要是|至多|至少|不低|不高|非得|等到|时再")
 OPS = {
-    "小于":"<", "低于":"<", "不足":"<",
+    "小于":"<", "低于":"<", "不足":"<", "不到":"<",
     "大于":">", "高于":">", "超过":">",
     "不高于":"<=", "不超过":"<=", "至多":"<=", "至多为":"<=", "不大于":"<=",
     "不低于":">=", "不少于":">=", "至少":">=", "至少为":">=", "不小于":">=",
@@ -41,15 +41,33 @@ def term(span):
     return subject, OPS[op] + LEVELS[level]
 
 
+def read_request(text):
+    """Reserve conditional checks for private validation, even if malformed or disabled.
+
+    This is deliberately broader than parse/parse_pair. It can reject a request,
+    never authorize a step. Ordinary public status questions stay on their own path.
+    """
+    subject = re.search("音量|电池|电量|(?:桌面|固件)构建", text)
+    field = any(label in text for label in FIELDS)
+    check = re.search("查|核对|看看|保存|记录|保留", text)
+    return bool(subject and (MARKER.search(text) or check and field)
+                or field and check and MARKER.search(text))
+
+
+_POLITE = r"(?:麻烦你[,，]?|请(?:帮我)?)?"
+_VERB = r"(?:检查|查询|核对|查|看看(?=有没有|是否))(?:一下)?"
+_END = (r"(?:已)?(?:保存|记录|保留)?(?:了)?(?:我的)?"
+        r"(?P<field>称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
+
+
 # Require a single literal predicate, an explicit check verb, and one read-only field.
 # No free suffix, implicit boolean inversion, physical units or normalized substitutions.
 WHEN = re.compile(
-    r"(?:请)?(?P<leading>检查|核对|查询)?(?:如果|若|当|假如)?"
+    rf"{_POLITE}(?P<leading>检查|核对|查询|看看)?(?:如果|若|当|假如)?"
     r"(?:(?:最近(?:一次)?)?(?P<build>桌面|固件)构建[,，]?(?:如果|若)?(?P<result>未通过|失败|成功|通过)|"
     rf"(?P<span>{_TERM}))"
-    r"(?:(?:时|后)[,，]?(?:则|就|才|再)?|[,，]?(?:则|就|才|再))(?:请)?"
-    r"(?P<verb>检查|查|查询|核对)?(?P<question>是否)?(?:已)?(?:保存|记录|保留)?"
-    r"(?:了)?(?:我的)?(?P<field>称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
+    r"(?:(?:时|后)[,，]?(?:则|就|才|再)?|[,，]?(?:则|就|才|再))(?:请)?(?:帮我)?"
+    rf"(?P<verb>{_VERB})?(?P<question>是否|有没有)?{_END}")
 
 
 def parse(goal):
@@ -73,10 +91,9 @@ class Pair(NamedTuple):
 # An explicit conditional prefix distinguishes this from an ambiguous list.
 # Parse each term with the same units, bounds and polarity as a single condition.
 _PAIR = re.compile(
-    r"(?:请)?(?:如果|若|当)(?P<both>同时满足)?"
+    rf"{_POLITE}(?:如果|若|当|假如)(?P<both>同时满足)?"
     rf"(?P<literal>(?P<first>{_TERM})(?P<join>且|并且|和|或者|或)(?P<second>{_TERM}))"
-    r"[,，]?(?:时(?:则|就)?|则|就|才)(?:请)?(?:检查|查|查询|核对)"
-    r"(?:是否)?(?:已)?(?:保存|记录|保留)?(?:了)?(?:我的)?(?P<field>称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
+    rf"[,，]?(?:时(?:则|就)?|则|就|才)(?:请)?(?:帮我)?{_VERB}(?:是否|有没有)?{_END}")
 
 
 def parse_pair(goal):

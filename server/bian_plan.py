@@ -85,6 +85,9 @@ def check(config):
     if (type(config.get("rule_conditions", False)) is not bool
             or config.get("rule_conditions") and config.get("agent") is not True):
         raise ValueError("rule_conditions requires the local agent and a boolean")
+    if (type(config.get("prefer_rules", False)) is not bool
+            or config.get("prefer_rules") and not config.get("rule_conditions")):
+        raise ValueError("prefer_rules requires enabled rule_conditions")
     cfg = config.get("planner")
     if cfg is not None:
         if (config.get("agent") is not True or not isinstance(cfg, dict)
@@ -202,6 +205,7 @@ class Planner:
         self.cfg = check(config)
         self.bound = None
         self.rules = config.get("rule_conditions", False)
+        self.prefer_rules = config.get("prefer_rules", self.rules)
         self.db = agent.db
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS plan_steps(
@@ -314,24 +318,31 @@ class Planner:
             turn.record(key, "local", **turn.events[key]["units"])
             await turn.finish_async(status)
 
-    async def propose(self, goal, ident, source):
-        # Explicit local mode only. An invalid model proposal can never switch
-        # to this mode automatically or retain a previous approval.
-        local = goal.startswith("按规则")
-        body = goal[3:] if local else goal
+    async def propose(self, goal, ident, source, *, ordinary=False):
+        # Select exactly once, before reserving a model call. A refusal, a failed
+        # validation or a spent budget can never divert a request to another lane.
+        force_rule = not ordinary and goal.startswith("按规则")
+        force_model = not ordinary and goal.startswith("按模型")
+        body = goal[3:] if force_rule or force_model else goal
         pair = condition.parse_pair(body)
         predicate = pair or condition.parse(body)
-        if not predicate and re.search("电量|音量|电池", body):
+        local = force_rule or (self.prefer_rules and not force_model and predicate is not None)
+        if not predicate and (ordinary or force_model or re.search("电量|音量|电池", body)
+                              or condition.read_request(body) and not re.match(r"(?:如果|若)未运行(?:则|就)", body)):
             if (UNTRUSTED.search(body) or re.search("打开|启动|忘记|更正|删除|前进|后退|转向",body)
                     or sum(body.count(f) for f in condition.FIELDS) > 1):
                 return "没有执行。条件任务只允许核对一个偏好是否存在。", "denied"
+            if not re.search("电量|音量|电池", body):
+                return "请明确一个构建结果或电量、音量阈值和一项偏好。本次没有执行。", "clarify"
             return "请明确电量、音量的百分比条件和一个要核对的偏好。两项请用“若”开头，注明“且”或“或者”。", "clarify"
+        if ordinary and not local:
+            return "未开启本机条件优先。请在电脑核对设置，或明确使用规划模式。", "denied"
         if local and (not self.rules or not predicate):
             return "本机规则未开启或条件不明确。请核对条件和要检查的字段。", "clarify"
         pairing = condition.paired(self.a.hub)
         numeric = bool(pair or (predicate and predicate[1]))
         sensor = self.a.hub.sensor_session if numeric else None
-        if numeric and (not pairing or not sensor):
+        if (numeric or local or force_model) and (not pairing or not self.a.hub.sensor_session):
             return "未确认当前配对及设备读取能力，未生成计划。", "clarify"
         if (not local and not self.cfg) or not 2 <= len(goal) <= 200 or UNTRUSTED.search(goal):
             return "请开启本机规划并直接说明目标、应用和条件。", "clarify"
@@ -343,7 +354,7 @@ class Planner:
             if local:
                 steps = validate(condition.steps(predicate), self.a.hub.allowed, goal)
             else:
-                steps = await self.generate(dict(goal=goal))
+                steps = await self.generate(dict(goal=body))
             if not self.current(ident, "planning"):
                 return "任务已中断。", "cancelled"
             if requires_receipt(steps):

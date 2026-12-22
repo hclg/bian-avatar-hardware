@@ -142,7 +142,7 @@ class Plan(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_local_rules_without_a_model(self):
         self.g.cfg["condition_reads"] = True
-        await self.add_hub(agent=True, profile="rules", rule_conditions=True)
+        await self.add_hub(agent=True, profile="rules", rule_conditions=True, prefer_rules=False)
         self.sock = await self.connect(mcp=True)
         device = Device()
         for _ in range(2):
