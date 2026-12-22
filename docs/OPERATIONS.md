@@ -17,14 +17,16 @@
 
 ## 无音频分端对照
 
-在隔离安装的网关包内，用本机回环和临时数据库测试。无需运行常驻网关或另一台电脑，禁止连接实际设备。脚本创建两种角色的应用和临时 HTTP、WS 连接，不使用现用配置。第一条命令只标记真人验收未进行。第二条命令使用内置计数替身和模拟设备验证状态、澄清、记忆更正、取消、重连、重复投递和额度。输出匿名计数，模拟单价仅用于核算逻辑。
+在隔离安装的网关包内，用本机回环和临时数据库测试。无需运行常驻网关或另一台电脑，禁止连接实际设备。脚本创建两种角色的应用和临时 HTTP、WS 连接，不使用现用配置。第一条命令只标记真人验收未进行。第二条命令使用内置计数替身和模拟设备验证状态、澄清、记忆更正、取消、重连、重复投递和额度。后两条分别检查[联合判断](LOCAL_TASKS.md#电量与音量联合判断)原组和独立文字组。输出匿名计数，模拟单价仅用于核算逻辑。
 
 ```sh
 .venv/bin/python -I -B tests/recovery_eval.py --inventory
 .venv/bin/python -I -B tests/dialogue_offline.py --opus "$OPUS_LIBRARY"
+.venv/bin/python -I -B tests/compound_offline.py --opus "$OPUS_LIBRARY"
+.venv/bin/python -I -B tests/compound_offline.py --opus "$OPUS_LIBRARY" --holdout
 ```
 
-需要已核准的 Opus 库以建立协议会话，但不发送音频。可选小模型对照另加 `--binary "$BINARY" --binary-sha "$BINARY_SHA" --model "$GGUF"`，只允许已核验的本地 llama-server 和项目锁定的 0.5B 小模型，测试自行启动与关闭临时回环推理。二进制和权重不入包。两项检查都不能证明真人语音质量。
+需要已核准的 Opus 库以建立协议会话，但不发送音频。可选小模型对照另加 `--binary "$BINARY" --binary-sha "$BINARY_SHA" --model "$GGUF"`，只允许已核验的本地 llama-server 和项目锁定的 0.5B 小模型，测试自行启动与关闭临时回环推理。二进制和权重不入包。用模型执行联合判断若有提案或结果不符合原文会输出统计后非零退出。上述检查都不能证明真人语音质量。
 
 ## 离线自检
 
