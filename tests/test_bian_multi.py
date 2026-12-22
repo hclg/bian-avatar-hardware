@@ -222,6 +222,42 @@ class Simulated(unittest.IsolatedAsyncioTestCase):
         self.g.providers.synthesize.assert_not_called()
         self.assertFalse(self.count or self.launches or self.tts)
 
+    async def test_reconnect_retires_each_decoder_and_its_session(self):
+        from bian_acoustic import Monitor
+        from bian_status import resolve_name
+        await self.start(**dict.fromkeys(KINDS,"hang"))
+
+        async def replace(kinds):
+            lanes = [self.pool[k] for k in kinds]
+            previous = self.g.active
+            await until(lambda:all(w.state=="busy" and w.offer.done() for w in lanes))
+            socket = await self.connect()
+            await until(lambda:all(w.state=="ready" and w.starts==2 for w in lanes))
+            self.assertIsNot(previous,self.g.active)
+            self.assertFalse(previous.brake_requests or self.g.active.brake_requests)
+            for w in lanes:
+                self.assertEqual((w.discarded,w.failures,w.reaped),(1,1,1),w.kind)
+            return socket
+
+        first = await self.connect()
+        await self.send_segment(first)
+        # One Opus segment occupies every applicable endpoint plus both live lanes.
+        second = await replace(set(KINDS)-{"names","residual","wake"})
+        await self.send_segment(second)
+        await replace(["wake"])
+        # Exercise the two conditional owners without a real speaker or playback.
+        voice = self.g.active
+        voice.task = asyncio.create_task(resolve_name(self.pool["names"],"闭岸你好",bytes(3200)))
+        await replace(["names"])
+        voice = self.g.active
+        with patch.object(voice.reference,"residual",side_effect=lambda pcm:(pcm,"echo_mixed")):
+            monitor = Monitor(voice,playback=object())
+            monitor.finish(bytes(3200))
+            await replace(["residual"])
+        self.assertTrue(all(w.starts==2 for w in self.pool.values()))
+        self.assertFalse(self.launches)
+        self.g.providers.synthesize.assert_not_called()
+
     async def test_abort_and_replacement_drop_late_monitor_and_wake(self):
         await self.start(natural="late",wake="hang")
         first = await self.connect()
