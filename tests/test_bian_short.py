@@ -122,3 +122,19 @@ class Endpoint(unittest.TestCase):
         self.assertFalse(check(times, [0]*120))
         for ticks in ([], [0., .1], [.3, .2, .4], [0., float("nan"), .6], [0., .3, 2.]):
             self.assertFalse(check(ticks, [700]*60))
+
+    def test_both_short_cohorts_require_every_row_and_speaker(self):
+        from acoustic_pair import REFERENCE, dimensions
+        from collections import Counter
+        for cohort in ("short", "stress"):
+            dialogs = [p for dialog in s.DIALOGS for p in dialog]
+            if cohort == "stress":
+                dialogs = [dialogs[i-1] for i in s.DERIVED]
+            expected, shape = dimensions(cohort)
+            batch = dialogs*len(s.VOICES)
+            self.assertEqual(shape["groups"], {str(k): len(dialogs) for k in s.VOICES})
+            self.assertEqual(shape["families"], Counter(p.family for p in batch))
+            self.assertEqual(shape["intents"], Counter(p.goal for p in batch))
+            self.assertEqual(expected, sum(p.goal in {"status", "greeting", "deny"} for p in batch))
+            self.assertEqual(REFERENCE[cohort][1:], (len(batch), sum(p.goal == "brake" for p in batch),
+                                                     sum(p.goal in {"ignore", "silence"} for p in batch)))

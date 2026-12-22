@@ -86,16 +86,22 @@ def exercise(args, temp):
         else:
             run(*kit, "install", media, install, "--digest", digest, *speech, expected=1)
         run(*kit, "install", media, install, "--digest", digest, *(speech if with_speech else ()))
+        python = install / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        subprocess.run([python, "-I", "tests/inference_offline.py", "--help"],
+                       cwd=install, env=env, check=True)
         if with_speech:
-            python = install / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             subprocess.run([python, "-I", "-c", "import numpy,sherpa_onnx"], env=env, check=True)
             subprocess.run([python, "-B", "-c",
                             "from uplink_cases import HELD, SPEAKERS; assert len(HELD)*len(SPEAKERS)==84;"
                             "from name_cases import VOICES, DIALOGS;"
-                            "assert len(VOICES)*sum(map(len,DIALOGS))==90"],
+                            "assert len(VOICES)*sum(map(len,DIALOGS))==90;"
+                            "from short_cases import VOICES, DIALOGS, DERIVED;"
+                            "assert len(VOICES)*sum(map(len,DIALOGS))==72 and len(DERIVED)==8;"
+                            "from acoustic_pair import freeze_labels;freeze_labels()"],
                            cwd=install / "tests", env=env, check=True)
-            subprocess.run([python, "-B", "tests/acoustic_eval.py", "--help"],
-                           cwd=install, env=env, check=True)
+            for tool in ("acoustic_eval", "short_probe"):
+                subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
+                               cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
     suite("test_bian_process.py")
     print("PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations")

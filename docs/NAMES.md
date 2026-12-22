@@ -202,7 +202,7 @@ done
 # 以下仅在开发源码树中做。保持旧运行时原样，只带入评测与合成对端
 mkdir "$work/old"
 git archive 4bea902ee370c33c504f91f16e51c75c71f05699 server runtime tests | tar -xC "$work/old"
-cp tests/{acoustic_eval,acoustic_pair,status_peer,name_cases}.py "$work/old/tests/"
+cp tests/{acoustic_eval,acoustic_pair,status_peer,name_cases,short_cases}.py "$work/old/tests/"
 for phase in regression blind held names; do
   measure "$work/old-$phase.json" "$work/old/tests/acoustic_eval.py" "$phase" || exit 1
   "$PY" -B tests/acoustic_pair.py "$work/old-$phase.json" "$work/new-$phase.json" || exit 1
