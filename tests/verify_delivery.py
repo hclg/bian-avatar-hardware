@@ -114,6 +114,12 @@ def exercise(args, temp):
                        cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([python, "-I", "tests/condition_eval.py", "--numbers"],
                        cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
+        probe = subprocess.run([python,"-I","tests/clock_selftest.py"],cwd=install,env=env,
+                               text=True,capture_output=True,check=True)
+        summary = json.loads(probe.stdout)
+        if (summary["attempts"]!=2 or summary["simulated_receipts"]!=1
+                or summary["unknown"]!=1 or summary["physical_stop_verified"]):
+            raise ValueError("inconsistent kit diagnostics")
         if role=="gateway":
             snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
                                          events=[[1,"onset",1,1],[2,"stop_request",1,3]]))
@@ -135,7 +141,7 @@ def exercise(args, temp):
             for tool in ("acoustic_eval", "short_probe", "factor_eval", "factor_playback", "factor_compare",
                          "detection_eval", "detection_compare", "noise_probe", "native_probe",
                          "decoder_reference", "onset_probe", "flow_eval", "flow_compare",
-                         "phase_eval", "phase_compare", "phase_codec"):
+                         "phase_eval", "phase_compare", "phase_codec", "clock_eval"):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)

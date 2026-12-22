@@ -254,12 +254,13 @@ class Monitor:
         # Unshifted open decoding. This pass can only request a brake or silence.
         import numpy as np
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+        decoder = self.model.stop_decoder or self.model
         self.mark("natural_wait")
-        with self.model.lock:
+        with decoder.lock:
             self.mark("natural_enter")
             cues = []
             for pad in (0, 1280):
-                value = self.model.decode(x, 1., pad)
+                value = decoder.decode(x, 1., pad)
                 cue = self.cue(value)
                 if cue == "stop":
                     return "stop"
@@ -272,7 +273,7 @@ class Monitor:
                     and self.echo in ("echo_near","echo_mixed") and not self.brake
                     and self.capture_id == self.voice.capture_id):
                 self.mark("play_view")
-                value = self.model.decode(x)
+                value = decoder.decode(x)
                 if (len(command(value))>1 and not QUOTED.search(value) and not SIDE.search(value)
                         and self.cue(value)=="stop"):
                     self.play_view = True
@@ -365,7 +366,7 @@ class Monitor:
                             self.mark("natural_error")
                             raise
                         finally:
-                            self.voice.trace.compute.append((self.first,(time.thread_time_ns()-started)//1000))
+                            self.voice.trace.cpu(self.first,(time.thread_time_ns()-started)//1000)
                     finally:
                         self.mark("natural_done" if name=="natural" else "guard_done")
                 self.mark("guard_submit")

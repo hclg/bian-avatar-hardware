@@ -1,6 +1,7 @@
 """Optional, volatile voice diagnostics. Never store client/session IDs, audio or text."""
 import asyncio
 from math import ceil
+from threading import Lock
 from collections import deque
 from contextvars import ContextVar
 import time
@@ -31,7 +32,7 @@ class LoopProbe:
         self.values = deque(maxlen=8192)
         self.timer = None
 
-    def __enter__(self):
+    def start(self):
         loop = asyncio.get_running_loop()
         def tick(due):
             now = loop.time()
@@ -40,9 +41,14 @@ class LoopProbe:
         self.timer = loop.call_later(.02,tick,loop.time()+.02)
         return self
 
-    def __exit__(self,*args):
+    __enter__ = start
+
+    def close(self):
         if self.timer:
             self.timer.cancel()
+
+    def __exit__(self,*args):
+        self.close()
 
     def report(self):
         return distribution(self.values)
@@ -65,6 +71,7 @@ class HubProbe:
 class Timeline:
     """One WS connection. Frame numbers are local counters and 0 denotes no known origin."""
     def __init__(self, clock=time.monotonic_ns):
+        self.lock = Lock()
         self.clock = clock
         self.start = clock()
         self.events = deque(maxlen=8192)
@@ -79,14 +86,52 @@ class Timeline:
         if (type(stage) is not str or stage not in STAGES or type(frame) is not int
                 or type(turn) is not int or min(turn,frame)<0):
             return
-        self.total += 1
-        self.events.append(((self.clock()-self.start)//1000,stage,turn,frame))
+        with self.lock:
+            self.total += 1
+            self.events.append(((self.clock()-self.start)//1000,stage,turn,frame))
+
+    def cpu(self, first, us):
+        if type(first) is int and type(us) is int and first>0 and us>=0:
+            with self.lock:
+                self.compute.append((first,us))
 
     def report(self):
-        events = list(self.events)
+        with self.lock:
+            events = list(self.events)
+            total = self.total
+            compute = list(self.compute)
         return dict(columns=["us","stage","first_voiced_frame","frame"],
-                    dropped=max(0,self.total-len(events)),events=events,
-                    loop=self.loop.report(),max_pending=self.depth,compute=list(self.compute))
+                    dropped=max(0,total-len(events)),events=events,
+                    loop=self.loop.report(),max_pending=self.depth,compute=compute)
+
+
+def count(value):
+    if type(value) is not int or not 0<=value<2**63:
+        raise ValueError("bad counter")
+    return value
+
+
+def summary(values):
+    n = count(values["n"])
+    out = dict(n=n)
+    if n:
+        prior = 0
+        for key in ("p50","p95","worst"):
+            value = values[key]
+            if type(value) not in (int,float) or not prior<=value<2**63:
+                raise ValueError("bad interval")
+            prior = out[key] = value
+    if values.keys()!=out.keys():
+        raise ValueError("unexpected metric")
+    return out
+
+
+def hub_report(data):
+    expected = {"loop","dispatch","control","max_pending","physical_stop_verified"}
+    if data.keys()!=expected or data["physical_stop_verified"] is not False:
+        raise ValueError("not a Hub diagnostic")
+    return dict(ms={k:summary(data[k]) for k in ("loop","dispatch","control")},
+                max_pending=count(data["max_pending"]),physical_stop_verified=False)
 
 
 def aggregate(report):
@@ -97,11 +142,13 @@ def aggregate(report):
             or report.get("dropped")!=0 or not isinstance(events,list) or len(events)>8192):
         raise ValueError("missing or truncated window")
     observed,turns = Counter(),{}
+    last = 0
     for stamp,stage,first,frame in events:
         if (stage not in STAGES or any(type(v) is not int or not 0<=v<2**63 for v in (stamp,first,frame))
-                or first>frame):
+                or first>frame or stamp<last):
             raise ValueError("invalid event")
-        if first or stage in ("listen","abort","rx","decoded"):
+        last = stamp
+        if first or stage in ("listen","abort","rx","decoded","stop_request"):
             observed[stage] += 1
         if first:
             row = turns.setdefault(first,{})
@@ -124,9 +171,21 @@ def aggregate(report):
         intervals[key] = distribution(samples)
     for row in turns.values():
         if (("ack_ok" in row or "ack_unknown" in row) and "stop_request" not in row
+                or "ack_unknown" in row and row["ack_unknown"]<row["stop_request"]
                 or "ack_ok" in row and ("ack_unknown" in row or row["ack_ok"]<row["stop_request"])):
             raise ValueError("unmatched receipt")
-    return dict(counts=dict(observed),ms=intervals,
+    if "loop" in report:
+        intervals["loop"] = summary(report["loop"])
+    compute = report.get("compute",[])
+    if not isinstance(compute,list) or len(compute)>512:
+        raise ValueError("invalid CPU window")
+    samples = []
+    for first,us in compute:
+        if not count(first):
+            raise ValueError("unknown CPU origin")
+        samples.append(count(us)/1000)
+    intervals["natural_cpu"] = distribution(samples)
+    return dict(counts=dict(observed),ms=intervals,max_pending=count(report.get("max_pending",0)),
                 unconfirmed=observed["stop_request"]-observed["ack_ok"],
                 physical_stop_verified=False)
 
@@ -138,6 +197,10 @@ if __name__=="__main__":
         data = sys.stdin.buffer.read(1048577)
         if len(data)>1048576:
             raise ValueError()
-        print(json.dumps(aggregate(json.loads(data)["timing"]),sort_keys=True))
+        if sys.argv[1:] not in ([],["--hub"]):
+            raise ValueError()
+        payload = json.loads(data)
+        result = hub_report(payload) if sys.argv[1:] else aggregate(payload["timing"])
+        print(json.dumps(result,sort_keys=True))
     except (KeyError,TypeError,ValueError,AttributeError,RecursionError):
         raise SystemExit("Missing, truncated or invalid timing snapshot")

@@ -131,7 +131,7 @@ class Hub:
                     ) as ws:
                         if self.timed:
                             self.timing = HubProbe()
-                            self.timing.loop.__enter__()
+                            self.timing.loop.start()
                         self.connected = True
                         self.control.socket = ws
                         async for msg in ws:
@@ -156,7 +156,7 @@ class Hub:
                     pass
                 finally:
                     if self.timing:
-                        self.timing.loop.__exit__()
+                        self.timing.loop.close()
                         self.timing = None
                     self.connected = False
                     self.probe.disconnect()

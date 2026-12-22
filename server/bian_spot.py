@@ -38,11 +38,28 @@ def checked(folder, hashes):
     return root
 
 
-class Paraformer:
+class LocalDecoder:
+    """A single native session and mutex. Never enter one session concurrently."""
+    def __init__(self,so,model):
+        self.lock = threading.Lock()
+        self.engine = so.OfflineRecognizer.from_paraformer(
+            paraformer=str(model / "model_int8.onnx"), tokens=str(model / "vocab.txt"), num_threads=1)
+
+    def decode(self, x, rate=1.18, padding=2560):
+        import numpy as np
+        # Experimental fixed pitch/tempo shift on the recognition branch only.
+        y = np.interp(np.arange(0, len(x), rate), np.arange(len(x)), x).astype(np.float32)
+        stream = self.engine.create_stream()
+        stream.accept_waveform(16000, np.pad(y, (padding, 1600)))
+        self.engine.decode_stream(stream)
+        return stream.result.text.strip()
+
+
+class Paraformer(LocalDecoder):
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "barge_primary", "open_zh", *CTC_FILES}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "barge_primary", "isolated_stop", "open_zh", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -101,9 +118,11 @@ class Paraformer:
                 raise ValueError("named_queries requires acoustic_v2 and a boolean")
             if cfg["named_queries"]:
                 self.names = NameGate(so, wake)
-        self.lock = threading.Lock()
-        self.engine = so.OfflineRecognizer.from_paraformer(
-            paraformer=str(model / "model_int8.onnx"), tokens=str(model / "vocab.txt"), num_threads=1)
+        isolated = cfg.get("isolated_stop",False)
+        if type(isolated) is not bool or isolated and self.online is None:
+            raise ValueError("isolated_stop requires acoustic_v2 and a boolean")
+        super().__init__(so,model)
+        self.stop_decoder = LocalDecoder(so,model) if isolated else None
         self.kws = None
         if wake:
             words = Path(__file__).resolve().parents[1] / "runtime/wake.txt"
@@ -116,15 +135,6 @@ class Paraformer:
 
     def stream(self):
         return Buffered(self)
-
-    def decode(self, x, rate=1.18, padding=2560):
-        import numpy as np
-        # Experimental fixed pitch/tempo shift on the recognition branch only.
-        y = np.interp(np.arange(0, len(x), rate), np.arange(len(x)), x).astype(np.float32)
-        stream = self.engine.create_stream()
-        stream.accept_waveform(16000, np.pad(y, (padding, 1600)))
-        self.engine.decode_stream(stream)
-        return stream.result.text.strip()
 
     def greeting(self, x):
         import numpy as np

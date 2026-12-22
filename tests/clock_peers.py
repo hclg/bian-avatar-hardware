@@ -5,7 +5,6 @@ from multiprocessing import get_context
 import os
 import sys
 import time
-from types import SimpleNamespace
 
 from aiohttp import ClientSession, WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
@@ -13,7 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 import voice_offline
 import status_peer
 from bian_media import Codec
-from bian_phase import distribution, LoopProbe
+from bian_phase import LoopProbe
 
 CTX = get_context("spawn")
 

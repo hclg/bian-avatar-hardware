@@ -64,7 +64,8 @@ class BoardControl:
                 if trace:
                     trace.add("stop_sent", self.voice.rx_frames)
                 if requested is not None and self.clock() - start >= .25:
-                    return None, (phase := "late")
+                    phase = "late"
+                    return None, phase
                 ack = await result
                 # A starved event loop may schedule an already-ready future before its timer.
                 if self.clock() - start >= .25:
@@ -214,7 +215,12 @@ class DesktopControl:
                     reason = "late"
                 elif generation == self.generation and ws is self.socket and s.epoch == epoch:
                     if op == "stop":
-                        return reply or failed("unavailable", True)
+                        # Only the exact paired acknowledgement is affirmative.
+                        # Never treat a truthy field or conflicting status as revocation.
+                        if (isinstance(reply,dict) and set(reply)=={"ok","revoked"}
+                                and reply["ok"] is True and reply["revoked"] is True):
+                            return reply
+                        return failed("invalid_ack" if reply else "unavailable", True)
                     if reply.get("ok") is True and reply.get("mode") == "sim-v1":
                         if op == "prepare":
                             self.ticket = (reply["ticket"], epoch)
