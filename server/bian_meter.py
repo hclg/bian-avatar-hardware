@@ -99,7 +99,10 @@ class Turn:
         if not isinstance(usage, dict):
             return
         total, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
-        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+        details = usage.get("prompt_tokens_details")
+        if details is not None and not isinstance(details, dict):
+            return
+        cached = (details or {}).get("cached_tokens")
         if type(total) is not int or type(out) is not int or min(total, out) < 0:
             return
         if cached is None:
@@ -154,6 +157,13 @@ def summarize(lines):
         except ValueError:
             totals["invalid_lines"] += 1
             continue
+        if (not isinstance(row, dict) or not isinstance(row.get("turn"), str)
+                or not isinstance(row.get("status"), str) or type(row.get("ms")) is not int
+                or "first_audio_ms" not in row or not isinstance(row.get("attempts"), dict)
+                or any(not isinstance(e, dict) or not {"units","stage","route","source","ms","cost"} <= e.keys()
+                       for e in row.get("attempts", {}).values())):
+            totals["invalid_lines"] += 1
+            continue
         if row["turn"] in seen:
             continue
         seen.add(row["turn"])
@@ -195,7 +205,7 @@ def summarize(lines):
         first_audio_send_p95_ms=p95(first),
         first_audio_samples=len(first),
         cost_per_verified=totals["known_cost"] / valid
-        if valid and not totals["unpriced_attempts"]
+        if valid and not totals["unpriced_attempts"] and not totals["invalid_lines"]
         else None,
     )
 

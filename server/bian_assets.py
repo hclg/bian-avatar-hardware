@@ -1,0 +1,105 @@
+"""Offline Linux x86-64 voice stock. Never execute an imported archive."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import tempfile
+import zipfile
+
+WHEEL = "25e025093c4399d7278f543568ed8cc5460ac3a4bf48c23673ace1e25d26619f"
+MODEL = "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"
+GGUF = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
+CN = "vosk-model-small-cn-0.22"
+DATA = "share/espeak-ng-data"
+REQUIRED = ("libopus.so", "vosk/libvosk.so", "bin/espeak-ng",
+            CN + "/am/final.mdl", CN + "/graph/Gr.fst", CN + "/graph/HCLr.fst",
+            CN + "/conf/model.conf", CN + "/ivector/final.ie",
+            DATA + "/lang/sit/cmn", DATA + "/cmn_dict", DATA + "/phondata",
+            DATA + "/phonindex", DATA + "/phontab")
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def tree(root):
+    files = {}
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("invalid voice stock")
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            raise ValueError("invalid asset type")
+        if path.is_file():
+            files[path.relative_to(root).as_posix()] = sha(path)
+    if any(name not in files or not (root / name).stat().st_size for name in REQUIRED):
+        raise ValueError("incomplete voice data")
+    binaries = list(REQUIRED[:3])
+    if "model.gguf" in files or "bin/llama-server" in files:
+        if files.get("model.gguf") != GGUF or "bin/llama-server" not in files:
+            raise ValueError("incomplete inference stock")
+        binaries.append("bin/llama-server")
+    for name in binaries:
+        with (root / name).open("rb") as f:
+            header = f.read(20)
+        if header[:6] != b"\x7fELF\x02\x01" or header[18:] != b"\x3e\x00":
+            raise ValueError("expected x86-64 ELF")
+        if name.startswith("bin/") and not os.access(root / name, os.X_OK):
+            raise ValueError("missing executable bit")
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
+
+
+def unpack(path, root, prefixes):
+    with zipfile.ZipFile(path) as archive:
+        if len(archive.infolist()) > 5000 or sum(f.file_size for f in archive.infolist()) > 512_000_000:
+            raise ValueError("archive too large")
+        for entry in archive.infolist():
+            name = entry.filename
+            if (not name.startswith(prefixes) or "\\" in name or ":" in name
+                    or set(name.rstrip("/").split("/")) & {"", ".", ".."}
+                    or stat.S_ISLNK(entry.external_attr >> 16)):
+                raise ValueError("unsafe archive entry")
+            if entry.is_dir():
+                continue
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as src, target.open("xb") as dest:
+                shutil.copyfileobj(src, dest)
+
+
+def stage(assets, destination, inference=False):
+    if destination.exists() or destination.is_symlink():
+        raise ValueError("choose a new stock directory")
+    for name, expected in (("asr", WHEEL), ("voice", MODEL)):
+        if sha(assets / name) != expected:
+            raise ValueError("unexpected Vosk archive")
+    with tempfile.TemporaryDirectory(dir=destination.parent) as work:
+        root = Path(work) / "voice"
+        root.mkdir()
+        unpack(assets / "asr", root, ("vosk/", "vosk-0.3.45.dist-info/"))
+        unpack(assets / "voice", root, (CN + "/",))
+        unpack(assets / "tts", root, ("bin/espeak-ng", DATA + "/", "licenses/"))
+        shutil.copyfile(assets / "opus", root / "libopus.so")
+        (root / "bin/espeak-ng").chmod(0o700)
+        if inference:
+            shutil.copyfile(assets / "llm", root / "model.gguf")
+            shutil.copyfile(assets / "inference", root / "bin/llama-server")
+            (root / "bin/llama-server").chmod(0o700)
+        digest = tree(root)
+        root.rename(destination)
+        return digest
+
+
+def configure(cfg):
+    if "voice_stock" not in cfg and "voice_digest" not in cfg:
+        return
+    root = Path(cfg["voice_stock"])
+    if (not root.is_absolute() or tree(root) != cfg["voice_digest"] or cfg["role"] != "gateway"
+            or any(k in cfg for k in ("asr", "tts", "libopus", "fallback"))
+            or cfg.get("llm", {}).get("cloud")):
+        raise ValueError("voice stock changed or conflicting provider")
+    cfg.update(require_voice=True, libopus=str(root / "libopus.so"),
+               asr=dict(engine="vosk", library=str(root / "vosk/libvosk.so"), model=str(root / CN)),
+               tts=dict(engine="espeak-ng", binary=str(root / "bin/espeak-ng"), data=str(root / "share")))

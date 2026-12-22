@@ -152,7 +152,8 @@ class Providers:
             async with asyncio.timeout(self.timeout):
                 if cfg.get("engine") == "espeak-ng":
                     data = await run(
-                        [cfg["binary"], "--stdout", "-v", "cmn", "--stdin"], (text + "\n").encode()
+                        [cfg["binary"], *(["--path=" + cfg["data"]] if cfg.get("data") else []),
+                         "--stdout", "-v", "cmn", "--stdin"], (text + "\n").encode()
                     )
                 elif "binary" in cfg:
                     data = await run(

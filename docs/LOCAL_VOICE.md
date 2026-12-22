@@ -1,5 +1,27 @@
 # 本地中文链路
 
+## 固定的 Linux x86_64 导入路径
+
+按 [分端交付](OPERATIONS.md) 的清单格式准备以下材料。仅限已取得授权的自有环境，第三方二进制、权重、私有许可证、配置和密钥均不入 Git。官方条款及各包附带声明优先，依赖、字典、数据和再分发需单独核准。SHA-256 标识字节，不能证明来源或授权。
+
+| 清单名和版本 | 来源、许可与输入布局 |
+|---|---|
+| asr 0.3.45 | [Vosk API](https://github.com/alphacep/vosk-api) 为 Apache-2.0，使用 [PyPI Linux x86_64 wheel](https://pypi.org/project/vosk/0.3.45/#files)，直接使用原 wheel，摘要 25e025093c4399d7278f543568ed8cc5460ac3a4bf48c23673ace1e25d26619f |
+| voice 0.22 | [官方表](https://alphacephei.com/vosk/models) 标记 Apache-2.0 的 [中文小模型](https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip)，原 ZIP，下载样本摘要 3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba |
+| tts 1.52.0 | [eSpeak NG](https://github.com/espeak-ng/espeak-ng/tree/4870adfa25b1a32b4361592f1be8a40337c58d6c) 程序 GPL-3.0-or-later，核对 [cmn](https://github.com/espeak-ng/espeak-ng/blob/1.52.0/docs/languages.md)。用核准的目标发行版或按该提交文档构建，准备 ZIP，仅含 bin/espeak-ng、share/espeak-ng-data/ 完整数据和 licenses/。保留匹配源码及许可，核对第三方数据例外。动态库需在目标机另备并经审查，不能只拷一个程序。 |
+| opus | 与目标系统匹配的 libopus.so 实体文件，保留[许可](https://opus-codec.org/license/)和发行版依赖。 |
+| llm 与 inference 可选 | [Qwen2.5 1.5B Instruct GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) 标注 Apache-2.0，固定下文 revision 的 Q4_K_M，官方 LFS 摘要 6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e。配合下文固定提交的 [llama.cpp](https://github.com/ggml-org/llama.cpp) MIT，分别提供原 GGUF 和 llama-server ELF。自编译产物及 Opus、TTS 没有通用摘要，按目标环境独立核验、记录批准版本和哈希。 |
+
+```sh
+python scripts/bian_kit.py prepare "$OUT" --role gateway --target linux --assets "$LIST" --wheels "$LINUX_WHEELS"
+python scripts/bian_kit.py verify "$OUT" --digest "$MANIFEST_SHA"
+python scripts/bian_kit.py voice "$OUT" "$NEW_STOCK" --digest "$MANIFEST_SHA"
+```
+
+需要可选推理时在最后一行加 --inference。使用未安装的已核验介质。导入只处理文件，不执行导入物。把输出的 voice_digest 独立保管。网关 TOML 顶层设 voice_stock 为新目录绝对路径和 voice_digest 为可信摘要，移除手写 asr、tts、libopus 和 fallback。离线模式不要配置云服务。启动与 --check 均重新校验完整树、架构、执行权限、发音数据、模型及库，之后才加载 Vosk 与 Opus。推理程序可先执行 `python scripts/local_llm.py "$NEW_STOCK/bin/llama-server" "$NEW_STOCK/model.gguf" --check --voice-digest "$VOICE_DIGEST"`。在获准的目标环境另验本机动态依赖、字典和合成 WAV，--check 不执行 TTS 或推理。任一缺件、变更或错误架构应拒绝启动，从受信任介质导入另一新目录，核对摘要后再切换。保留原目录可回退。测试使用合成 ELF 头及 ZIP，不代表目标平台运行或权重效果。
+
+## 既有手工配置与兼容路径
+
 目标为 Linux x86_64 自有主机和 CPU 推理，安装前核验架构、授权、来源及摘要。下面是接口组合，不是已验证的硬件性能。禁止将真实语音或密钥打入交付包。
 
 1. 备料机可从 [Vosk 0.3.45](https://github.com/alphacep/vosk-api/blob/cf2560c9f8a49d3d366b433fdabd78c518231bec/src/vosk_api.h) 对应的可信 Linux wheel 取 libvosk.so 及其依赖。另从[官方中文模型表](https://alphacephei.com/vosk/models) 获取 vosk-model-small-cn-0.22，按许可保留声明。离线导入后目录应含 am/final.mdl 等完整文件。启动预检实际装载库和模型。网关按 16 kHz 单声道帧送入独立识别器，只有终稿进入意图判定。

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -57,7 +58,7 @@ class Gateway:
             if not self.registry or config.get("legacy_discovery"):
                 raise ValueError("updates require signed-board registry mode")
             identity.route(config["offer_release"]["url"], "https")
-            if not isinstance(config["offer_release"]["version"], str):
+            if not re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){2}", config["offer_release"]["version"]):
                 raise ValueError("invalid release version")
         self.endpoint = config["advertise"]
         u = urlsplit(self.endpoint)

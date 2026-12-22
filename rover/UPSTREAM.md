@@ -21,6 +21,12 @@ python tests/rover_release.py dist/rover/bian.bin
 
 脚本在临时副本中编译，不调用串口。离线模式拒绝缺包、软链接、文件变化、非指定 IDF 提交或分区溢出，拦截组件管理器常规 HTTP 版本探测。真正断网验收还需在隔离网络跑一次。每次输出到新目录。产物标为 unsigned，禁止拿开发构建直接升级。
 
+## 从公开上游备料的复核步骤
+
+不需要获取其它开发者的私有组件目录。新环境在空目录以 ESP-IDF v6.1 的固定提交初始化子模块，验证 SDK HEAD 和 git submodule status 全部相符。在独立的 Python 3.12 venv 中用上面的 wheel 步骤安装锁定依赖，设置 IDF_PATH、独立的 IDF_TOOLS_PATH 和 IDF_PYTHON_ENV_PATH。由该 SDK 的 tools/idf_tools.py install xtensa-esp-elf esp32ulp-elf esp-rom-elfs 按官方 tools.json 下载并核对本机工具。保留 [IDF 6.1 Python 约束](https://dl.espressif.com/dl/esp-idf/espidf.constraints.v6.1.txt) 在 IDF_TOOLS_PATH 下。设置 ESP_IDF_VERSION=6.1、ESP_ROM_ELF_DIR 指向导入的 ROM 目录，PATH 包含 venv、Xtensa 和 ULP 的 bin。首次 --resolve 从锁文件的公共注册表取得组件，在临时工程编译后校验各组件完整树和依赖锁。已在 macOS arm64 重走此流程。未收录依赖包，外部上游不可达时需要已核准的备料副本。工具链归档及 wheels 的哈希须在备料机另存并独立核验。
+
+凭据轮换和吊销将原摘要写入 retired，拒绝改用另一标识重新迁入相同凭据。旧注册表升级前已遗失的吊销记录不能自动重建。保留最新注册表和吊销账本，切换到备份主机前必须核对主备一致，禁止恢复旧库绕过吊销。
+
 ## 配对、迁移和恢复
 
 1. 旧车继续上一个可控版本，不改变其分区、地址和 NVS。保留显式环境变量令牌模式。转到注册表时，管理员在隔离目录提供私有 JSON，字段 device、client 对应实物的 Device-Id、Client-Id。仅使用已获权的旧设备独立凭据文件，执行 `python server/bian_identity.py migrate "$DB" "$IDENTITY" --previous "$SECRET_FILE"`。无独立强令牌则拒绝迁移，安排线下重新注册。旧车若发现接口无法带令牌，显式开启 legacy_discovery，仅返回时间与 WS 地址。禁止给旧车配置镜像。

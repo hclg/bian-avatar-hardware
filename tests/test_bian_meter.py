@@ -35,6 +35,18 @@ class MeterTests(unittest.TestCase):
             self.assertEqual(stats["costs_and_counts"]["unpriced_attempts"], 1)
             self.assertIsNone(stats["cost_per_verified"])
 
+    def test_partial_journal_and_incomplete_usage(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "events"
+            turn = Meter(path).turn()
+            turn.finish("verified")
+            stats = summarize([path.read_text(), "{}", "{"])
+            self.assertEqual(stats["costs_and_counts"]["invalid_lines"], 2)
+            self.assertIsNone(stats["cost_per_verified"])
+            turn = Meter().turn()
+            turn.tokens(turn.attempt("llm"), {"prompt_tokens_details": 1})
+            self.assertIsNone(turn.events["0"]["cost"])
+
     def test_disabled_and_schema(self):
         t = Meter().turn()
         with self.assertRaises(ValueError):

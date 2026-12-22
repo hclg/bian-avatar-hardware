@@ -10,12 +10,14 @@ from pathlib import Path
 
 from aiohttp import web
 from bian_gateway import Gateway
+from bian_assets import configure
 from bian_hub import Hub
 from bian_media import Codec
 from bian_providers import Providers
 
 
 def check(config):
+    configure(config)
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")

@@ -18,7 +18,7 @@ NUGET = {
     "microsoft.netcore.app.host.win-x64.8.0.34.nupkg": "8ce8729f8acad25ec331e810a31fd54761cc76d9c073bcd65bc2cbe4eb4e9eee",
     "microsoft.windowsdesktop.app.ref.8.0.34.nupkg": "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0",
 }
-MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan".split()
+MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan assets".split()
 TARGETS = {"windows": "win_amd64", "linux": "manylinux_2_28_x86_64", "host": None}
 
 
@@ -100,6 +100,8 @@ def copy_approved(spec, out):
         ):
             raise ValueError("need approved file, version, public source and license")
         path = spec.parent / row["file"]
+        if Path(row["file"]).is_absolute() or not path.resolve().is_relative_to(spec.parent.resolve()):
+            raise ValueError("asset must be relative to inventory")
         if path.is_symlink() or not path.is_file() or digest(path) != row["sha256"]:
             raise ValueError("asset mismatch: " + name)
         dest = out / "assets" / name
@@ -131,6 +133,7 @@ def build(args):
         "scripts/bian_build.py",
         "scripts/check_bian_runtime.py",
         "docs/LOCAL_TASKS.md",
+        "docs/MANUAL.md",
         "scripts/local_llm.py",
         "docs/LOCAL_VOICE.md",
         "runtime/voice-local.example.toml",
@@ -189,8 +192,18 @@ def build(args):
                 or data.get("License")
                 or "inspect embedded metadata",
             )
-    if not licenses:
-        raise ValueError("empty wheelhouse")
+    expected = dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==([^\s]+)",
+                              (ROOT / "runtime/requirements.lock").read_text()))
+    normalize = lambda name: re.sub("[-_.]+", "-", name.lower())
+    required = {normalize(k): v for k, v in expected.items()}
+    found = {normalize(entry["name"]): entry["version"] for entry in licenses.values()}
+    if not required or found != required or len(found) != len(licenses):
+        raise ValueError("incomplete or duplicate wheelhouse")
+    if TARGETS[args.target]:
+        for name in licenses:
+            platforms = name[:-4].rsplit("-", 1)[1].split(".")
+            if "any" not in platforms and TARGETS[args.target] not in platforms:
+                raise ValueError("wheel targets another platform")
     manifest = out / "manifest.json"
     manifest.write_text(
         json.dumps(
@@ -259,7 +272,7 @@ if __name__ == "__main__":
         raise SystemExit("use Python 3.12")
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("prepare", "verify", "install"):
+    for cmd in ("prepare", "verify", "install", "voice"):
         p = commands.add_parser(cmd)
         p.add_argument("folder", type=Path)
         if cmd == "prepare":
@@ -270,11 +283,23 @@ if __name__ == "__main__":
             p.add_argument("--full", action="store_true")
         else:
             p.add_argument("--digest", required=True)
-        if cmd == "install":
+        if cmd in ("install", "voice"):
             p.add_argument("destination", type=Path)
+        if cmd == "voice":
+            p.add_argument("--inference", action="store_true")
     args = parser.parse_args()
     if args.cmd == "prepare":
         build(args)
+    elif args.cmd == "voice":
+        record = verify(args.folder, args.digest)
+        if record["role"] != "gateway" or record["target"] != "linux":
+            parser.error("need verified Linux gateway media")
+        versions = {"asr":"0.3.45", "voice":"0.22", "tts":"1.52.0"}
+        if any(record["assets"].get(k, {}).get("version") != v for k, v in versions.items()):
+            parser.error("need approved Vosk, Chinese model and eSpeak NG versions")
+        sys.path.insert(0, str(ROOT / "server"))
+        from bian_assets import stage
+        print("voice_digest", stage(args.folder / "assets", args.destination, args.inference))
     elif args.cmd == "install":
         install(args)
     else:
