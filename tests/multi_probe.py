@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import json
+import sys
 import time
 from unittest.mock import patch
 
@@ -34,6 +35,8 @@ async def exercise(kind,mode,healthy):
     events = []
     lane.fault = lambda:events.append(elapsed(start))
     info = dict(lane=kind,mode=mode)
+    stage = "startup"
+    target = None
     with patch.object(worker,"command",command):
         start = time.monotonic()
         lane.start()
@@ -45,11 +48,13 @@ async def exercise(kind,mode,healthy):
                 assert await call(healthy)=="stop"
             else:
                 assert lane.available
+                stage = "admission"
                 first = lane.proc
                 start = time.monotonic()
                 target = asyncio.create_task(call(lane))
                 await asyncio.sleep(0)
                 assert lane.state=="busy"
+                stage = "competition"
                 if mode in ("abort","hang"):
                     await until(lambda:lane.result is not None and lane.offer.done())
                     batch = await asyncio.gather(*(call(lane) for _ in range(16)),return_exceptions=True)
@@ -60,6 +65,7 @@ async def exercise(kind,mode,healthy):
                         target.cancel()
                 else:
                     assert await call(healthy)=="stop"
+                stage = "fault"
                 info["healthy_ms"] = elapsed(start)
                 try:
                     await target
@@ -68,16 +74,29 @@ async def exercise(kind,mode,healthy):
                     assert mode=="abort"
                 except worker.SpeechUnavailable:
                     assert mode!="abort"
+                stage = "recovery"
                 await until(lambda:lane.state=="ready" and lane.starts==2)
                 info.update(recovered_ms=elapsed(start))
                 assert first.returncode is not None and lane.requests==1 and lane.reaped==1
                 assert lane.error==dict(exit="exit",memory="memory",hang="timeout",
                          wrong="protocol",abort="cancel",late="timeout")[mode]
+                stage = "fresh"
                 fresh = await call(lane)
                 assert lane.requests==2 and fresh!="stop" and lane.state=="ready"
                 assert lane.discarded==int(mode=="abort")
+        except Exception:
+            # Fixed fixture enums and counters only. Keep the first failed
+            # assertion visible in a packaged run, never retry or extend a limit.
+            if kind in KINDS and mode in MODES:
+                print(json.dumps(dict(lane=kind,mode=mode,stage=stage,elapsed_ms=elapsed(start),
+                                      target=lane.report(),peer=healthy.report())),file=sys.stderr,flush=True)
+            raise
         finally:
+            if target and not target.done():
+                target.cancel()
             await lane.close()
+            if target:
+                await asyncio.gather(target,return_exceptions=True)
     assert lane.proc is None and lane.starts==lane.reaped
     return dict(**info,detected_ms=events[0],**lane.report())
 

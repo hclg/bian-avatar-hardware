@@ -56,6 +56,18 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises((ValueError,KeyError)):
                 Providers(dict(asr=asr|extra,tts=dict(engine="espeak-ng")))
 
+    async def test_failed_probe_exposes_stage_without_private_inputs_or_retry(self):
+        import io
+        from contextlib import redirect_stderr
+        peer = Decoder("natural",{"credential":"private"},1)  # deliberately never started
+        output = io.StringIO()
+        with redirect_stderr(output), self.assertRaises(SpeechUnavailable):
+            await exercise("stream","hang",peer)
+        row = json.loads(output.getvalue())
+        self.assertEqual((row["lane"],row["mode"],row["stage"]),("stream","hang","competition"))
+        self.assertEqual((row["target"]["starts"],row["peer"]["rejected"]),(1,1))
+        self.assertNotIn("private",output.getvalue())
+
     async def test_worker_exit_and_saturation_keep_independent_lane_alive(self):
         healthy = Decoder("ctc_offline",{},1)
         with patch.object(worker,"command",return_value=fixture("stop")):

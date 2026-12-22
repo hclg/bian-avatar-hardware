@@ -162,7 +162,7 @@ def exercise(args, temp):
             subprocess.run([python,"-I","scripts/bian_guard_bank.py","--help"],cwd=install,
                            env=env,stdout=subprocess.DEVNULL,check=True)
             multi = subprocess.run([python,"-B","tests/multi_probe.py","--faults"],cwd=install,
-                                   env=env,text=True,capture_output=True,timeout=90,check=True)
+                                   env=env,text=True,stdout=subprocess.PIPE,timeout=90,check=True)
             rows = [json.loads(line) for line in multi.stdout.splitlines()]
             if len(rows)!=7 or any(row["n"]!=11 or row["peers"]!=11
                                    or row["starts"]!=row["reaped"] for row in rows):
