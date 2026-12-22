@@ -69,8 +69,9 @@ class Status(unittest.IsolatedAsyncioTestCase):
     async def test_older_two_tool_board_has_no_volume_evidence(self):
         await self.start(tools=["self.chassis.move","self.chassis.get_status"])
         self.assertEqual(self.g.active.uplink_summary()["status_tool"], "unknown")
-        await self.text(self.sock,"彼岸音量是多少")
-        await self.result("unavailable")
+        for phrase in ("彼岸音量是多少","彼岸，那音量呢？"):
+            await self.text(self.sock,phrase)
+            await self.result("unavailable")
         self.assertEqual(self.device.queries,0)
 
     async def test_formal_board_status_shape_only_supplies_volume(self):

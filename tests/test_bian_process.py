@@ -16,6 +16,22 @@ import aiohttp
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def enrollment(database, device, client):
+    # Only temporary credentials. The two services run their own installed code.
+    sys.path.insert(0, str(ROOT/"server"))
+    try:
+        from bian_identity import enroll
+    finally:
+        sys.path.pop(0)
+    row = dict(device=device, client=client, ws="wss://localhost/xiaozhi/v1/",
+               ota="https://localhost/xiaozhi/ota/")
+    out = database.with_name(client+".csv")
+    enroll(database,"enroll",row,out)
+    with out.open() as stream:
+        token = next(v[3] for v in csv.reader(stream) if v[0]=="token")
+    return token, lambda: enroll(database,"revoke",row)
+
+
 def three_ports():
     bound = []
     try:
@@ -150,12 +166,6 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
             self.assertIn("未确认清除",await chat("记忆对照结果"))
 
     async def test_registry_device_before_hub_revoke_restart_and_repair(self):
-        # Only the synthetic enrollment fixture runs inside this interpreter.
-        sys.path.insert(0, str(ROOT/"server"))
-        try:
-            from bian_identity import enroll
-        finally:
-            sys.path.pop(0)
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (base/"gateway").mkdir()
         db = base/"gateway"/"registry.db"
@@ -176,8 +186,8 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
         http = await self.enterAsyncContext(aiohttp.ClientSession(
             trust_env=False, timeout=aiohttp.ClientTimeout(total=3)))
 
-        async def wait_state(proc, address, headers, check):
-            async with asyncio.timeout(8):
+        async def wait_state(proc, address, headers, check, timeout=8):
+            async with asyncio.timeout(timeout):
                 while True:
                     self.assertIsNone(proc.returncode)
                     try:
@@ -237,12 +247,7 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
             ws = f"ws://127.0.0.1:{voice}"
             health = f"http://127.0.0.1:{voice}/health"
             api = f"http://127.0.0.1:{hub}/api/v4/"
-            row = dict(device=device,client=client,ws="wss://localhost/xiaozhi/v1/",
-                       ota="https://localhost/xiaozhi/ota/")
-            out = base/(client+".csv")
-            enroll(db,"enroll",row,out)
-            with out.open() as stream:
-                token = next(v[3] for v in csv.reader(stream) if v[0]=="token")
+            token, revoke = enrollment(db,device,client)
             headers = {"Device-Id":device,"Client-Id":client,"Authorization":"Bearer "+token}
             both = 'agent=true\nshare_context=true\nmove=false\n'
             gateway = (both + 'role="gateway"\nbridge=true\nregistry="registry.db"\ntext_input=true\n'
@@ -270,6 +275,7 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
                 await chat("记住我叫测试甲")
             self.assertEqual(await say("我叫什么"),"测试甲")
             self.assertEqual(await say("音量是多少",35),"音量35。")
+            self.assertEqual(await say("，那音量呢？",37),"音量37。")
             self.assertIn("没有提供电量",await say("电量是多少",35))
             if client == "next":
                 self.assertNotIn("已保存",await chat(code))
@@ -294,18 +300,18 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
             await chat("开启本机提醒")
             expired = await offer("5分钟后提醒我喝水")
             await car.close()
-            await wait_state(gw,health,{},lambda d:not d["device"] and d["uplink"]=="disconnected")
+            await wait_state(gw,health,{},lambda d:not d["device"] and d["uplink"]=="disconnected",timeout=2)
             self.assertEqual((await post("revoke"))["outcome"],"unknown")
             car = await connect()
             self.assertNotIn("已安排",await chat(expired))
             self.assertIn("已开启",await chat("开启记忆对照"))
             code = await offer("记住我的颜色是蓝色并核对")
-            enroll(db,"revoke",row)
+            revoke()
             await car.receive(timeout=2)
             self.assertTrue(car.closed)
             async with http.get(f"http://127.0.0.1:{ota}/xiaozhi/ota/",headers=headers) as resp:
                 self.assertEqual(resp.status,403)
-            await wait_state(gw,health,{},lambda d:not d["device"] and d["bridge"])
+            await wait_state(gw,health,{},lambda d:not d["device"] and d["bridge"],timeout=2)
             self.assertNotIn("已保存",await chat(code))
             self.assertIn("未保存",await chat("我的颜色是什么"))
             self.assertEqual(calls,[])
@@ -314,6 +320,12 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
                 await asyncio.wait_for(proc.wait(),4)
 
     async def test_packaged_roundtrip_and_unpair(self):
+        await self.roundtrip(registry=False)
+
+    async def test_packaged_registry_roundtrip_and_unpair(self):
+        await self.roundtrip(registry=True)
+
+    async def roundtrip(self, registry):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
@@ -332,12 +344,19 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
         if os.getenv("BIAN_TEST_OPUS"):
             gateway += "libopus=" + json.dumps(os.environ["BIAN_TEST_OPUS"]) + "\n"
         windows = f'role="hub"\nprofile="synthetic"\nmove=false\nagent=true\ndatabase="test.db"\nhub_port={hub}\nbridge_url="{ws}/bian/hub"\n'
+        if registry:
+            (base/"gateway").mkdir()
+            gateway += 'registry="registry.db"\n'
+            del cloud["BIAN_ROVER_TOKEN"]
+            token, _ = enrollment(base/"gateway"/"registry.db", "test-unit", "synthetic")
         self.stage("launch")
         gw = await self.start("gateway", base, gateway, cloud)
         desk = await self.start("hub", base, windows, pc)
         self.stage("ready")
         auth = {"Authorization": "Bearer " + desktop}
         vehicle = {"Device-Id": "test-unit", "Client-Id": "synthetic"}
+        if registry:
+            vehicle["Authorization"] = "Bearer "+token
         async with aiohttp.ClientSession(
             trust_env=False, timeout=aiohttp.ClientTimeout(total=3)
         ) as http:
@@ -419,7 +438,9 @@ bian_apps.probe = lambda name: name == 'qqmusic' and Path('launches').exists()
                 while True:
                     async with http.get(f"http://127.0.0.1:{voice}/ready") as r:
                         self.assertEqual(r.status, 200)
-                        if not (await r.json())["device"]:
+                        state = await r.json()
+                        if not state["device"]:
+                            self.assertEqual(state["uplink"],"disconnected")
                             break
                     await asyncio.sleep(.02)
             self.stage("reap")
