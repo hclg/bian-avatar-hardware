@@ -135,3 +135,28 @@ class Assets(unittest.TestCase):
                 binary.write_bytes(b"changed")
                 with self.assertRaisesRegex(ValueError, "changed during import"):
                     stock.stage_inference(self.assets, self.dest, target, inventory)
+
+    def test_smaller_model_is_explicit_and_credential_stays_out_of_argv(self):
+        import local_llm
+        model, exe = self.assets/"llm", self.assets/"inference"
+        model.write_bytes(b"small")
+        exe.write_bytes(ELF)
+        inventory = {k: dict(sha256=stock.sha(self.assets/k)) for k in ("llm", "inference")}
+        with patch.object(stock, "SMALL_GGUF", stock.sha(model)), \
+                patch.object(local_llm, "SMALL_GGUF", stock.sha(model)):
+            with self.assertRaises(ValueError):
+                stock.stage_inference(self.assets, self.dest, "linux", inventory)
+            self.assertFalse(self.dest.exists())
+            value = stock.stage_inference(self.assets, self.dest, "linux", inventory, small=True)
+            self.assertEqual(stock.inference_tree(self.dest, "linux", small=True), value)
+            key = self.base/"key"
+            key.write_bytes(b"invalid")
+            binary = self.dest/"llama-server"
+            with self.assertRaises(ValueError):
+                local_llm.command(binary, model, small=True, key_file=key)
+            key.write_bytes(b"x"*32+b"\n")
+            args = local_llm.command(binary, model, small=True, key_file=key)
+            self.assertIn(str(key), args)
+            self.assertNotIn("x"*32, str(args))
+            with self.assertRaises(ValueError):
+                local_llm.command(binary, model)

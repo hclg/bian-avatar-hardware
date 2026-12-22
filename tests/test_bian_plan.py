@@ -184,3 +184,41 @@ class Dynamic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.a.recent()["state"], "expired")
         self.assertIn("需要有效", await self.hub.desktop(code))
         self.assertFalse(self.launches)
+
+    async def test_constrained_rechecks_subjects_even_if_backend_ignores_schema(self):
+        await self.setup_model()
+        self.a.planner.cfg["constrained"] = True
+        await self.hub.desktop("规划打开别的应用")
+        self.assertFalse(self.requests)
+        self.proposal = {"steps": [step("remembered", "音乐")]}
+        for goal in ("检查QQ音乐是否运行", "检查颜色"):
+            self.assertIn("未生成", await self.hub.desktop("规划"+goal))
+        query = "规划检查固件构建若未通过再查饮品"
+        for spec in ([step("remembered", "饮品")],
+                     [step("passed", "firmware"), step("remembered", "饮品")]):
+            self.proposal = {"steps": spec}
+            self.assertIn("未生成", await self.hub.desktop(query))
+        self.proposal = {"steps": [step("passed", "firmware"), step("remembered", "饮品", "1:false")]}
+        self.assertIn("待确认", await self.hub.desktop(query))
+        self.assertEqual(len(self.requests), 5)
+        self.assertFalse(self.launches)
+
+    def test_planner_credential_and_optional_grammar(self):
+        import os
+        from unittest.mock import patch
+        from bian_plan import check, bounded_format, goal_registry
+        settings = dict(url="http://127.0.0.1:8080/v1", model="local", calls_per_day=2,
+                        constrained=True, key_env="BIAN_LOCAL_LLM_KEY")
+        with patch.dict(os.environ, {"BIAN_LOCAL_LLM_KEY": "x"*32}):
+            self.assertEqual(check(dict(agent=True, planner=settings)), settings)
+            for bad in (dict(key_env="BIAN_DESKTOP_TOKEN"), dict(constrained=1),
+                        dict(cloud=True), dict(model=[])):
+                with self.assertRaises(ValueError):
+                    check(dict(agent=True, planner=settings|bad))
+        with patch.dict(os.environ, {"BIAN_LOCAL_LLM_KEY": ""}), self.assertRaises(ValueError):
+            check(dict(agent=True, planner=settings))
+        options = goal_registry({"qqmusic"}, {"goal": GOAL})
+        self.assertEqual(options, dict(running=["qqmusic"], ensure=["qqmusic"], remembered=["饮品"]))
+        self.assertIn("schema", bounded_format(options))
+        self.assertEqual(goal_registry({"qqmusic"}, {"failed":"ensure", "arg":"qqmusic"}),
+                         {"running":["qqmusic"]})
