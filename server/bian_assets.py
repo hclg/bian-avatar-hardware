@@ -69,7 +69,14 @@ def unpack(path, root, prefixes):
             raise ValueError("archive too large")
         for entry in archive.infolist():
             name = entry.filename
-            if (not name.startswith(prefixes) or "\\" in name or ":" in name
+            # ZIP writers may include parent directory entries for approved files.
+            approved = any(
+                (prefix.endswith("/") and name.startswith(prefix))
+                or (not prefix.endswith("/") and name == prefix and not entry.is_dir())
+                or (entry.is_dir() and prefix.startswith(name))
+                for prefix in prefixes
+            )
+            if (not approved or "\\" in name or ":" in name
                     or set(name.rstrip("/").split("/")) & {"", ".", ".."}
                     or stat.S_ISLNK(entry.external_attr >> 16)):
                 raise ValueError("unsafe archive entry")

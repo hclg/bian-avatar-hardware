@@ -88,6 +88,16 @@ class Assets(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "local eSpeak"):
             check(dict(role="gateway", tts=dict(tts, url="http://127.0.0.1")))
 
+    def test_standard_tts_zip_parents_and_exact_binary_name(self):
+        with zipfile.ZipFile(self.assets / "tts", "a") as archive:
+            archive.mkdir("bin/")
+            archive.mkdir("share/")
+        self.assertTrue(stock.stage(self.assets, self.dest))
+        with zipfile.ZipFile(self.assets / "tts", "a") as archive:
+            archive.writestr("bin/espeak-ng.extra", ELF)
+        with self.assertRaisesRegex(ValueError, "unsafe"):
+            stock.stage(self.assets, self.base / "extra")
+
     def test_reject_zip_traversal_and_inventory_escape(self):
         with zipfile.ZipFile(self.assets / "tts", "a") as archive:
             archive.writestr(stock.DATA + "/../../../bad", b"x")

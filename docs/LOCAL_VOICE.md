@@ -65,3 +65,30 @@ VECLIB_MAXIMUM_THREADS=1 sandbox-exec -p '(version 1)(allow default)(deny networ
 ```
 
 显式路径模式只用于独立核验过的本机材料，不替代 Linux 介质摘要和平台校验。没有系统级回环隔离时，先在受控测试网络建立相同边界。
+
+### Debian 13 amd64 归档复核
+
+在隔离备料目录可用 [Debian 13 的 espeak-ng](https://packages.debian.org/trixie/amd64/espeak-ng/download)、[数据包](https://packages.debian.org/trixie/amd64/espeak-ng-data/download) 和 [libespeak-ng1](https://packages.debian.org/trixie/amd64/libespeak-ng1/download) 的 1.52.0+dfsg-5 版本，配合 [libopus0](https://packages.debian.org/trixie/libopus0) 1.5.2-2。核对发行版签名清单及每个 deb 的 SHA-256，按包内 copyright 核对 GPL 和个别文件例外并保留源码和声明。以下操作只拆包，不安装。示例假设目录内仅有下列四个已核准的 deb，使用独立空目录。版本变化须重新审核。
+
+```sh
+set -eu
+printf '%s\n' \
+'b64da7b5e21b3540a5cfe5a2fd5c650f6f366ffccb9b810eb337ea4677435d31  espeak-ng_1.52.0+dfsg-5_amd64.deb' \
+'7c239b30e419897313b5b8c98123cf3ec871cfedbf43bbb956b985a492e37f19  espeak-ng-data_1.52.0+dfsg-5_amd64.deb' \
+'845886095f5be3ba7680c8e15de068f76d67600275cbd7b6f6c7d00e53c05b34  libespeak-ng1_1.52.0+dfsg-5_amd64.deb' \
+'794056db33d71b2ac4bd8b5a4eb23b627bcb8a49d123c33b6e841a996253a067  libopus0_1.5.2-2_amd64.deb' | sha256sum -c -
+mkdir root tts-tree
+for pkg in espeak-ng_1.52.0+dfsg-5_amd64.deb espeak-ng-data_1.52.0+dfsg-5_amd64.deb \
+  libespeak-ng1_1.52.0+dfsg-5_amd64.deb libopus0_1.5.2-2_amd64.deb
+do
+  dpkg-deb -x "$pkg" root
+done
+mkdir tts-tree/bin tts-tree/share tts-tree/licenses
+cp root/usr/bin/espeak-ng tts-tree/bin/
+cp -R root/usr/lib/x86_64-linux-gnu/espeak-ng-data tts-tree/share/
+cp root/usr/share/doc/espeak-ng/copyright tts-tree/licenses/
+cp root/usr/lib/x86_64-linux-gnu/libopus.so.0.10.1 opus
+(cd tts-tree && python3.12 -m zipfile -c ../tts.zip bin share licenses)
+```
+
+用 opus 与 tts.zip 实际摘要填介质清单，tts 版本填上游 1.52.0。该 ZIP 只包含程序和数据，目标系统还须依法备齐相同版本的 libespeak-ng1、libpcaudio0、libsonic0、libc6 和递归依赖。保留各包许可。目标机在隔离环境跑验收工具才可确认动态链接与执行。导入允许 bin/ 和 share/ 目录项，拒绝额外可执行文件、链接与路径穿越。
