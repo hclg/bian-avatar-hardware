@@ -17,7 +17,7 @@ async def samples(tts, case, group, index):
         audio = array("h", await tts.synthesize(case.text, Meter().turn()))
     else:
         cfg = tts.cfg["tts"]
-        raw = await run([cfg["binary"], "--path=" + cfg["data"], "--stdout",
+        raw = await run([cfg["binary"], "--path=" + cfg["data"], "--stdout", "-D",
                          "-v", case.voice, "-s", str(case.speed), "--stdin"],
                         (case.text + "\n").encode())
         audio = array("h", mono24(raw))
@@ -58,7 +58,16 @@ def configured(args):
     os.environ.update(BIAN_DEVICE_ID="synthetic", BIAN_CLIENT_ID="loopback",
                       BIAN_ROVER_TOKEN=secrets.token_hex(32))
     sys.addaudithook(original.local_only)
-    cfg = original.settings(args)
+    if args.para and not (args.stock or args.digest):
+        for key in ("binary", "data", "opus"):
+            path = getattr(args, key)
+            if not path or not path.is_absolute() or not (path.is_dir() if key == "data" else path.is_file()):
+                raise ValueError("missing absolute path for " + key)
+        cfg = dict(role="gateway", require_voice=True, advertise="ws://127.0.0.1/xiaozhi/v1/",
+                   libopus=str(args.opus), cloud_calls_per_day=0,
+                   tts=dict(engine="espeak-ng", binary=str(args.binary), data=str(args.data)))
+    else:
+        cfg = original.settings(args)
     if args.para:
         cfg["asr"] = dict(engine="paraformer-small", model=str(args.para), stop_guard=args.guard)
         if args.wake:
@@ -67,3 +76,33 @@ def configured(args):
         raise ValueError("--wake and --guard require --para")
     original.bian_runtime.check(cfg)
     return cfg
+
+
+async def fingerprints(cfg):
+    from speech_cases import GROUPS
+    from bian_media import Codec
+    from bian_providers import Providers
+    tts = Providers(dict(tts=cfg["tts"]))
+    result = {}
+    for group, cases in GROUPS.items():
+        device = Codec(cfg["libopus"], 60, device=True)
+        try:
+            result[group] = []
+            for i, case in enumerate(cases):
+                pcm = await samples(tts, case, group, i)
+                values = describe(pcm, list(device.encode(pcm)))
+                result[group].append([values["pcm_sha"], values["opus_sha"]])
+        finally:
+            device.close()
+    return result
+
+
+if __name__ == "__main__":
+    import asyncio
+    import json
+    parser = arguments()
+    try:
+        data = asyncio.run(fingerprints(configured(parser.parse_args())))
+        print(json.dumps(data, indent=2))
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))

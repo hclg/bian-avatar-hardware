@@ -192,9 +192,9 @@ class Guard:
                 for rate in (128, 216):
                     try:
                         raw = subprocess.run(
-                            [tts["binary"], "--path="+tts["data"], "--stdout", "-v", "cmn+m3",
+                            [tts["binary"], "--path="+tts["data"], "--stdout", "-D", "-v", "cmn+m3",
                              "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, check=True, timeout=3).stdout
+                            stderr=subprocess.DEVNULL, check=True, timeout=3, env={}).stdout
                     except subprocess.SubprocessError as exc:
                         raise ValueError("stop guard enrollment failed") from exc
                     audio = array("h", mono24(raw))

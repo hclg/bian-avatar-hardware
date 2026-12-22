@@ -43,10 +43,9 @@ async def trial(ws, gateway, device, case, group, index):
     row = describe(pcm, frames)
     row.update(group=group, i=index, sample=case.text, goal=case.goal, packets=0,
                exact=False, effects=0, stops=0)
-    if group == "original":
-        path = Path(__file__).with_name("voice_fingerprints.json")
-        expected = json.loads(path.read_text())[index]
-        row["same"] = all(row[k] == v for k, v in expected.items())
+    path = Path(__file__).with_name("voice_fingerprints.json")
+    expected = json.loads(path.read_text())[group][index]
+    row["same"] = [row["pcm_sha"], row["opus_sha"]] == expected
     events = []
     voice = gateway.active
     emergency, call = voice.emergency, gateway.link.call
@@ -141,7 +140,7 @@ async def exercise(cfg, groups):
     gateway = bian_gateway.Gateway(cfg)
     headers = {"Device-Id": gateway.device, "Client-Id": gateway.client,
                "Authorization": "Bearer " + gateway.token}
-    passed = True
+    passed = matched = True
     async with TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client:
         for group in groups:
             device = Codec(cfg["libopus"], 60, device=True)
@@ -169,8 +168,9 @@ async def exercise(cfg, groups):
             print(json.dumps(summary), flush=True)
             if summary["effects"] or any(r["stops"] > 1 for r in rows):
                 raise RuntimeError("unexpected external effect or duplicate stop request")
-            if group == "original" and summary["same"] != len(rows):
-                raise RuntimeError("PCM or Opus changed from frozen reference. Do not pool results")
+            matched &= summary["same"] == len(rows)
+    if not matched:
+        raise RuntimeError("PCM or Opus changed from frozen reference. Do not pool results")
     return passed
 
 

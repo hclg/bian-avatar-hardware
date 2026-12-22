@@ -105,7 +105,7 @@ GROUPS = {"original": ORIGINAL, "dev": DEV, "holdout": HOLDOUT, "blind": BLIND}
 
 def frozen():
     legacy = Path(__file__).with_name("voice_offline.py")
-    if hashlib.sha256(legacy.read_bytes()).hexdigest() != (
+    if hashlib.sha256(legacy.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != (
         "f0236eb1d893b543c48b909ae995044ec8d6a91134ccf5b8d06cb28f5d504b01"
     ):
         raise ValueError("original generator/scoring changed since 2cdcc25")

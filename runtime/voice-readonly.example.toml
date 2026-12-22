@@ -1,0 +1,17 @@
+# Optional test overlay for gateway.example.toml on a disconnected test network.
+# Do not combine with voice_stock, a separate ASR table or legacy addressing.
+require_voice = true
+cloud_calls_per_day = 0
+libopus = "/opt/bian/assets/libopus.so"
+
+[asr]
+engine = "paraformer-small"
+model = "/opt/bian/experimental/para"
+# Optional. Omit both settings for the unrestricted-vocabulary ASR comparison.
+wake_model = "/opt/bian/experimental/kws"
+stop_guard = true
+
+[tts]
+engine = "espeak-ng"
+binary = "/opt/bian/assets/bin/espeak-ng"
+data = "/opt/bian/assets/share"
