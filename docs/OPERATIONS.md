@@ -30,6 +30,16 @@
 
 需要已核准的 Opus 库以建立协议会话，但不发送音频。可选小模型对照另加 `--binary "$BINARY" --binary-sha "$BINARY_SHA" --model "$GGUF"`，只允许已核验的本地 llama-server 和项目锁定的 0.5B 小模型，测试自行启动与关闭临时回环推理。二进制和权重不入包。routing_offline 另选 `--mode ordinary`、`--mode model`、`--mode candidates` 比较已加载模型的普通路由、原文摘抄和候选选择，显式 rules 不加载权重。用模型执行联合判断若有提案或结果不符合原文会输出统计后非零退出。上述检查都不能证明真人语音质量。
 
+## 记忆退出与恢复
+
+Windows Hub 的本机偏好需要 `agent=true`、独立 profile 和本机桌面令牌。默认不填 `hindsight`，云网关不接收此设置。初次启用或迁移前核对[本机授权、清除与未确认状态](LOCAL_TASKS.md#可撤销的记忆对照)。无需 Hindsight 或额外 Python 包，可从隔离网关包运行以下检查，脚本临时建立自己的 Hub、网关和故障接口，退出即清理，不读取现用数据库。目标 Windows 无需为此安装 Opus 或 SDK。
+
+```sh
+.venv/bin/python -I -B tests/memory_offline.py --opus "$OPUS_LIBRARY"
+```
+
+预期 11 组全部通过，缺少 SDK 时 `sdk.status=not_run`。未配置与配置未开启两组均无对照请求。写入回执丢失后只在本机继续，删除接口回执与是否排除迟到写入分别核对。需要额外做官方客户端契约检查时，按[独立测试环境](MIRROR.md)从源码准备。
+
 ## 离线自检
 
 在已校验的新安装目录、无生产环境变量的临时环境执行。只允许本机回环。下列命令运行后退出，不读取现用 TOML 或账户，不创建常驻服务。只选择本端对应的两条。

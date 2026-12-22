@@ -172,7 +172,9 @@ class MirrorReceipt(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.h.agent.fact("饮品"))
         finally:
             self.resume.set()
-            await job
+            old_result = await job
+        self.assertNotIn("本机已保存", old_result)
+        self.assertIn("已变更", old_result)
         self.assertEqual(self.h.agent.setting()["hits"], 0)
         self.assertFalse(self.h.agent.setting()["enabled"])
         self.assertEqual(len(self.log), 2)

@@ -159,6 +159,20 @@ def exercise(args, temp):
                     or data["samples"] != 13 or data["reads"] != 8):
                 raise ValueError("incomplete private text routes")
             print("PASS: ordinary paired checks over gateway and Windows stream without inference")
+            memory = subprocess.run([python, "-I", "-B", "tests/memory_offline.py",
+                                     "--opus", args.opus.resolve()], cwd=install, env=env,
+                                    text=True, capture_output=True, check=True, timeout=45)
+            matrix = json.loads(memory.stdout)
+            rows = matrix["groups"]
+            if (matrix["sdk"] != {"status": "not_run"} or len(rows) != 11
+                    or rows["absent"]["attempts"] or rows["off"]["attempts"]
+                    or sum(row["attempts"] for row in rows.values()) != 31
+                    or sum(row["received"] for row in rows.values()) != 30
+                    or any(row["checks"] != row["passed"] or row["unexpected_resends"]
+                           or row["model_attempts"] or row["attempts"] != row["unpriced"]
+                           or row["service_cost"] is not None for row in rows.values())):
+                raise ValueError("incomplete isolated memory checks")
+            print("PASS: SQLite profiles and 11 optional mirror controls without SDK or external endpoints")
             snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
                                          events=[[1,"onset",1,1],[2,"stop_request",1,3]]))
             process = subprocess.run([python,"-I","server/bian_phase.py"],cwd=install,env=env,

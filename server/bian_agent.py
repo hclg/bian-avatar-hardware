@@ -524,6 +524,8 @@ class Agent:
             )
             self.record(ident, "verified")
         suffix = await self.sync(field, value)
+        if self.fact(field) != value:
+            return "本机已处理，当前记录已变更，请重新核对。" + suffix, "cancelled"
         return (
             "本机已保存并核对。" if value else "本机已删除并核对。"
         ) + suffix, "verified"
