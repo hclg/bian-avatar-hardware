@@ -103,17 +103,36 @@ cloud = true
 key_env = "BIAN_MODEL_KEY"
 ```
 
-**计量开关**　每端可分别设置 `journal` 到私有 JSONL，省略即不落盘。`[prices]` 用同一币种，`seconds`、`characters`、`calls` 分别按秒、计费字符与调用，`input/cached/output` 按每百万 token，备用模型加 `fallback_` 前缀。`[tts] double_han=true` 表示常用汉字算两个字符，实际按供应商规则换算。示例只是算术输入。价格变更后换日志文件，汇总不回写旧单价。
+### 两端离线对账
+
+网关和 Hub 分别设置顶层 `journal`，示例为 `data/usage.jsonl`、`data/desktop-usage.jsonl`。默认不写盘。桌面发起的问答由 Hub 记账，桌面没有第三份额度。规划器的 `calls_per_day` 按本地 profile 单列。可选回环记忆对照属于 `tool.mirror`，它的服务端用量单列，不占这里的外部模型额度。此限额无法约束另一个进程在其上游发起的调用。
+
+- 每个实际尝试有随机 `request_id`。同一轮的 ASR、聊天、备用和分句 TTS 都要分别数。服务事件按角色和 `turn` 去重，转存到另一份日志须保留原尝试 ID 与 `owner`。整行和尝试的重复数分别见 `duplicate_lines`、`duplicate_attempts`。同一编号事实冲突时仅保留先读项供排错。文字的 120 秒投递去重独立执行，汇总不会扣额度或触发重发。
+- `[prices]` 的 `input/cached/output` 按每百万 token，输入扣除已列出的缓存量。无缓存拆分按全部未缓存估算。流式累计用量同次覆盖，合计矛盾或最终缓存数量非法时撤销原估价。备用单价加 `fallback_` 前缀。`seconds` 按 16 kHz 单声道 PCM16 字节数除以 32000，`characters` 按 Unicode 码点，`[tts] double_han=true` 将 U+4E00 至 U+9FFF 算两次。音频和文本只估请求量。失败时保留提交量，费用未知。服务自己的最低计费单位、取整和折扣在本工具之外。
+- 只合并同一币种的记录。单价变化须轮转日志，旧估价不会重算。显式零费率可得零，未定价或无有效用量记未知。`local` 仅表示本地路径没有在应用内另计按量 API 费，不含电费、硬件、人工或其他服务。无日志不能证明免费。
+
+**导出。** 使用受控副本和已获准的数据目录，等请求结束、写日志完成并确认两端 `journal_ok`。两端各自在包根目录按实际 `budget_database` 路径执行。导出只读，文件含随机账本编号和该库全部 UTC 日计数。没有启用云额度的端跳过导出。未初始化、旧库还没有账本编号或库不可读时会失败，不能用空文件代替或为了导出发起收费请求。
 
 ```sh
-.venv/bin/python server/bian_meter.py data/usage.jsonl
-# 如已有两端同一计费周期、相同币种的脱敏副本
-.venv/bin/python server/bian_meter.py data/usage.jsonl data/desktop-usage.jsonl
+# 网关
+.venv/bin/python -I -B server/bian_meter.py --snapshot data/gateway-budget.sqlite > gateway-counts.json
 ```
 
-合计按服务事件 ID 去重。规划模型请求也计一次服务事件，不能据此推算独立用户意图数。内容相同的重复行记入 duplicate_lines，同一 ID 内容不一致记入 conflicting_lines 并保留首条供排错。缺文件时拒绝部分输出。冲突、坏行、未定价或用量不完整时不输出单位成功成本。无日志或无单价不能解释为免费，实际金额仍需账单核对。
+```powershell
+# Windows Hub
+.\.venv\Scripts\python.exe -I -B server/bian_meter.py --snapshot data/hub-budget.sqlite | Set-Content -Encoding ascii hub-counts.json
+```
 
-每轮一个随机 ID，按阶段和尝试记账。流式累计用量同次覆盖，重复行按轮去重。`measured` 表示返回用量，缺缓存拆分则按未缓存估算。远端音频秒数、字符按请求估算，超时也可能收费。`missing` 或缺单价单列，不能当零。`local` 表示本地无额外 API 账单，未含电费、硬件或人力。`verified` 只指代码实际核验的结果，例如读回状态或进程匹配。运动回执只计 accepted，普通回答不计成功任务。存在未计价项时不输出每验证任务成本。首音是分句提交至网关发出首个音频包的时间，不是用户端听到声音的时刻。日志仅包含用量与分类，需自行设置保留周期和文件权限。
+**核对。** 只将必要的脱敏日志和计数副本放入同一个受限离线目录。禁止传输额度数据库、配置或令牌。以下用网关包举例，Hub 包也可换用上面的 Python。核对全部历史需包含两个库对应的所有轮转日志。只看日志时省略两个 `--budget`，此时 `budget.checked=false`。
+
+```sh
+.venv/bin/python -I -B server/bian_meter.py usage.jsonl desktop-usage.jsonl \
+  --budget gateway-counts.json --budget hub-counts.json
+```
+
+1. 看 `budget`。同一账本、该端预留时的 UTC 日和当日序号共同定位一笔。正常时 `reserved = matched = logged`，差异及冲突均为 0。`without_record` 提示已占额但日志缺失，可能是提交后取消、写盘失败或缺历史文件。`without_reservation` 表示日志找不到相应计数，`conflicts` 表示多个不同请求共用一笔，`unlinked` 包括无凭据关联的旧记录。检查快照范围及恢复记录，不自动退款、补扣或重放。两台机器的时钟和额度独立，不按时间戳、文本或用户配对。
+2. 看 `by_role` 中的 `cloud_attempts` 与 `budget_denied`，再按 `by_stage` 检查传输观测。`not_sent` 为未观察到发请求头，`sending` 为已进入发送但未收到响应头，`response` 为已有响应头但未完成正常读取，`complete` 为读完正常响应体或流结束标志。这些状态均不能单独证明对方实际处理、计费或执行成功。超时可能已经发生费用。
+3. `costs_and_counts.known_cost` 仅为可计价小计。空日志、坏行、冲突、未定价或启用核对后有缺口时 `recorded_cost=null`。有值也只覆盖所给记录。用量不全或无已核验结果时 `cost_per_verified` 仍为空。`verified` 按服务事件计，普通回答和运动回执不计入核验成功。首音只到网关发包。实际账单须另行获准核实。日志含时间和关联编号，应限制权限和保留期。演练见[分包对照](OPERATIONS.md#无音频分端对照)。
 
 ## 5. 降级、回退和现场准入
 

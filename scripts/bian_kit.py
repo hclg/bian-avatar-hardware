@@ -293,7 +293,7 @@ def _build(args, out):
         "scripts/check_bian_runtime.py",
         "docs/LOCAL_TASKS.md", "docs/CLOCKS.md",
         "docs/MIRROR.md", "docs/mirror-summary.json",
-        "docs/DIALOGUE.md", "docs/routing-summary.json", "docs/compound-summary.json", "docs/dialogue-summary.json",
+        "docs/DIALOGUE.md", "docs/ledger-summary.json", "docs/routing-summary.json", "docs/compound-summary.json", "docs/dialogue-summary.json",
         "docs/MANUAL.md",
         "scripts/local_llm.py",
         "tests/clock_selftest.py", "tests/defaults_offline.py",

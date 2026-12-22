@@ -30,6 +30,16 @@
 
 需要已核准的 Opus 库以建立协议会话，但不发送音频。可选小模型对照另加 `--binary "$BINARY" --binary-sha "$BINARY_SHA" --model "$GGUF"`，只允许已核验的本地 llama-server 和项目锁定的 0.5B 小模型，测试自行启动与关闭临时回环推理。二进制和权重不入包。routing_offline 另选 `--mode ordinary`、`--mode model`、`--mode candidates` 比较已加载模型的普通路由、原文摘抄和候选选择，显式 rules 不加载权重。用模型执行联合判断若有提案或结果不符合原文会输出统计后非零退出。上述检查都不能证明真人语音质量。
 
+### 额度与重投自检
+
+在同一隔离网关包中运行。计数接口只绑定脚本自己的回环端口，不需要密钥、联网或模型。操作均为模拟，退出后删除临时额度库。
+
+```sh
+.venv/bin/python -I -B tests/dialogue_offline.py --opus "$OPUS_LIBRARY" --reconcile
+```
+
+查看 `control` 和 `replay`。各自 `received` 应为网关 1、Hub 2、独立本地规划 1，`budget.matched` 为 3，`unpriced` 为 2，`recorded_cost` 必须为空。重投不增加请求、预留或模拟启动。见[逐组证据](DIALOGUE.md#双端额度与请求对账)。两个分包都带有同一[计数导出与离线核对命令](BIAN_RUNTIME.md#两端离线对账)，可以在断网时核对已授权的脱敏副本，无需互联、共享时钟或共享数据库。
+
 ## 记忆退出与恢复
 
 Windows Hub 的本机偏好需要 `agent=true`、独立 profile 和本机桌面令牌。默认不填 `hindsight`，云网关不接收此设置。初次启用或迁移前核对[本机授权、清除与未确认状态](LOCAL_TASKS.md#可撤销的记忆对照)。无需 Hindsight 或额外 Python 包，可从隔离网关包运行以下检查，脚本临时建立自己的 Hub、网关和故障接口，退出即清理，不读取现用数据库。目标 Windows 无需为此安装 Opus 或 SDK。
