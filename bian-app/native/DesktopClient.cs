@@ -105,8 +105,14 @@ public static class DesktopClient
                 var result=await Post("manual",new {op="pulse",ticket=key,action});
                 if(current==revision && result["mode"]?.ToString()=="sim-v1" && result["ok"]?.GetValue<bool>()==true)
                     return "已核对一次模拟输出，未驱动电机。";
+                if(result["outcome"]?.ToString()=="refused")
+                    return "手控未确认，本次模拟点动被拒绝，请检查许可和连接。";
+                return "手控未确认，点动结果未知，请现场确认静止，勿重发。";
             }
-        }catch { await NotifyRevoke(); }
+        }catch {
+            await NotifyRevoke();
+            return "手控未确认，结果未知，请现场确认静止，勿重发。";
+        }
         return "手控未确认，请检查模拟配置、配对与连接，重新准备。";
     }
     public static async Task<string> Stop()

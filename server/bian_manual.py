@@ -1,6 +1,7 @@
 """One explicit desktop preparation, one simulated pulse. No speech or model API."""
 
 import asyncio
+from collections import deque
 import time
 import uuid
 
@@ -8,8 +9,15 @@ DIRECTIONS = {"forward": (1, 1), "backward": (-1, -1),
               "turn_left": (-1, 1), "turn_right": (1, -1)}
 
 
+def failed(reason, uncertain=False):
+    return dict(ok=False, outcome="unknown" if uncertain else "refused", reason=reason)
+
+
 class BoardControl:
-    def __init__(self, voice):
+    def __init__(self, voice, clock=time.monotonic):
+        self.clock = clock
+        self.events = deque(maxlen=64)
+        self.stopping = 0
         self.voice = voice
         self.mode = None
         self.seq = self.generation = 0
@@ -28,6 +36,8 @@ class BoardControl:
         future = self.pending.get(msg["seq"])
         if future and not future.done():
             future.set_result(msg)
+        else:
+            self.events.append(dict(seq=msg["seq"], phase="orphan"))
 
     def invalidate(self):
         self.generation += 1
@@ -40,67 +50,103 @@ class BoardControl:
         self.seq += 1
         seq = self.seq
         result = self.pending[seq] = asyncio.get_running_loop().create_future()
+        start = self.clock()
+        phase = "cancelled"
         try:
             async with asyncio.timeout(.25):
                 await self.voice.send("manual", op=op, action=action, fence=fence, seq=seq)
                 ack = await result
-                if (ack.get("ok") is True and type(ack.get("fence")) is int
-                        and 0 <= ack["fence"] <= 0xffffffff
-                        and all(type(ack.get(k)) is int for k in ("left", "right"))
-                        and (ack["left"], ack["right"]) == (DIRECTIONS[action] if op == "pulse" else (0, 0))):
-                    return ack
-        except (TimeoutError, OSError, RuntimeError):
-            pass
+                # A starved event loop may schedule an already-ready future before its timer.
+                if self.clock() - start >= .25:
+                    phase = "late"
+                elif not ack:
+                    phase = "invalidated"
+                elif ack.get("ok") is False:
+                    phase = "rejected"
+                elif (ack.get("ok") is True and type(ack.get("fence")) is int
+                      and 0 <= ack["fence"] <= 0xffffffff
+                      and (op not in ("arm", "pulse") or ack["fence"] == fence)
+                      and all(type(ack.get(k)) is int for k in ("left", "right"))
+                      and (ack["left"], ack["right"]) == (DIRECTIONS[action] if op == "pulse" else (0, 0))):
+                    phase = "confirmed"
+                    return ack, phase
+                else:
+                    phase = "invalid_ack"
+        except TimeoutError:
+            phase = "timeout"
+        except (OSError, RuntimeError):
+            phase = "disconnect"
         finally:
             self.pending.pop(seq, None)
-        return {}
+            elapsed = round((self.clock() - start) * 1000)
+            self.events.append(dict(op=op, seq=seq, phase=phase, elapsed_ms=elapsed))
+        return None, phase
 
     async def stop(self):
         self.invalidate()
-        confirmed = bool(self.mode and await self.frame("stop"))
-        return dict(ok=confirmed, revoked=confirmed)
+        self.stopping += 1
+        try:
+            ack, phase = await self.frame("stop") if self.mode else (None, "unavailable")
+            return dict(ok=True, revoked=True) if ack else failed(phase, True)
+        finally:
+            self.stopping -= 1
 
     async def handle(self, ws, msg):
-        if msg.get("op") == "stop":
+        op = msg.get("op")
+        if op == "stop":
             return await self.stop()
         g = self.voice.g
-        if (self.busy or self.mode != "sim-v1" or msg.get("device") != g.alias
-                or ws is not g.link.socket or self.voice is not g.active
-                or type(msg.get("expires")) not in (float, int)
-                or not time.time() < msg["expires"] <= time.time() + 1):
-            return {}
+        if self.busy or self.stopping or self.voice.stops:
+            return failed("busy")
+        if (self.mode != "sim-v1" or msg.get("device") != g.alias
+                or ws is not g.link.socket or ws.closed or self.voice is not g.active):
+            return failed("unavailable")
+        now = time.time()
+        if type(msg.get("expires")) not in (float, int) or not now < msg["expires"] <= now + 1:
+            return failed("expired")
+        until = self.clock() + (msg["expires"] - now)
         generation = self.generation
         self.busy = True
 
-        def live():
-            return (generation == self.generation and ws is g.link.socket and not ws.closed
-                    and g.active is self.voice and self.voice.valid() and time.time() < msg["expires"])
+        def invalid():
+            if (generation != self.generation or ws is not g.link.socket or ws.closed
+                    or g.active is not self.voice or not self.voice.valid()):
+                return "invalidated"
+            if (time.time() >= msg["expires"] or self.clock() >= until
+                    or (op == "pulse" and ticket and self.clock() >= ticket[2])):
+                return "expired"
+
         try:
             ticket, self.ticket = self.ticket, None
-            if msg["op"] == "prepare":
-                ack = await self.frame("prepare")
-                if ack and live():
+            sent = False
+            reason = invalid()
+            if not reason and op == "prepare":
+                ack, reason = await self.frame("prepare")
+                if ack and not (reason := invalid()):
                     key = uuid.uuid4().hex
-                    self.ticket = (key, ws, time.monotonic() + 2.8, ack["fence"])
+                    self.ticket = (key, ws, self.clock() + 2.8, ack["fence"])
                     return dict(ok=True, ticket=key, mode="sim-v1")
-            elif (ticket and msg["op"] == "pulse" and msg.get("ticket") == ticket[0]
-                  and ws is ticket[1] and time.monotonic() < ticket[2]
-                  and msg.get("action") in DIRECTIONS):
+            elif not reason and (not ticket or op != "pulse" or msg.get("ticket") != ticket[0]
+                                 or ws is not ticket[1] or msg.get("action") not in DIRECTIONS):
+                reason = "ticket"
+            elif not reason:
                 action, fence = msg["action"], ticket[3]
-                ack = await self.frame("arm", action, fence)
-                if ack and ack["fence"] == fence and live() and time.monotonic() < ticket[2]:
-                    ack = await self.frame("pulse", action, fence)
-                    if ack and ack["fence"] == fence and live():
+                ack, reason = await self.frame("arm", action, fence)
+                if ack and not (reason := invalid()):
+                    sent = True
+                    ack, reason = await self.frame("pulse", action, fence)
+                    if ack and not (reason := invalid()):
                         return dict(ok=True, mode="sim-v1", left=ack["left"], right=ack["right"])
             if generation == self.generation:
                 await self.stop()
-            return {}
+            return failed(reason, sent and reason != "rejected")
         finally:
             self.busy = False
 
 
 class DesktopControl:
-    def __init__(self, hub, enabled):
+    def __init__(self, hub, enabled, clock=time.monotonic):
+        self.clock = clock
         self.hub = hub
         self.enabled = enabled
         self.socket = self.ticket = None
@@ -127,37 +173,47 @@ class DesktopControl:
         if op == "stop":
             self.invalidate()
         elif not self.enabled or not device:
-            return {}
+            return failed("disabled")
         elif op == "pulse":
             self.ticket = None
             if (not ticket or ticket != (data.get("ticket"), epoch)
                     or data.get("action") not in DIRECTIONS or set(data) != {"op", "action", "ticket"}):
-                return {}
+                return failed("ticket")
         elif data != {"op": "prepare"}:
-            return {}
+            return failed("invalid")
         else:
             self.invalidate()
         generation = self.generation
         ws = self.socket
         if not ws or ws.closed:
-            return {}
+            return failed("bridge", op == "stop")
         ident = uuid.uuid4().hex
         result = self.pending[ident] = asyncio.get_running_loop().create_future()
+        deadline = self.clock() + .8
+        reason = "invalidated"
+        uncertain = op != "prepare"
         try:
             async with asyncio.timeout(.85):
                 await ws.send_json(dict(data, id=ident, manual=True, device=device, expires=time.time()+.8))
                 reply = await result
-                if op == "stop":
-                    return reply
-                if (generation == self.generation and ws is self.socket and s.epoch == epoch
-                        and reply.get("ok") is True and reply.get("mode") == "sim-v1"):
-                    if op == "prepare":
-                        self.ticket = (reply["ticket"], epoch)
-                    return reply
-        except (TimeoutError, OSError, RuntimeError):
-            pass
+                if self.clock() >= deadline:
+                    reason = "late"
+                elif generation == self.generation and ws is self.socket and s.epoch == epoch:
+                    if op == "stop":
+                        return reply or failed("unavailable", True)
+                    if reply.get("ok") is True and reply.get("mode") == "sim-v1":
+                        if op == "prepare":
+                            self.ticket = (reply["ticket"], epoch)
+                        return reply
+                    if reply.get("outcome") in ("refused", "unknown"):
+                        reason = reply.get("reason", "unavailable")
+                        uncertain = reply["outcome"] == "unknown"
+        except TimeoutError:
+            reason = "bridge_timeout"
+        except (OSError, RuntimeError):
+            reason = "disconnect"
         finally:
             self.pending.pop(ident, None)
         if op != "stop" and generation == self.generation:
             await self.call({"op": "stop"})
-        return {}
+        return failed(reason, uncertain)

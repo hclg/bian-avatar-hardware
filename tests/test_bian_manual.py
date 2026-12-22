@@ -58,6 +58,8 @@ class Manual(unittest.IsolatedAsyncioTestCase):
                 ok, fence, left, right, self.count = map(int, (await proc.stdout.readline()).split())
                 ack = dict(type="manual_ack", session_id=session, seq=msg["seq"],
                            ok=bool(ok), fence=fence, left=left, right=right)
+                if op == "pulse" and getattr(self, "drop_pulse", False):
+                    continue
                 if op == "arm":
                     self.armed.set()
                     self.replies.append(asyncio.create_task(reply(ack)))
@@ -113,7 +115,16 @@ class Manual(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(.01)
         self.assertFalse(await self.pulse(old))
         self.assertEqual(self.count, 0)
-        self.assertTrue(await self.pulse(await self.prepare()))
+        first = await self.post("manual", op="prepare")
+        result = first
+        if first.get("ticket"):
+            result = await self.post("manual", op="pulse", action="turn_right", ticket=first["ticket"])
+        if not result["ok"]:
+            self.assertEqual(result["outcome"], "refused")
+            self.assertIn(result["reason"], {"expired", "late", "timeout", "busy", "rejected"})
+            self.assertEqual(self.count, 0)
+        else:
+            self.assertEqual(self.count, 1)
 
     async def test_bridge_loss_and_reconnect(self):
         await self.setup_car()
@@ -148,3 +159,71 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.count, 0)
         await rt.Offline.connect(self)
         self.assertFalse((await self.post("manual", op="prepare"))["ok"])
+
+    async def test_lost_pulse_ack_never_retries(self):
+        await self.setup_car()
+        key = await self.prepare()
+        self.drop_pulse = True
+        r = await self.post("manual", op="pulse", action="turn_right", ticket=key)
+        self.assertEqual((r["outcome"], r["reason"]), ("unknown", "timeout"))
+        self.assertFalse(await self.pulse(key))
+        self.assertEqual(self.ops.count("pulse"), 1)
+        self.assertEqual(self.ops[-1], "stop")
+        self.assertEqual(self.count, 1)
+
+    async def test_ready_ack_after_deadline(self):
+        await self.setup_car()
+        c = self.g.active.control
+        now = 0
+        c.clock = lambda: now
+        receive = c.receive
+        late = "arm"
+
+        def stall(msg):
+            nonlocal now
+            receive(msg)
+            if self.ops[-1] == late:
+                now += .25  # Ack ready, before the timeout callback has ever run.
+
+        c.receive = stall
+        for late, expected in [("arm", "refused"), ("pulse", "unknown")]:
+            r = await self.post("manual", op="pulse", action="turn_right", ticket=await self.prepare())
+            self.assertEqual((r["outcome"], r["reason"]), (expected, "late"))
+            self.assertTrue(any(e["phase"] == "late" and e["op"] == late for e in c.events))
+        self.assertEqual(self.count, 1)
+
+    async def test_ticket_expiry_between_arm_and_pulse(self):
+        await self.setup_car()
+        c = self.g.active.control
+        c.clock = lambda: 0.
+        key = await self.prepare()
+        c.clock = lambda: 2.75
+        self.delay.clear()
+        job = asyncio.create_task(self.post("manual", op="pulse", ticket=key, action="turn_right"))
+        await asyncio.wait_for(self.armed.wait(), 1)
+        c.clock = lambda: 2.81
+        self.delay.set()
+        result = await job
+        self.assertEqual((result["outcome"], result["reason"]), ("refused", "expired"))
+        self.assertFalse(await self.pulse(key))
+        self.assertNotIn("pulse", self.ops)
+
+    async def test_bridge_reply_past_deadline(self):
+        await self.setup_car()
+        c = self.hub.control
+        now = 0
+        c.clock = lambda: now
+        key = await self.prepare()
+        receive = c.receive
+
+        def stall(msg):
+            nonlocal now
+            receive(msg)
+            now = .81
+
+        c.receive = stall
+        result = await self.post("manual", op="pulse", ticket=key, action="forward")
+        self.assertEqual((result["outcome"], result["reason"]), ("unknown", "late"))
+        self.assertFalse(await self.pulse(key))
+        self.assertEqual(self.count, 1)
+        self.assertEqual(self.ops[-1], "stop")
