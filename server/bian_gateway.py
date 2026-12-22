@@ -244,6 +244,8 @@ class Voice:
         self.keyword_start = False
         self.keyword_until = 0.
         self.pending_keyword = None
+        self.capture_id = 0
+        self.cut = None
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450),
@@ -445,9 +447,11 @@ class Voice:
                 pass
         return "刹车已受理，轮输出未确认，请现场停机检查。", "accepted"
 
-    def cancel(self):
+    def cancel(self, *, playback_only=False):
         if self.task and not self.task.done():
             self.task.cancel()
+        if playback_only:
+            return  # A later receive segment can already own the monitor.
         self.keyword_start = False
         self.segment.clear()
         self.barge.clear()
@@ -468,8 +472,12 @@ class Voice:
             job.cancel()
 
     async def close(self):
+        self.capture_id += 1
         self.retire_keyword()
         self.cancel()
+        if self.cut:
+            self.cut.cancel()
+            await asyncio.gather(self.cut,return_exceptions=True)
         if self.discovery:
             self.discovery.cancel()
         await asyncio.gather(
@@ -481,26 +489,32 @@ class Voice:
         if self.codec:
             self.codec.close()
 
-    async def interrupt(self):
-        self.cancel()
+    async def interrupt(self, *, playback_only=False, defer=False):
+        self.cancel(playback_only=playback_only)
         if self.task:
             await asyncio.gather(self.task, return_exceptions=True)
         if self.playing:
-            await self.send("tts", state="stop")
             self.playing = False
+            # Keep the sole ACK reader free even when the peer stops reading
+            # playback. Serialize the next narration behind this control frame.
+            self.cut = asyncio.create_task(self.send("tts", state="stop"))
+            self.cut.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+        if self.cut and not defer:
+            await asyncio.shield(self.cut)
 
     def scan(self, audio, playback=None, stop=None):
         guard = self.g.providers.guard
         if not guard or not audio or len(self.scans) >= 2:
             return None
 
+        capture = self.capture_id
         async def check():
             cue = await asyncio.to_thread(guard.detect, audio)
-            if self.g.active is not self or self.ws.closed:
+            if capture != self.capture_id or self.g.active is not self or self.ws.closed:
                 return None, None
             brake = (stop or self.emergency)() if cue == "stop" else None
             if cue and playback is not None and playback is self.task and self.playing:
-                await self.interrupt()
+                await self.interrupt(playback_only=True)
             return cue, brake
 
         # Cancelling narration must not cancel the check for an already completed segment.
@@ -599,14 +613,16 @@ class Voice:
                 # The transport may still deliver mic packets from the old
                 # capture. A new listen event is required before decoding them.
                 self.listening = self.manual = False
+                self.capture_id += 1
                 self.retire_keyword()
                 self.read_until = self.manual_until = self.wake_until = 0
-                await self.interrupt()
+                await self.interrupt(defer=True)
             elif kind == "listen":
                 state = obj["state"]
                 if state in ("start", "detect"):
+                    self.capture_id += 1
                     self.retire_keyword()
-                    await self.interrupt()
+                    await self.interrupt(defer=True)
                     self.keyword_until = time.monotonic()+6
                     self.listening = True
                     self.keyword_start = True
@@ -651,7 +667,7 @@ class Voice:
             if self.g.duplicate("event:" + event, 120):
                 return
         brake = self.emergency() if text and direct_stop(text) else None
-        await self.interrupt()
+        await self.interrupt(defer=True)
         def stop(source="primary"):
             nonlocal brake
             if brake is None:
@@ -943,6 +959,8 @@ class Voice:
         pcm = b""
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
+        if self.cut:
+            await asyncio.shield(self.cut)
         if not self.playing:
             self.barge.clear()
             if self.reference:

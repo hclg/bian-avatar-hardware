@@ -129,6 +129,7 @@ class Monitor:
 
     def __init__(self, voice, playback=None):
         self.voice = voice
+        self.capture_id = voice.capture_id
         self.playback = playback
         self.model = voice.g.providers.recognizer
         self.guard = voice.g.providers.guard
@@ -155,7 +156,8 @@ class Monitor:
             task.exception()
 
     def stop(self, source="primary"):
-        if self.brake is None and self.voice.g.active is self.voice and not self.voice.ws.closed:
+        if (self.brake is None and self.voice.g.active is self.voice and not self.voice.ws.closed
+                and self.capture_id == self.voice.capture_id):
             self.source = source
             self.voice.last_brake_source = source
             self.brake = self.voice.emergency()
@@ -349,6 +351,7 @@ class Monitor:
     async def signal(self, cue, name):
         if cue == "stop":
             self.stop(name)
-        if self.playback and self.voice.task is self.playback and self.voice.playing:
-            await self.voice.interrupt()
+        if (self.capture_id == self.voice.capture_id and self.playback
+                and self.voice.task is self.playback and self.voice.playing):
+            await self.voice.interrupt(playback_only=True)
         return cue, self.brake
