@@ -113,6 +113,9 @@ def stage(assets, destination, inference=False):
 
 
 def configure(cfg):
+    if "stock_process_isolation" in cfg and (
+            type(cfg["stock_process_isolation"]) is not bool or "voice_stock" not in cfg):
+        raise ValueError("stock_process_isolation needs a verified stock and a boolean")
     if "voice_stock" not in cfg and "voice_digest" not in cfg:
         return
     root = Path(cfg["voice_stock"])
@@ -123,6 +126,8 @@ def configure(cfg):
     cfg.update(require_voice=True, libopus=str(root / "libopus.so"),
                asr=dict(engine="vosk", library=str(root / "vosk/libvosk.so"), model=str(root / CN)),
                tts=dict(engine="espeak-ng", binary=str(root / "bin/espeak-ng"), data=str(root / "share")))
+    if cfg.get("stock_process_isolation"):
+        cfg["asr"]["process_isolation"] = True
 
 
 def inference_tree(root, target, *, small=False):

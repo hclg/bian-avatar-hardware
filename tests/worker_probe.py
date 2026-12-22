@@ -1,4 +1,5 @@
 """Local-only native speech worker checks. No arbitrary targets or device inputs."""
+import argparse
 import asyncio
 import json
 from pathlib import Path
@@ -94,4 +95,7 @@ async def faults():
 if __name__=="__main__":
     if not __debug__:
         raise SystemExit("assertions required")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--faults",action="store_true",required=True)
+    parser.parse_args()
     asyncio.run(faults())

@@ -289,6 +289,7 @@ def build(args):
             "flow_cases.py", "flow_eval.py", "flow_compare.py", "flow_inputs.json", "native_probe.py",
             "clock_eval.py", "clock_peers.py", "clock_compare.py",
             "limited_replay.py", "endurance_report.py", "mandarin_eval.py", "mandarin_sources.json",
+            "authorized_speech.py", "worker_probe.py", "worker_fault.py", "recovery_eval.py",
             "phase_cases.py", "phase_eval.py", "phase_compare.py", "phase_codec.py",
             "decoder_reference.py", "onset_probe.py", "public_syllables.json",
             "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py", "acoustic_pair.py",

@@ -53,6 +53,18 @@ class Assets(unittest.TestCase):
         with self.assertRaises(ValueError):
             stock.configure(dict(config, asr={"engine": "other"}))
 
+    def test_supervised_stock_requires_the_same_digest_and_explicit_switch(self):
+        cfg = dict(role="gateway",voice_stock=str(self.dest),voice_digest=stock.stage(self.assets,self.dest))
+        active = dict(cfg,stock_process_isolation=True)
+        stock.configure(active)
+        self.assertIs(active["asr"]["process_isolation"],True)
+        stock.configure(cfg)
+        self.assertNotIn("process_isolation",cfg["asr"])
+        for bad in (dict(stock_process_isolation=True),dict(stock_process_isolation="false"),
+                    dict(voice_stock=str(self.dest),role="gateway",stock_process_isolation=True,voice_digest="0"*64)):
+            with self.assertRaises(ValueError):
+                stock.configure(bad)
+
     def test_wrong_arch_missing_model_no_partial_install(self):
         (self.assets / "opus").write_bytes(b"wrong")
         with self.assertRaises(ValueError):
