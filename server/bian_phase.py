@@ -22,7 +22,7 @@ echo_missing echo_stale echo_near echo_mixed echo_dominant echo_error
 natural_wait natural_enter natural_done primary_start primary_done
 guard_submit guard_start guard_done guard_reject playback_on playback_off
 read_open read_follow read_unbound read_expired read_changed read_overlap
-read_sent read_verified read_unavailable read_complete
+read_sent read_verified read_unavailable read_stale read_complete
 cancel_playback cut_sent stop_request stop_send stop_sent ack_ok ack_unknown
 stop_stale normal_start normal_done play_view view_reject view_stop
 natural_stop natural_reject natural_silence natural_error natural_retired

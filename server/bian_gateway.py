@@ -89,6 +89,7 @@ class ReadTurn:
 
         if not self.current() or (inherit and not self.available()):
             return "ignored"
+        fresh_until = time.monotonic() + bian_status.MAX_AGE
         if kind == "greeting":
             # An explicit local greeting needs no bridge. Inheritance does.
             epoch = await bian_status.pairing(v)
@@ -96,11 +97,32 @@ class ReadTurn:
                 return "ignored"
             reply, outcome = "我在。", "replied"
         else:
-            reply, outcome = await bian_status.query(v, kind, turn, accept=accept)
+            def limit(seconds):
+                nonlocal fresh_until
+                fresh_until = min(fresh_until, time.monotonic() + seconds)
+
+            reply, outcome = await bian_status.query(v, kind, turn, accept=accept, freshness=limit)
             self.mark("read_verified" if outcome == "verified" else "read_unavailable")
         if not self.current() or (inherit and (not self.available() or self.epoch != self.prior)):
             return "ignored"
-        await v.say(reply, turn, bound=self.available if inherit else self.current)
+
+        async def ready():
+            # Speech synthesis can outlast both the read and its pairing. No
+            # second device call, no replay and no blocking of the ACK reader.
+            valid = self.available if inherit else self.current
+            if not valid():
+                self.mark("read_expired" if inherit and time.monotonic() >= self.until else "read_changed")
+                return False
+            if inherit or outcome == "verified":
+                if await bian_status.pairing(v) != self.epoch or not valid():
+                    self.mark("read_changed")
+                    return False
+            if outcome == "verified" and time.monotonic() >= fresh_until:
+                self.mark("read_stale")
+                return False
+            return True
+
+        await v.say(reply, turn, bound=ready)
         self.mark("read_complete")
         if (not inherit and outcome in ("verified", "replied") and self.epoch
                 and self.current() and not v.barge.voice_ms and not v.segment.voice_ms):
@@ -1264,7 +1286,7 @@ class Voice:
             await asyncio.shield(self.cut)
         # A slow ordinary synthesis must not split a later live segment between
         # listening and the stop-only lane, or speak for a revoked turn.
-        if bound and (not bound() or self.segment.voice_ms or self.barge.voice_ms
+        if bound and (not await bound() or self.segment.voice_ms or self.barge.voice_ms
                       or self.g.cfg.get("tts") and not any(pcm)):
             raise asyncio.CancelledError()
         if not self.playing:

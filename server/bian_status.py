@@ -83,7 +83,7 @@ def _fresh(data, voice, now):
         raise ValueError("no live reading")
 
 
-def readings(result, voice):
+def readings(result, voice, *, freshness=None):
     if not isinstance(result, dict) or result.get("isError", False) is not False:
         raise ValueError("device error")
     content = result["content"]
@@ -123,6 +123,11 @@ def readings(result, voice):
     if (any(type(battery.get(k, False)) is not bool for k in ("charging", "discharging"))
             or battery.get("charging") and battery.get("discharging")):
         raise ValueError("conflicting battery state")
+    if freshness:
+        # Publish only the remaining lifetime, never the private response or identity.
+        stamps = [section[key] for section in (data, battery, data.get("audio_speaker", {}))
+                  for key in ("sampled_at", "observed_at", "timestamp") if key in section]
+        freshness(MAX_AGE - (now - min(stamps, default=now)))
     return values
 
 
@@ -150,8 +155,8 @@ async def pairing(voice):
     return None
 
 
-async def query(voice, kind, turn, *, accept=None):
-    return await _query(voice, kind, turn, None, accept)
+async def query(voice, kind, turn, *, accept=None, freshness=None):
+    return await _query(voice, kind, turn, None, accept, freshness)
 
 
 async def probe(voice, kind, epoch, turn):
@@ -160,7 +165,7 @@ async def probe(voice, kind, epoch, turn):
     return await _query(voice, kind, turn, epoch)
 
 
-async def _query(voice, kind, turn, required_epoch, accept=None):
+async def _query(voice, kind, turn, required_epoch, accept=None, freshness=None):
     """Read over the authenticated WS and check the same pairing before and after."""
     gateway = voice.g
     bridge = gateway.link.socket
@@ -200,7 +205,7 @@ async def _query(voice, kind, turn, required_epoch, accept=None):
             readings(result, voice)
             if not current() or await paired() != epoch or not current():
                 return unavailable
-            state = readings(result, voice)
+            state = readings(result, voice, freshness=freshness)
             if required_epoch:
                 # Conditions need positive evidence of sampling time, beyond an RPC round trip.
                 doc = json.loads(result["content"][0]["text"], object_pairs_hook=_unique)

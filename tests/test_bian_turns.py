@@ -216,6 +216,35 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             await self.word(comment,readback="机器人状态")
             self.assertFalse(self.reads or self.peer.read_until)
 
+    async def test_synthesis_cannot_outlive_the_sample_or_hub_epoch(self):
+        peer = self.peer
+        ordinary = peer.say
+        send = AsyncMock()
+        state = self.device.state
+        for fault in ("delay","sample","clear"):
+            self.device.state = state
+            if fault == "sample":
+                older = state()
+                older["audio_speaker"]["timestamp"] = time.time() - 1.5
+                self.device.state = lambda:older
+            peer.say = ordinary
+            await self.call()
+            peer.say = bian_gateway.Voice.say.__get__(peer)
+            self.g.cfg["tts"] = dict(engine="espeak-ng")
+            async def delayed(*args):
+                if fault == "delay":
+                    self.now += 2.1  # still within the six-second window
+                elif fault == "sample":
+                    self.now += .8  # the provider supplied an already aged reading
+                else:
+                    self.hub.session.update(dict(op="clear"))
+                return b"\x01\x01"*1440
+            self.g.providers.synthesize = delayed
+            with patch.object(peer,"send",send),self.assertRaises(asyncio.CancelledError):
+                await self.word("音量")
+            send.assert_not_awaited()
+            self.assertFalse(peer.playing or peer.read_until)
+
     async def test_delayed_read_synthesis_cannot_split_the_next_live_turn(self):
         await self.call()
         peer = self.peer
