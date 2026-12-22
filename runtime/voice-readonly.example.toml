@@ -22,6 +22,7 @@ stop_guard = true
 # Each requires acoustic_v2. Remove open_zh before startup to omit its files.
 # fine_frames = true
 # composed_cues = true  # experimental local only, requires named_queries
+# timed_stops = true  # experimental streaming stop-only detector, requires acoustic_v2
 # weak_stop = true  # experimental, requires fine_frames; stop-only, never conversation
 # open_zh = "/opt/bian/experimental/open-zh"
 # Optional independent full-utterance brake detector. Requires acoustic_v2.

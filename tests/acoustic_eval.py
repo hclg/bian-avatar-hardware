@@ -55,7 +55,7 @@ def settings(args):
         if args.mode != "candidate":
             raise ValueError("fine frames require candidate mode")
         cfg["asr"]["fine_frames"] = True
-    for key in ("composed_cues", "weak_stop"):
+    for key in ("composed_cues", "weak_stop", "timed_stops"):
         if getattr(args, key, False):
             if args.mode != "candidate":
                 raise ValueError("read-only settings require candidate mode")
@@ -75,6 +75,7 @@ def ctc_options(parser):
     parser.add_argument("--named-queries", action="store_true")
     parser.add_argument("--named-brake", action="store_true")
     parser.add_argument("--fine-frames", action="store_true")
+    parser.add_argument("--timed-stops", action="store_true")
     parser.add_argument("--composed-cues", action="store_true")
     parser.add_argument("--weak-stop", action="store_true")
     parser.add_argument("--open-zh", type=Path)

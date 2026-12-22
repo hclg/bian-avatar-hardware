@@ -6,6 +6,7 @@ import time
 
 from addressee_detector import direct_stop, command, SILENCE, spoken_cue
 from bian_media import Codec
+from bian_keyword import Window
 
 
 class Playback:
@@ -139,6 +140,7 @@ class Monitor:
         self.source = None
         self.secondary = ""
         self.weak = None
+        self.window = None
         self.decided = False
         self.pause_pending = self.model.manual_pause and not playback and voice.manual
         self.job = asyncio.create_task(self.run())
@@ -147,6 +149,8 @@ class Monitor:
 
     def _done(self, task):
         self.voice.scans.discard(task)
+        if self.window and not self.window.job.done():
+            self.window.job.cancel()
         if not task.cancelled():
             task.exception()
 
@@ -162,7 +166,20 @@ class Monitor:
         if not self.job.done() and self.size <= 96000:
             self.frames.put_nowait(pcm)
 
+    def start_keywords(self, model):
+        if not self.playback:
+            self.window = Window(model)
+            self.window.job.add_done_callback(self.keyword_done)
+
+    def keyword_done(self, task):
+        if task.cancelled() or task.exception() or self.job.done() or self.job.cancelling():
+            return
+        if task.result() == "stop" and self.voice.valid():
+            self.stop("keyword")
+
     def finish(self, pcm):
+        if self.window and not self.job.done():
+            self.window.feed(b"")
         if not self.job.done():
             self.frames.put_nowait((pcm,))
         return self.job
@@ -252,6 +269,14 @@ class Monitor:
             self.model.lock.release()
 
     async def run(self):
+        result = await self.scan()
+        if self.window and not self.brake:
+            # Other detectors call stop immediately. Never wait for a keyword
+            # to validate a brake or let a keyword enter conversation.
+            await asyncio.gather(self.window.job, return_exceptions=True)
+        return ("stop", self.brake) if self.brake else result
+
+    async def scan(self):
         while True:
             frame = await self.frames.get()
             if isinstance(frame, tuple):

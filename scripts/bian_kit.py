@@ -20,7 +20,7 @@ NUGET = {
     "microsoft.netcore.app.host.win-x64.8.0.34.nupkg": "8ce8729f8acad25ec331e810a31fd54761cc76d9c073bcd65bc2cbe4eb4e9eee",
     "microsoft.windowsdesktop.app.ref.8.0.34.nupkg": "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0",
 }
-MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan assets spot acoustic status condition".split()
+MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan assets spot acoustic status condition keyword".split()
 TARGETS = {"windows": "win_amd64", "linux": "manylinux_2_28_x86_64", "host": None}
 
 
@@ -172,22 +172,34 @@ def stage_speech(folder, out, target):
 
 
 def stage_open_zh(folder, destination, record):
+    sys.path.insert(0, str(ROOT / "server"))
+    from bian_spot import OPEN_ZH
+    stage_speech_model(folder, destination, record, "openzh-", OPEN_ZH)
+
+
+def stage_kws(folder, destination, record):
+    sys.path.insert(0, str(ROOT / "server"))
+    from bian_spot import KWS
+    card = "dd0ec68b5d9ee736f016fc982078bd3cdbccc69057e9910bdd45580992d13367"
+    stage_speech_model(folder, destination, record, "kws-", {**KWS, "README.md": card})
+
+
+def stage_speech_model(folder, destination, record, prefix, hashes):
     """Import the separate opt-in model only from verified gateway media."""
     if record.get("role") != "gateway" or record.get("target") not in {"linux", "host"}:
         raise ValueError("need gateway speech media")
     if destination.exists() or destination.is_symlink():
-        raise ValueError("choose a new open-zh directory")
-    sys.path.insert(0, str(ROOT / "server"))
-    from bian_spot import OPEN_ZH, checked
+        raise ValueError("choose a new speech model directory")
+    from bian_spot import checked
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
-        root = Path(tmp).resolve() / "open-zh"
+        root = Path(tmp).resolve() / "model"
         root.mkdir()
-        for name, sha in OPEN_ZH.items():
-            key = "openzh-" + name
+        for name, sha in hashes.items():
+            key = prefix + name.lower()
             if record["assets"].get(key, {}).get("sha256") != sha:
                 raise ValueError("missing or unapproved speech asset: " + key)
             shutil.copyfile(folder / "assets" / key, root / name)
-        checked(root, OPEN_ZH)
+        checked(root, hashes)
         root.rename(destination)
 
 
@@ -220,7 +232,7 @@ def build(args):
         "docs/MANUAL.md",
         "scripts/local_llm.py",
         "tests/inference_offline.py", "tests/condition_eval.py", "tests/factor_cases.py",
-        "tests/acoustic_cases.py", "docs/FACTORS.md", "docs/factor-summary.csv", "docs/factor-trace.csv",
+        "tests/acoustic_cases.py", "tests/detection_cases.py", "docs/DETECTION.md", "docs/FACTORS.md", "docs/factor-summary.csv", "docs/factor-trace.csv",
         "docs/SHORT.md",
         "docs/short-scores.csv",
         "docs/short-faults.csv",
@@ -234,13 +246,13 @@ def build(args):
         "global.json",
     ]
     if role == "gateway":
-        files.extend(["runtime/requirements-speech.lock", "runtime/wake.txt", "runtime/names.txt",
+        files.extend(["runtime/requirements-speech.lock", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md",
                       "docs/ACOUSTIC.md", "docs/UPLINK.md"])
         files.extend("tests/" + name for name in (
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
             "voice_probes.py", "voice_fingerprints.json", "factor_eval.py", "factor_playback.py",
-            "factor_compare.py", "factor_inputs.json", "composition_cases.py",
+            "factor_compare.py", "factor_inputs.json", "detection_eval.py", "composition_cases.py",
             "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py", "acoustic_pair.py",
             "uplink_cases.py", "status_peer.py", "name_cases.py", "short_cases.py", "short_probe.py"))
     files += ["server/bian_" + m + ".py" for m in MODULES]
@@ -359,7 +371,7 @@ if __name__ == "__main__":
         raise SystemExit("use Python 3.12")
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="cmd", required=True)
-    for cmd in ("prepare", "verify", "install", "voice", "inference", "open-zh"):
+    for cmd in ("prepare", "verify", "install", "voice", "inference", "open-zh", "kws"):
         p = commands.add_parser(cmd)
         p.add_argument("folder", type=Path)
         if cmd == "prepare":
@@ -370,7 +382,7 @@ if __name__ == "__main__":
             p.add_argument("--full", action="store_true")
         else:
             p.add_argument("--digest", required=True)
-        if cmd in ("install", "voice", "inference", "open-zh"):
+        if cmd in ("install", "voice", "inference", "open-zh", "kws"):
             p.add_argument("destination", type=Path)
         if cmd == "install":
             p.add_argument("--with-speech", action="store_true")
@@ -381,6 +393,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.cmd == "prepare":
         build(args)
+    elif args.cmd == "kws":
+        stage_kws(args.folder, args.destination, verify(args.folder, args.digest))
+        print("verified keyword assets only")
     elif args.cmd == "open-zh":
         stage_open_zh(args.folder, args.destination, verify(args.folder, args.digest))
         print("verified open-zh assets only")

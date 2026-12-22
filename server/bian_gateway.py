@@ -241,6 +241,7 @@ class Voice:
         self.scans = set()
         self.reference = self.monitor = None
         self.last_brake_source = None
+        self.keyword_start = False
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450),
@@ -445,6 +446,7 @@ class Voice:
     def cancel(self):
         if self.task and not self.task.done():
             self.task.cancel()
+        self.keyword_start = False
         self.segment.clear()
         self.barge.clear()
         if self.monitor:
@@ -509,12 +511,22 @@ class Voice:
         if self.reference and playback:
             pcm = self.reference.clean(pcm)
         done = segment.push(raw if playback else pcm)
+        # Only the first segment of an explicitly opened listen window is
+        # eligible. Never detach a suffix after a long quote or during playback.
+        if self.keyword_start and not playback:
+            self.keyword_start = False
+            keywords = getattr(self.g.providers.recognizer, "keywords", None)
+            if keywords and self.reference and not self.monitor and len(self.scans) < 2:
+                self.monitor = Monitor(self)
+                self.monitor.start_keywords(keywords)
+        if self.monitor and self.monitor.window and not self.monitor.job.done() and not playback:
+            self.monitor.window.feed(raw)
         if self.reference and segment.voice_ms:
             if not self.monitor and len(self.scans) < 2:
                 self.monitor = Monitor(self, playback)
                 self.monitor.feed(pcm if playback else bytes(segment.audio))
             elif self.monitor:
-                self.monitor.feed(pcm)
+                self.monitor.feed(pcm if self.monitor.size or playback else bytes(segment.audio))
         return pcm, done
 
     def finish_playback_input(self):
@@ -580,6 +592,7 @@ class Voice:
                 if state in ("start", "detect"):
                     await self.interrupt()
                     self.listening = True
+                    self.keyword_start = True
                     self.manual = state == "start" and obj.get("mode") == "manual"
                     self.manual_until = time.monotonic() + 6 if self.manual else 0
                     self.wake_until = time.monotonic() + 6 if state == "detect" else 0

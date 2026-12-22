@@ -102,7 +102,7 @@ def check():
                 top = item.split(".")[0]
                 if top in declared:
                     pending.append(top)
-                elif name == "bian_acoustic" and top == "numpy":
+                elif name in {"bian_acoustic", "bian_keyword"} and top == "numpy":
                     continue
                 elif name == "bian_spot" and top in {"numpy", "sherpa_onnx"}:
                     # Only this explicitly selected provider may load the optional wheel set.

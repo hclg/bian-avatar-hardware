@@ -42,7 +42,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "open_zh", *CTC_FILES}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "open_zh", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -68,6 +68,10 @@ class Paraformer:
             raise ValueError("composed_cues requires named_queries and a boolean")
         self.competitors = {k: ChineseCTC(k, cfg[k]) for k in CTC_FILES if k in cfg}
         self.open_zh = OpenChinese(cfg["open_zh"]) if "open_zh" in cfg else None
+        self.keywords = None
+        if (type(cfg.get("timed_stops", False)) is not bool
+                or cfg.get("timed_stops") and not cfg.get("acoustic_v2")):
+            raise ValueError("timed_stops requires acoustic_v2 and a boolean")
         self.online = None
         if type(cfg.get("acoustic_v2", False)) is not bool:
             raise ValueError("acoustic_v2 must be boolean")
@@ -77,6 +81,11 @@ class Paraformer:
         if cfg.get("acoustic_v2"):
             if not wake or cfg.get("stop_guard") is not True:
                 raise ValueError("acoustic_v2 requires wake_model and stop_guard")
+            if cfg.get("timed_stops"):
+                from bian_keyword import Keywords
+                self.keywords = Keywords(so, dict(
+                    **{part: str(wake / (part+SUFFIX)) for part in ("encoder", "decoder", "joiner")},
+                    tokens=str(wake/"tokens.txt"), num_threads=1))
             self.online = so.OnlineRecognizer.from_transducer(
                 **{part: str(wake / (part + SUFFIX)) for part in ("encoder", "decoder", "joiner")},
                 tokens=str(wake/"tokens.txt"), num_threads=1)
