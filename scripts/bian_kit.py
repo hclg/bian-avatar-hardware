@@ -221,6 +221,8 @@ def build(args):
         "scripts/local_llm.py",
         "tests/inference_offline.py",
         "docs/SHORT.md",
+        "docs/short-scores.csv",
+        "docs/short-faults.csv",
         "docs/NAMES.md",
         "docs/LOCAL_VOICE.md",
         "runtime/voice-local.example.toml",
