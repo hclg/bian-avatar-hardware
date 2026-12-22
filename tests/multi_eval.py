@@ -167,7 +167,7 @@ async def evaluate(args):
     results,rows = [],[]
     sha = hashlib.sha256()
     fault = args.mode if args.mode not in ("thread","isolated") else None
-    report = dict(mode=args.mode,compact_tail=args.compact_tail)
+    report = dict(mode=args.mode,compact_tail=args.compact_tail,dialogue=args.dialogue)
     failed = False
     async with (TestClient(TestServer(g.application("voice"),host="127.0.0.1")) as client,
                 clock.audit.status_peer.paired(client,g)):
@@ -183,7 +183,9 @@ async def evaluate(args):
         start = time.monotonic()
         try:
             for i in range(len(bank.FLOWS)):
-                observer = turn_audit.Edge if args.dialogue=="edge" and i==0 else trace
+                observer = trace
+                if args.dialogue in ("edge","start") and i==0:
+                    observer = turn_audit.Edge if args.dialogue=="edge" else turn_audit.Start
                 r,log = await measure(client,g,cfg,source,i,fault if i==1 else None,bank,sid,observer)
                 if log:
                     report["fault"] = log
@@ -202,6 +204,11 @@ async def evaluate(args):
                       decoded=sum(r["decoded"] for r in results),inputs=pin,total=aggregate(rows,sid))
         if args.dialogue:
             report["turns"] = turn_audit.breakdown(results)
+            if args.dialogue in ("edge","start"):
+                stage,target = ("playback_off",60) if args.dialogue=="edge" else ("playback_on",45)
+                actual = next((r[2] for r in results[0]["edges"] if r[0]==stage),None)
+                report["aligned"] = target==actual
+                failed |= not report["aligned"]
     report["workers"] = {k:w.report() for k,w in workers.items()}
     if any(w.reaped!=w.starts or w.proc is not None for w in workers.values()):
         raise RuntimeError("worker not reaped")
@@ -218,7 +225,7 @@ async def evaluate(args):
 if __name__=="__main__":
     parser = clock.audit.arguments()
     parser.add_argument("--mode",required=True,choices=("thread","isolated","asr","stream","natural"))
-    parser.add_argument("--dialogue",choices=("original","fresh","edge"))
+    parser.add_argument("--dialogue",choices=("original","fresh","edge","start"))
     parser.add_argument("--compact-tail",action="store_true")
     parser.add_argument("--guard-bank")
     parser.add_argument("--guard-digest")

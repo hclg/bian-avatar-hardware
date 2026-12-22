@@ -56,6 +56,10 @@ class ReadTurn:
         self.explicit_until = float("inf")
         self.epoch = None
 
+    def mark(self, stage):
+        if self.voice.trace:
+            self.voice.trace.add(stage, self.voice.rx_frames)
+
     def identity(self):
         v = self.voice
         return (v.session, v.g.device, v.g.alias, v.speaker, v.g.link.socket)
@@ -78,6 +82,7 @@ class ReadTurn:
         def accept(epoch):
             self.epoch = None
             if not self.current() or (inherit and (not self.available() or epoch != self.prior)):
+                self.mark("read_expired" if inherit and time.monotonic() >= self.until else "read_changed")
                 return False
             self.epoch = epoch
             return True
@@ -92,13 +97,16 @@ class ReadTurn:
             reply, outcome = "我在。", "replied"
         else:
             reply, outcome = await bian_status.query(v, kind, turn, accept=accept)
+            self.mark("read_verified" if outcome == "verified" else "read_unavailable")
         if not self.current() or (inherit and (not self.available() or self.epoch != self.prior)):
             return "ignored"
         await v.say(reply, turn, bound=self.available if inherit else self.current)
+        self.mark("read_complete")
         if (not inherit and outcome in ("verified", "replied") and self.epoch
                 and self.current() and not v.barge.voice_ms and not v.segment.voice_ms):
             v.read_scope = self.scope, self.epoch
             v.read_until = time.monotonic() + 6
+            self.mark("read_open")
         return outcome
 
 
@@ -477,6 +485,8 @@ class Voice:
                     "mcp",
                     payload=dict(jsonrpc="2.0", id=key, method=method, params=params),
                 )
+                if self.trace and key in self.status_calls:
+                    self.trace.add("read_sent", self.rx_frames)
                 return await result
         finally:
             self.calls.pop(key, None)
@@ -756,6 +766,8 @@ class Voice:
                 # An overlap is already the next utterance, even when it is
                 # echo. Its suffix must never seed a new conversation.
                 self.forget_read()
+                if self.trace:
+                    self.trace.add("read_overlap", self.rx_frames, self.rx_frames)
             if self.trace:
                 self.trace.add("overlap" if playback else "onset",self.rx_frames,self.rx_frames)
         # Only the first segment of an explicitly opened listen window is
@@ -1017,9 +1029,18 @@ class Voice:
                     and (not monitor or monitor.incomplete or monitor.generation is None
                          or monitor.generation!=self.g.providers.recognizer.generation())):
                 raise SpeechUnavailable()
-            if follow and choice.intent != "brake" and not read.available():
-                status = "ignored"
-                return
+            if limited and choice.intent != "brake" and not NAME.match(compact(text)):
+                if follow and not read.available():
+                    read.mark("read_expired" if time.monotonic() >= read.until else "read_changed")
+                    status = "ignored"
+                    return
+                if follow:
+                    read.mark("read_follow")
+                elif choice.reason == "expired" and status_question(text):
+                    if not read.until:
+                        read.mark("read_unbound")
+                    else:
+                        read.mark("read_expired" if time.monotonic() >= read.until else "read_changed")
             if (limited and monitor and monitor.secondary and not self.block_shared
                     and choice.reason in ("direct", "expired") and choice.intent in ("chat", "none")):
                 explicit = self.manual and time.monotonic() < self.manual_until

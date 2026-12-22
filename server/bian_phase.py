@@ -21,6 +21,8 @@ listen abort rx decoded onset overlap edge queued stream finish
 echo_missing echo_stale echo_near echo_mixed echo_dominant echo_error
 natural_wait natural_enter natural_done primary_start primary_done
 guard_submit guard_start guard_done guard_reject playback_on playback_off
+read_open read_follow read_unbound read_expired read_changed read_overlap
+read_sent read_verified read_unavailable read_complete
 cancel_playback cut_sent stop_request stop_send stop_sent ack_ok ack_unknown
 stop_stale normal_start normal_done play_view view_reject view_stop
 natural_stop natural_reject natural_silence natural_error natural_retired
@@ -202,6 +204,7 @@ def aggregate(report):
         ("segment","voice","edge"),("monitor_queue","queued","finish"),
         ("executor","guard_submit","guard_start"),("lock","natural_wait","natural_enter"),
         ("natural","natural_enter","natural_done"),("normal","normal_start","normal_done"),("playback_cancel","cancel_playback","cut_sent"),
+        ("read_response","read_sent","read_verified"),("read_playback","read_verified","read_complete"),
         ("endpoint_to_request","edge","stop_request"),("voice_to_request","voice","stop_request"),
         ("request_to_write","stop_request","stop_sent"),("request_to_ack","stop_request","ack_ok"),
         ("voice_to_ack","voice","ack_ok")):

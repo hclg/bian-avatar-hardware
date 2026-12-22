@@ -29,10 +29,13 @@ class Turns(clock.Clock):
             first = origin.get()
             now = time.monotonic()
             row = self.routes[first] = dict(entry=now,until=kw['read'].until)
+            monitor = a[6]
+            row["input_ms"] = len(a[0]) // 32
             try:
                 return await original(*a,**kw)
             finally:
                 row["window_after"] = peer.read_until>time.monotonic()
+                row["incomplete"] = bool(monitor and monitor.incomplete)
 
         def decision(text,**kw):
             result = route(text,**kw)
@@ -69,7 +72,7 @@ class Turns(clock.Clock):
                 **{k:v for k,v in entry.items() if k not in ("entry","until")}))
         self.edges = [[stage,first,packet,round((self.peer.trace.start*1e-9+us*1e-6-start)*1000)]
                       for us,stage,first,packet in self.peer.trace.report()["events"]
-                      if stage in {"onset","overlap","edge","playback_on","playback_off",
+                      if stage.startswith("read_") or stage in {"onset","overlap","edge","playback_on","playback_off",
                                    "cancel_playback","cut_sent","normal_start","normal_done"}]
 
 
@@ -115,3 +118,24 @@ class Edge(Turns):
             return await send(kind,**fields)
         stack.enter_context(patch.object(peer,"receive_audio",observe))
         stack.enter_context(patch.object(peer,"send",barrier))
+
+
+class Start(Turns):
+    """Same first response start, free-running output packets. Record late admission."""
+    def install(self,peer,stack):
+        import asyncio
+        super().install(peer,stack)
+        ready = asyncio.Event()
+        receive,render = peer.receive_audio,peer.g.providers.synthesize
+        def observe(*a,**kw):
+            value = receive(*a,**kw)
+            if peer.rx_frames>=45:
+                ready.set()
+            return value
+        async def delay(*a,**kw):
+            pcm = await render(*a,**kw)
+            if not ready.is_set():
+                await asyncio.wait_for(ready.wait(),4)
+            return pcm
+        stack.enter_context(patch.object(peer,"receive_audio",observe))
+        stack.enter_context(patch.object(peer.g.providers,"synthesize",delay))

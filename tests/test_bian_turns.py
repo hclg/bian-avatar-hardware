@@ -299,6 +299,56 @@ class Turns(unittest.IsolatedAsyncioTestCase):
             self.assertAlmostEqual(self.peer.read_until,self.now+6)
             self.assertFalse(self.peer.playing)
 
+    async def test_optional_clock_summary_has_no_transcript_or_peer_identity(self):
+        from bian_phase import Timeline,aggregate,origin
+        peer = self.peer
+        self.assertIsNone(peer.trace)
+        peer.trace = Timeline()
+        del peer.rpc  # use the real JSON-RPC path for the successful read
+        async def timed(first,phrase):
+            token = origin.set(first)
+            try:
+                peer.rx_frames = first + 20
+                await self.word(phrase)
+            finally:
+                origin.reset(token)
+        await timed(1,"音量")
+        await timed(30,"彼岸你好")
+        self.now += 6
+        await timed(60,"音量")
+        await timed(90,"彼岸你好")
+        reply = asyncio.create_task(timed(120,"音量"))
+        await self.sock.send_json(self.device.reply(await self.sock.receive_json(timeout=1)))
+        await reply
+        report = aggregate(peer.trace.report())
+        counts = report["counts"]
+        self.assertEqual(counts["read_open"],2)
+        for stage in ("read_sent","read_verified","read_unbound","read_expired","read_follow"):
+            self.assertEqual(counts[stage],1)
+        self.assertEqual(report["ms"]["read_response"]["n"],1)
+        self.assertEqual(report["ms"]["read_playback"]["n"],1)
+        for secret in (peer.session,self.g.device,self.g.alias,"彼岸","音量"):
+            self.assertNotIn(secret,json.dumps(report,ensure_ascii=False))
+        self.assertFalse(report["physical_stop_verified"])
+
+    async def test_stop_supersedes_hung_ordinary_pairing(self):
+        entered,release = asyncio.Event(),asyncio.Event()
+        async def stuck():
+            entered.set()
+            await release.wait()
+            return dict(ok=True,paired=True,epoch="stub")
+        self.peer.sync_hub = stuck
+        await self.word("彼岸你好",wait=False)
+        try:
+            await asyncio.wait_for(entered.wait(),1)
+            await asyncio.wait_for(self.peer.emergency(),1)
+            self.assertFalse(self.peer.read_until or self.peer.brake_acks)
+            self.assertEqual(self.peer.brake_requests,1)
+        finally:
+            release.set()
+            await self.peer.task
+        self.assertFalse(self.sent or self.peer.read_until)
+
 
 class PacketTail(unittest.TestCase):
     def test_opus_prefix_unchanged_and_never_cut_quiet_nonzero_samples(self):
