@@ -220,7 +220,7 @@ def build(args):
         "docs/MANUAL.md",
         "scripts/local_llm.py",
         "tests/inference_offline.py", "tests/condition_eval.py", "tests/factor_cases.py",
-        "tests/acoustic_cases.py", "docs/FACTORS.md",
+        "tests/acoustic_cases.py", "docs/FACTORS.md", "docs/factor-summary.csv", "docs/factor-trace.csv",
         "docs/SHORT.md",
         "docs/short-scores.csv",
         "docs/short-faults.csv",
