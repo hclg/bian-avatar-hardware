@@ -162,6 +162,8 @@ if __name__ == "__main__":
                 raise ValueError("wrong role")
             print(settings.get("hub_port", 8010))
         elif args.check:
+            if prepared and prepared.providers.workers:
+                asyncio.run(prepared.check_workers())
             print("configuration OK; local resources checked")
         else:
             asyncio.run(serve(settings, prepared))

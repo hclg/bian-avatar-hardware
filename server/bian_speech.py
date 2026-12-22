@@ -24,6 +24,17 @@ class PendingSpeech:
         self.frames.put_nowait(pcm)
 
     async def _decode(self, model):
+        from bian_worker import Lane
+        if isinstance(model,Lane):
+            frames = []
+            size = 0
+            while (pcm := await self.frames.get()) is not None:
+                size += len(pcm)
+                if size>480000 or len(frames)>=1500:
+                    raise ValueError("local ASR over 15 seconds")
+                frames.append(pcm)
+            text,self.greeting,self.brake,self.readback = await model.infer(frames)
+            return text
         stream = await asyncio.to_thread(model.stream)
         from bian_spot import Buffered
         if isinstance(stream,Buffered):

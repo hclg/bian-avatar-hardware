@@ -11,6 +11,7 @@ import aiohttp
 from bian_limits import DailyLimit
 from bian_media import mono24, wav
 from bian_speech import Vosk
+from bian_worker import lanes
 from bian_spot import Guard, Paraformer
 
 
@@ -94,12 +95,29 @@ class Providers:
         asr = cfg.get("asr", {})
         self.guard = None
         self.read_only = asr.get("engine") == "paraformer-small"
+        self.timeout = float(cfg.get("timeout", 10))
+        if not 0 < self.timeout <= 60:
+            raise ValueError("provider timeout must be in (0,60] seconds")
+        supervised = asr.get("process_isolation",False)
+        if type(supervised) is not bool:
+            raise ValueError("process_isolation must be boolean")
+        self.workers = {}
         if self.read_only:
             if (type(asr.get("stop_guard", False)) is not bool
                     or cfg.get("address", "enforce") != "enforce"
                     or cfg.get("tts", {}).get("engine") != "espeak-ng"):
                 raise ValueError("read-only speech requires local TTS and enforce mode")
-            self.recognizer = Paraformer(asr)
+        if supervised:
+            if (cfg.get("tts",{}).get("engine")!="espeak-ng"
+                    or any(cfg.get(k,{}).get("cloud") for k in ("tts","llm","fallback"))
+                    or cfg.get("address","enforce")!="enforce"):
+                raise ValueError("process_isolation requires local speech and enforced addressing")
+            self.recognizer,self.guard = lanes(asr,cfg["tts"],self.timeout)
+            self.workers["asr"] = self.recognizer
+            if self.guard:
+                self.workers["guard"] = self.guard
+        elif self.read_only:
+            self.recognizer = Paraformer({k:v for k,v in asr.items() if k!="process_isolation"})
             if asr.get("stop_guard"):
                 self.guard = Guard(cfg["tts"], enhanced=self.recognizer.online is not None)
         else:
@@ -107,9 +125,6 @@ class Providers:
                                        "ctc_offline", "ctc_stream"}):
                 raise ValueError("acoustic cues require read-only local ASR")
             self.recognizer = Vosk(asr) if asr.get("engine") == "vosk" else None
-        self.timeout = float(cfg.get("timeout", 10))
-        if not 0 < self.timeout <= 60:
-            raise ValueError("provider timeout must be in (0,60] seconds")
         for section in ("asr", "tts", "llm", "fallback"):
             item = cfg.get(section, {})
             if item.get("url"):

@@ -4,6 +4,8 @@ cloud_calls_per_day = 0
 
 [asr]
 engine = "vosk"
+# Optional final-only supervised worker. No fallback to a remote engine.
+# process_isolation = true
 library = "/opt/bian/assets/vosk/libvosk.so"
 model = "/opt/bian/assets/vosk-model-small-cn-0.22"
 

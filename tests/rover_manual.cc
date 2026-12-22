@@ -41,6 +41,8 @@ int main(int argc, char**) {
         assert(m.request("s", 2, 3, "pulse", "forward", 2, true));
         assert(m.output.left == 1 && m.output.right == 1);
         assert(!m.request("s", 2, 3, "pulse", "forward", 50000, true));
+        m.tick(100001, true);
+        assert(m.output.left == 1 && m.output.right == 1);
         m.tick(100002, true);
         assert(!m.output.left && !m.output.right && m.output.pulses == 1);
         return 0;

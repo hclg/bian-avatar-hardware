@@ -1,0 +1,280 @@
+"""Opt-in, supervised local speech. One pipe and one in-flight utterance per lane."""
+import asyncio
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+
+class SpeechUnavailable(RuntimeError):
+    pass
+
+
+def answer(line, number, guard):
+    if not line or len(line)>8192:
+        raise ValueError("invalid result size")
+    data = json.loads(line)
+    if (type(data) is not list or not data or type(data[0]) is not int or data[0]!=number):
+        raise ValueError("wrong speech sequence")
+    if guard:
+        if len(data)!=2 or data[1] not in (None,"stop","silence"):
+            raise ValueError("invalid acoustic cue")
+        return data[1]
+    if (len(data)!=5 or type(data[1]) is not str or len(data[1])>500
+            or type(data[2]) is not bool or type(data[3]) is not bool
+            or data[4] not in ("","你好","在吗","你在吗","系统状态","机器人状态","硬件状态")):
+        raise ValueError("invalid recognition")
+    return data[1:]
+
+
+def command():
+    return [sys.executable,"-I","-B","-u",str(Path(__file__).resolve())]
+
+
+def environment():
+    env = {k:v for k,v in os.environ.items() if k in ("SYSTEMROOT","SystemRoot","WINDIR")}
+    for key in ("OMP_NUM_THREADS","OPENBLAS_NUM_THREADS","MKL_NUM_THREADS",
+                "VECLIB_MAXIMUM_THREADS","BLIS_NUM_THREADS","NUMEXPR_NUM_THREADS"):
+        env[key] = "1"
+    return env
+
+
+class Lane:
+    """All state owned by the gateway loop. Never queue behind a native call."""
+    startup = 15.
+    stable = 60.
+    backoff = .25
+    drain = .10
+
+    def __init__(self,settings,timeout,*,guard=False):
+        self.settings = settings
+        self.guard = guard
+        self.timeout = min(timeout,2.)
+        self.fault = lambda: None
+        self.state = "off"
+        self.error = "none"
+        self.proc = self.task = self.offer = self.result = None
+        self.starts = self.failures = self.reaped = self.refused = self.discarded = 0
+        self.requests = 0
+        self.started = asyncio.Event()
+        self.closing = False
+
+    def report(self):
+        return dict(state=self.state,last_error=self.error,starts=self.starts,failures=self.failures,
+                    reaped=self.reaped,rejected=self.refused,discarded=self.discarded,requests=self.requests)
+
+    def start(self):
+        if self.task is None:
+            self.task = asyncio.create_task(self._supervise())
+
+    async def close(self):
+        self.closing = True
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task,return_exceptions=True)
+        self.state = "closed"
+
+    @property
+    def available(self):
+        return self.state in ("ready","busy")
+
+    async def infer(self,frames):
+        if (self.closing or self.state!="ready" or self.proc.returncode is not None):
+            self.refused += 1
+            raise SpeechUnavailable()
+        if (not 1<=len(frames)<=1500 or any(not f or len(f)%2 for f in frames)
+                or sum(map(len,frames))>480000):
+            raise ValueError("invalid segment")
+        self.requests += 1
+        self.state = "busy"
+        self.result = asyncio.get_running_loop().create_future()
+        deadline = time.monotonic()+self.timeout
+        self.offer.set_result((self.requests,frames,deadline))
+        # Cancellation marks this exact future. A later capture never shares it.
+        result = await self.result
+        if self.closing or time.monotonic()>=deadline:
+            self.discarded += 1
+            raise SpeechUnavailable()
+        return result
+
+    async def _exchange(self,number,frames):
+        p = self.proc
+        p.stdin.write(json.dumps([number,list(map(len,frames))]).encode()+b"\n")
+        p.stdin.writelines(frames)
+        await p.stdin.drain()
+        line = await p.stdout.readline()
+        if not line:
+            raise EOFError
+        return answer(line,number,self.guard)
+
+    async def _one(self,number,frames,deadline):
+        future = self.result
+        if future.cancelled():
+            self.discarded += 1
+            return
+        rpc = asyncio.create_task(self._exchange(number,frames))
+        try:
+            async with asyncio.timeout(deadline-time.monotonic()):
+                await asyncio.wait((rpc,future),return_when=asyncio.FIRST_COMPLETED)
+                if future.cancelled():
+                    self.discarded += 1
+                    self.state = "draining"
+                    # An already-running call may finish normally. Discard its
+                    # exact response or replace the entire pipe, never resend.
+                    async with asyncio.timeout(self.drain):
+                        await rpc
+                    return
+                value = rpc.result()
+                if time.monotonic()>=deadline:
+                    raise TimeoutError
+                future.set_result(value)
+        finally:
+            if not rpc.done():
+                rpc.cancel()
+                await asyncio.gather(rpc,return_exceptions=True)
+            elif not rpc.cancelled():
+                rpc.exception()
+
+    async def _serve(self):
+        self.state = "loading"
+        self.starts += 1
+        async with asyncio.timeout(self.startup):
+            self.proc = p = await asyncio.create_subprocess_exec(
+                *command(),stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,limit=16384,env=environment())
+            p.stdin.write(json.dumps([self.guard,self.settings]).encode()+b"\n")
+            await p.stdin.drain()
+            if await p.stdout.readline()!=b"ready\n":
+                raise ValueError("worker initialization failed")
+        exited = asyncio.create_task(p.wait())
+        try:
+            while True:
+                self.offer = asyncio.get_running_loop().create_future()
+                self.state = "ready"
+                self.started.set()
+                await asyncio.wait((self.offer,exited),return_when=asyncio.FIRST_COMPLETED)
+                if exited.done():
+                    raise EOFError
+                await self._one(*self.offer.result())
+                self.result = self.offer = None
+        finally:
+            exited.cancel()
+            await asyncio.gather(exited,return_exceptions=True)
+
+    async def _reap(self):
+        p = self.proc
+        if p is None:
+            return True
+        if p.returncode is None:
+            try:
+                p.kill()
+            except ProcessLookupError:
+                pass
+        p.stdin.close()
+        try:
+            async with asyncio.timeout(1):
+                # Malformed oversized output can leave the reader transport paused.
+                # Drain only after kill; do not retain child output.
+                while await p.stdout.read(16384):
+                    pass
+                await p.wait()
+        except TimeoutError:
+            self.error = "reap"
+            return False  # Never spawn a replacement while a child is unaccounted for.
+        self.proc = None
+        self.reaped += 1
+        return True
+
+    def _fail(self):
+        if self.result is not None and not self.result.done():
+            self.result.set_exception(SpeechUnavailable())
+        self.result = self.offer = None
+
+    async def _supervise(self):
+        consecutive = 0
+        try:
+            while not self.closing:
+                began = time.monotonic()
+                try:
+                    await self._serve()
+                except Exception as exc:
+                    self.error = ("startup" if self.state=="loading" else
+                                  "cancel" if self.state=="draining" else
+                                  "timeout" if isinstance(exc,TimeoutError) else
+                                  "exit" if isinstance(exc,(EOFError,OSError)) else "protocol")
+                    self.failures += 1
+                    self.state = "backoff"
+                    self._fail()
+                    self.fault()
+                if not await self._reap():
+                    break
+                if time.monotonic()-began >= self.stable:
+                    consecutive = 0
+                consecutive += 1
+                if consecutive>=3:
+                    break
+                await asyncio.sleep(self.backoff*consecutive)
+        finally:
+            self._fail()
+            if self.proc is not None and self.error!="reap":
+                await self._reap()
+            self.state = "disabled"
+            self.started.set()
+
+
+def lanes(asr,tts,timeout):
+    """Closed configuration. No fallback, shell, recognizer plug-in or network URL."""
+    from bian_spot import PARA,KWS,checked
+    cfg = dict(asr)
+    cfg.pop("process_isolation")
+    guard = None
+    if cfg.get("engine")=="paraformer-small":
+        if set(cfg)-{"engine","model","wake_model","stop_guard"}:
+            raise ValueError("process_isolation requires the baseline Paraformer profile")
+        checked(cfg["model"],PARA)
+        if "wake_model" in cfg:
+            checked(cfg["wake_model"],KWS)
+        if cfg.get("stop_guard"):
+            guard = Lane({key:tts[key] for key in ("engine","binary","data")},timeout,guard=True)
+    elif (cfg.get("engine")!="vosk" or set(cfg)!={"engine","library","model"}
+          or not Path(cfg["library"]).is_absolute() or not Path(cfg["library"]).is_file()
+          or not Path(cfg["model"]).is_absolute() or not (Path(cfg["model"])/"am/final.mdl").is_file()):
+        raise ValueError("expected local Vosk or read-only Paraformer")
+    return Lane(cfg,timeout),guard
+
+
+def child():
+    # -I excludes the current directory, PYTHONPATH and user site packages.
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from bian_speech import Vosk
+    from bian_spot import Paraformer,Guard
+    src = sys.stdin.buffer
+    guard,cfg = json.loads(src.readline(16384))
+    model = Guard(cfg) if guard else (Paraformer(cfg) if cfg["engine"]=="paraformer-small" else Vosk(cfg))
+    print("ready",flush=True)
+    while header:=src.readline(16384):
+        number,sizes = json.loads(header)
+        if (len(sizes)>1500 or any(type(n) is not int or n<=0 or n%2 for n in sizes)
+                or not 0<sum(sizes)<=480000):
+            raise ValueError("frame size")
+        audio = src.read(sum(sizes))
+        if len(audio)!=sum(sizes):
+            return
+        if guard:
+            result = [number,model.detect(audio)]
+        else:
+            stream = model.stream()
+            pos = 0
+            for size in sizes:
+                stream.feed(audio[pos:pos+size])
+                pos += size
+            result = [number,stream.finish(),getattr(stream,"greeting",False),
+                      getattr(stream,"brake",False),getattr(stream,"readback","")]
+            del stream
+        print(json.dumps(result),flush=True)
+        del result,audio
+
+
+if __name__=="__main__":
+    child()

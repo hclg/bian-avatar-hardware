@@ -25,6 +25,7 @@ from bian_link import Broker, authenticated, record, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
 from bian_speech import PendingSpeech
+from bian_worker import Lane, SpeechUnavailable
 from bian_providers import Providers, Unavailable
 
 
@@ -100,6 +101,36 @@ class Gateway:
         self.stop_workers = None
         self.stop_slots = asyncio.BoundedSemaphore(2)
 
+    def speech_fault(self):
+        voice = self.active
+        if not voice:
+            return
+        voice.read_until = voice.wake_until = 0
+        control = voice.control
+        # No unprompted command to the legacy car. Invalidate the simulation
+        # lease synchronously. Never replace an already outstanding stop/ACK.
+        if (control.mode=="sim-v1" and (control.ticket or control.busy)
+                and not control.stopping and not voice.stops):
+            control.invalidate()
+            job = asyncio.create_task(control.stop(requested=control.clock()))
+            voice.stops.add(job)
+            job.add_done_callback(voice.stops.discard)
+
+    async def start_workers(self, app):
+        for worker in self.providers.workers.values():
+            worker.fault = self.speech_fault
+            worker.start()
+
+    async def check_workers(self):
+        workers = self.providers.workers.values()
+        try:
+            await self.start_workers(None)
+            await asyncio.gather(*(w.started.wait() for w in workers))
+            if not all(w.available for w in workers):
+                raise ValueError("local speech process failed to initialize")
+        finally:
+            await self.close_stop_workers(None)
+
     async def stop_work(self, fn, *args):
         # A saturated ordinary inference pool must not queue the independent
         # detector. One pair per gateway, shared across reconnects, lazy startup.
@@ -125,6 +156,8 @@ class Gateway:
         return await asyncio.shield(job)
 
     async def close_stop_workers(self, app):
+        if hasattr(self,"providers"):
+            await asyncio.gather(*(w.close() for w in getattr(self.providers,"workers",{}).values()))
         if self.stop_workers:
             self.stop_workers.shutdown(wait=False, cancel_futures=True)
             self.stop_workers = None
@@ -234,13 +267,16 @@ class Gateway:
             ready = (voice or not self.cfg.get("require_voice")) and (
                 not self.link.token or bridge
             )
-            if self.registry and not identity.active(self.registry, self.ident):
+            workers = self.providers.workers
+            if (self.registry and not identity.active(self.registry, self.ident)
+                    or any(not w.available for w in workers.values())):
                 ready = False
             return web.json_response(
                 dict(
                     ok=True,
                     ready=ready,
                     voice_configured=voice,
+                    speech_workers={name:w.report() for name,w in workers.items()},
                     journal_ok=not self.meter.errors,
                     uplink=self.active.uplink if self.active else "disconnected",
                     voice_stop_protection=False,
@@ -263,6 +299,7 @@ class Gateway:
         app.router.add_get("/health", health)
         app.router.add_get("/ready", health)
         if side != "ota":
+            app.on_startup.append(self.start_workers)
             app.on_cleanup.append(self.close_stop_workers)
             app.on_cleanup.append(self.flush_usage)
             app.router.add_get("/xiaozhi/v1/", self.socket)
@@ -587,7 +624,10 @@ class Voice:
 
         capture = self.capture_id
         async def check():
-            cue = await self.g.stop_work(guard.detect, audio)
+            if isinstance(guard,Lane):
+                cue = await guard.infer([audio])
+            else:
+                cue = await self.g.stop_work(guard.detect, audio)
             if capture != self.capture_id or self.g.active is not self or self.ws.closed:
                 return None, None
             brake = (stop or self.emergency)() if cue == "stop" else None
@@ -813,7 +853,9 @@ class Voice:
                     raise ValueError()
             elif audio:
                 text, evidence = await self.g.providers.transcribe(audio, turn)
-            if asyncio.current_task() in self.retired:
+            if (asyncio.current_task() in self.retired or
+                    recognition and self.g.providers.workers and
+                    (self.g.active is not self or self.ws.closed or not self.valid())):
                 raise asyncio.CancelledError()
             if recognition and getattr(recognition, "brake", False) is True and stop:
                 brake = stop("named_brake")
@@ -976,6 +1018,10 @@ class Voice:
         except asyncio.CancelledError:
             status = "cancelled"
             raise
+        except SpeechUnavailable:
+            # Never synthesize a generic reply to unrecognized bystander audio.
+            self.read_until = self.wake_until = 0
+            status = "unavailable"
         except Exception:
             # Provider exceptions may contain text, request URLs and credentials.
             if status == "failed":
