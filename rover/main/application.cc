@@ -659,7 +659,7 @@ void Application::InitializeProtocol() {
             }
 #endif
         } else {
-            ESP_LOGW(TAG, "Unknown message type: %s", type->valuestring);
+            ESP_LOGW(TAG, "Unknown message type");
         }
     });
 
@@ -692,7 +692,7 @@ void Application::ShowActivationCode(const std::string& code, const std::string&
 
 void Application::Alert(const char* status, const char* message, const char* emotion,
                         const std::string_view& sound) {
-    ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
+    ESP_LOGW(TAG, "Alert displayed");
     auto display = Board::GetInstance().GetDisplay();
     display->SetStatus(status);
     display->SetEmotion(emotion);
@@ -1061,7 +1061,7 @@ void Application::ShowStartupWakeWordHint() {
         };
         ESP_ERROR_CHECK(esp_timer_create(&timer_args, &startup_wake_word_hint_timer_));
     }
-    ESP_LOGI(TAG, "Startup wake word hint: %s", message.c_str());
+    ESP_LOGI(TAG, "Startup hint displayed");
     Board::GetInstance().GetDisplay()->SetChatMessage("assistant", message.c_str());
     startup_wake_word_hint_message_ = std::move(message);
     ESP_ERROR_CHECK(esp_timer_start_once(startup_wake_word_hint_timer_, 5000 * 1000));

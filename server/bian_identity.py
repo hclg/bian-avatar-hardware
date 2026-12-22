@@ -106,6 +106,14 @@ def enroll(database, operation, identity, output=None, previous=None):
                 ("bian", "namespace", "", ""),
                 ("ota_url", "data", "string", route(identity["ota"], "https")),
             ]
+            if identity.get("ws_backup"):
+                backup = route(identity["ws_backup"], "wss")
+                if backup == identity["ws"] or not identity.get("backup"):
+                    raise ValueError("need a separate owned backup pair")
+                rows.insert(
+                    rows.index(("bian", "namespace", "", "")),
+                    ("backup_url", "data", "string", backup),
+                )
             if identity.get("backup"):
                 rows.append(
                     (

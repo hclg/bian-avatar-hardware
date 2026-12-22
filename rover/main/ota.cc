@@ -130,7 +130,10 @@ NetworkResult<> Ota::CheckVersion() {
 
     auto opened = http->Open(method, url);
     auto status_code = opened ? http->GetStatusCode() : std::unexpected(opened.error());
-    if (!opened || !status_code || *status_code != 200) {
+    // Never try a second credential destination on a denial or certificate failure.
+    const bool unavailable = status_code ? bian::standby_http(*status_code)
+                                         : bian::unavailable(status_code.error().code);
+    if (unavailable) {
         Settings wifi_settings("bian", false);
         std::string backup_url = wifi_settings.GetString("ota_url_backup", "");
         if (backup_url.starts_with("https://") && backup_url != url && wifi_config::IsValidOtaUrl(backup_url)) {
