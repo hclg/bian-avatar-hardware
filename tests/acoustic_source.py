@@ -14,7 +14,14 @@ ASSETS = {
 class Source:
     def __init__(self, path):
         root = checked(path, ASSETS)
-        import sherpa_onnx as so
+        try:
+            from importlib.metadata import version
+            import sherpa_onnx as so
+            if (version("numpy") != "2.2.6" or version("sherpa-onnx") != "1.12.40"
+                    or version("sherpa-onnx-core") != "1.12.40"):
+                raise ValueError("version mismatch, use runtime/requirements-speech.lock")
+        except ImportError as exc:
+            raise ValueError("install runtime/requirements-speech.lock offline") from exc
         model = so.OfflineTtsVitsModelConfig(
             model=str(root/"vits-aishell3.int8.onnx"), tokens=str(root/"tokens.txt"),
             lexicon=str(root/"lexicon.txt"), noise_scale=0., noise_scale_w=0.)

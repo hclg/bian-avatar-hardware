@@ -208,7 +208,7 @@ def build(args):
         files.extend("tests/" + name for name in (
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
             "voice_probes.py", "voice_fingerprints.json", "acoustic_cases.py",
-            "acoustic_eval.py", "acoustic_source.py"))
+            "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py"))
     files += ["server/bian_" + m + ".py" for m in MODULES]
     files += [
         "runtime/ops/" + name

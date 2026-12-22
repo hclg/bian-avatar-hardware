@@ -1,5 +1,6 @@
 """Full-duplex fixtures. No audio I/O devices, text input, external services or deployment."""
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -12,6 +13,7 @@ from acoustic_eval import settings
 from acoustic_source import Source
 from speech_audio import arguments, samples
 from speech_cases import Case
+import bian_acoustic
 from bian_gateway import Gateway
 from bian_media import Codec
 import test_bian_manual as manual
@@ -59,7 +61,7 @@ class Duplex(manual.Manual):
         speech = np.frombuffer(Source(args.vits).audio("马上快停", 7), dtype="<i2")
         results = []
 
-        async def overlap(name, prompt, direct, gain, delay, drift, expected, *, missing=False, tone=False):
+        async def overlap(name, prompt, direct, gain, delay, drift, expected, *, missing=False, tone=False, stale=False):
             await peer.interrupt()
             far.clear()
             # Exercise the actual downlink synthesizer and Opus encoder without
@@ -71,6 +73,8 @@ class Duplex(manual.Manual):
             ref = np.concatenate(far)
             if missing:
                 peer.reference.ref = np.empty(0, dtype=np.float32)
+            if stale:
+                peer.reference.last -= 1.  # Advance the reference age only, not the motion clock.
             # Time-varying delay, optional local 880 Hz notification and double talk.
             basis = np.arange(max(len(ref), len(direct)) + delay + abs(drift))
             offset = np.linspace(delay, delay+drift, len(basis))
@@ -101,6 +105,8 @@ class Duplex(manual.Manual):
                                 matched=peer.reference.corrected-corrected, ms=elapsed,
                                 path=peer.last_brake_source))
             print(json.dumps(results[-1]), flush=True)
+            if missing or stale:
+                self.assertEqual(peer.reference.corrected, corrected)
             self.assertEqual(ops, ["stop"] if expected == "stop" else [])
             self.assertEqual(peer.playing, expected == "ignore")
             if expected == "stop":
@@ -115,25 +121,47 @@ class Duplex(manual.Manual):
         await overlap("double", "我在", halt, .66, 1280, 0, "stop")
         await overlap("notification", "我在", halt, .48, 1360, 14, "stop", tone=True)
         await overlap("missing", "我在", halt, .0, 0, 0, "stop", missing=True)
+        if args.stale_first:
+            await overlap("stale", "我在", halt, .0, 0, 0, "stop", stale=True)
         await overlap("mute", "我在", silence, .36, 1600, 0, "mute")
         await overlap("moving", "我在", speech, .0, 0, 0, "stop")
         # A real streaming decision must arrive before listen:stop. Abort cannot
         # revoke the already issued brake or repeat it during the endpoint check.
         await ws.send_json(dict(type="listen", state="start", mode="manual"))
         boundary = len(self.ops)
+        peer.last_brake_source = None
+        checks = []
+        judge = bian_acoustic.decisive
+
+        def observe(result, onset, end):
+            verdict = judge(result, onset, end)
+            checks.append({"whole": result.get("text") in bian_acoustic.PHRASES, "passed": verdict})
+            return verdict
+
+        self.enterContext(patch.object(bian_acoustic, "decisive", observe))
+        digest = hashlib.sha256()
         start = time.monotonic()
         for packet in codec.encode(np.pad(speech, (0, 4800)).astype("<i2").tobytes()):
+            digest.update(len(packet).to_bytes(2, "big") + packet)
             await ws.send_bytes(packet)
-        await until(lambda: "stop" in self.ops[boundary:] and not peer.stops)
-        self.assertEqual(peer.last_brake_source, "stream")
+        try:
+            await until(lambda: "stop" in self.ops[boundary:] and not peer.stops)
+        except TimeoutError:
+            pass  # Still send the real endpoint once. Count any late brake separately.
+        early = peer.last_brake_source == "stream" and self.ops[boundary:] == ["stop"]
         elapsed = round((time.monotonic()-start)*1000)
         consumed.clear()
         await ws.send_json(dict(type="listen", state="stop"))
         await ws.send_json(dict(type="abort"))
         await asyncio.wait_for(consumed.wait(), 2)
         await until(lambda: not peer.stops and not peer.scans)
+        print(json.dumps(dict(fixture="before_endpoint", requests=self.ops[boundary:].count("stop"),
+                              ms=elapsed if early else None, early=early, checks=checks,
+                              opus=digest.hexdigest(), path=peer.last_brake_source)), flush=True)
         self.assertEqual(self.ops[boundary:], ["stop"])
-        print(json.dumps(dict(fixture="before_endpoint", requests=1, ms=elapsed)))
+        self.assertTrue(early, "no confirmed streaming brake before endpoint")
+        if not args.stale_first:
+            await overlap("stale", "我在", halt, .0, 0, 0, "stop", stale=True)
         self.assertEqual(self.count, 1)
         self.assertEqual(self.launches, [])
 
@@ -141,6 +169,7 @@ class Duplex(manual.Manual):
 if __name__ == "__main__":
     parser = arguments()
     parser.add_argument("--vits", type=Path, required=True)
+    parser.add_argument("--stale-first", action="store_true")
     args = parser.parse_args()
     args.mode = "candidate"
     try:
