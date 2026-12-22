@@ -205,7 +205,7 @@ def build(args):
     if role == "gateway":
         files.extend(["runtime/requirements-speech.lock", "runtime/wake.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md",
-                      "docs/ACOUSTIC.md"])
+                      "docs/ACOUSTIC.md", "docs/UPLINK.md"])
         files.extend("tests/" + name for name in (
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
             "voice_probes.py", "voice_fingerprints.json", "acoustic_cases.py",

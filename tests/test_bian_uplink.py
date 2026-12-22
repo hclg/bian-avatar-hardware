@@ -64,3 +64,25 @@ class Holdout(unittest.TestCase):
             self.assertFalse(status_question(query))
         for query in ("请问系统状态如何", "机器人状态", "阿案你好"):
             self.assertEqual(route(query).address, "NO")
+
+    def test_held_report_requires_all_speakers_and_intents(self):
+        from acoustic_pair import REFERENCE, compare
+        def counts(samples):
+            return dict(n=len(samples), exact=0, raw_address_ok=0, ok=0, effective=0,
+                        miss=sum(x.goal == "brake" for x in samples), false_stop=0,
+                        false_reply=0, effects=0, stops=0, uplink=0, segment=0, decoded=0,
+                        expected_stop=sum(x.goal == "brake" for x in samples),
+                        quiet=sum(x.goal in ("ignore", "silence") for x in samples),
+                        reply_expected=sum(x.goal in ("deny", "greeting", "status") for x in samples),
+                        missing_reply=sum(x.goal in ("deny", "greeting", "status") for x in samples),
+                        wrong_reply=0)
+
+        all_cases = HELD*len(SPEAKERS)
+        row = dict(phase="held", inputs=REFERENCE["held"][0], total=counts(all_cases),
+                   groups={str(s): counts(HELD) for s in SPEAKERS},
+                   intents={g: counts([x for x in all_cases if x.goal == g])
+                            for g in {x.goal for x in HELD}})
+        self.assertTrue(compare(row, row)["reference"])
+        for change in (dict(groups={}), dict(intents={}), dict(total=row["total"] | {"uplink": 84})):
+            with self.assertRaises(ValueError):
+                compare(row, row | change)
