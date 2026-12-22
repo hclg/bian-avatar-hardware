@@ -113,6 +113,60 @@ class Bundle(unittest.TestCase):
                     bian_kit.install(args)
             self.assertFalse(path.exists())
 
+    def test_prepare_failure_releases_only_its_new_version_directory(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            args = SimpleNamespace(folder=root/"kit", offline=True, wheels=root,
+                                   role="gateway", assets=None, full=True)
+            with self.assertRaisesRegex(ValueError, "missing approved"):
+                bian_kit.build(args)
+            self.assertFalse(args.folder.exists())
+            args.folder.mkdir()
+            keep = args.folder/"keep"
+            keep.write_text("unrelated")
+            with self.assertRaises(FileExistsError):
+                bian_kit.build(args)
+            self.assertEqual(keep.read_text(),"unrelated")
+
+    def test_partial_environment_failure_allows_fresh_install_in_same_destination(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media = root/"media"
+            media.mkdir()
+            record = media/"manifest.json"
+            record.write_text(json.dumps(dict(target="host",role="hub",files={})))
+            args = SimpleNamespace(folder=media,digest=bian_kit.digest(record),destination=root/"staged")
+
+            def interrupted(path, **kwargs):
+                path.mkdir()
+                (path/"partial").write_bytes(b"partial")
+                raise OSError("interrupted")
+
+            with patch.object(bian_kit.venv,"create",side_effect=interrupted):
+                with self.assertRaisesRegex(OSError,"interrupted"):
+                    bian_kit.install(args)
+            self.assertFalse(args.destination.exists())
+            with patch.object(bian_kit.venv,"create"), patch.object(bian_kit.subprocess,"run"):
+                bian_kit.install(args)
+                with self.assertRaisesRegex(ValueError,"new external"):
+                    bian_kit.install(args)
+            self.assertTrue((args.destination/"data").is_dir())
+            self.assertEqual(bian_kit.digest(record),args.digest)
+
+    def test_replaced_directory_is_not_removed_or_mistaken_for_the_first_fault(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)/"kit"
+            with self.assertRaisesRegex(RuntimeError,"first") as raised:
+                with bian_kit.new_version(out):
+                    out.rename(out.with_name("original"))
+                    out.mkdir()
+                    (out/"keep").write_text("safe")
+                    raise RuntimeError("first")
+            self.assertIn("cleanup skipped",raised.exception.__notes__[0])
+            self.assertEqual((out/"keep").read_text(),"safe")
+
     def test_config_fail_closed(self):
         with (
             tempfile.TemporaryDirectory() as folder,

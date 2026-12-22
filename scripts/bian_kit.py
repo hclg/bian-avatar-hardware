@@ -1,6 +1,7 @@
 """Offline bundle creator. Never harvest a working directory or execute imported installers."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -240,13 +241,36 @@ def check_assets(role, assets, full=False, inference=False):
         raise ValueError("missing approved archives: " + ", ".join(sorted(missing)))
 
 
+@contextmanager
+def new_version(path):
+    """Never remove an existing release, or a replacement at the same path."""
+    if path.is_symlink():
+        raise ValueError("expected a new version directory, not a link")
+    path.mkdir(parents=True, exist_ok=False)
+    owner = path.stat()
+    try:
+        yield path
+    except BaseException as error:
+        try:
+            if not os.path.samestat(owner, path.lstat()):
+                error.add_note("version directory replaced, cleanup skipped")
+            else:
+                shutil.rmtree(path)
+        except OSError:
+            error.add_note("failed to remove incomplete version")
+        raise
+
+
 def build(args):
     if getattr(args,"offline",False) and not args.wheels:
         raise ValueError("offline preparation requires --wheels")
     if args.wheels and (not args.wheels.is_dir() or args.wheels.is_symlink()):
         raise ValueError("expected a local wheelhouse")
-    out = args.folder.resolve()
-    out.mkdir(parents=True, exist_ok=False)
+    with new_version(args.folder) as out:
+        _build(args, out.resolve())
+
+
+def _build(args, out):
     role = args.role
     assets = copy_approved(args.assets, out) if args.assets else {}
     check_assets(role, assets, args.full)
@@ -373,7 +397,12 @@ def install(args):
     dest = args.destination.resolve()
     if dest.exists() or dest.is_relative_to(args.folder.resolve()):
         raise ValueError("choose a new external version directory")
-    shutil.copytree(args.folder, dest)
+    with new_version(args.destination):
+        _install(args, dest, record, extra)
+
+
+def _install(args, dest, record, extra):
+    shutil.copytree(args.folder, dest, dirs_exist_ok=True)
     verify(dest, args.digest)
     venv.create(dest / ".venv", with_pip=True, symlinks=os.name != "nt")
     python = dest / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
