@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import bian_apps
+import bian_plan
 
 FIELDS = r"饮品|颜色|称呼|音乐"
 WRITE = re.compile(
@@ -43,7 +44,7 @@ def matches(cmd):
         or REMIND.fullmatch(cmd)
         or READ.fullmatch(cmd)
         or cmd.startswith(
-            ("记住我的", "更正我的", "忘记我的", "安排听歌", "安排游戏", "确认任务")
+            ("规划", "记住我的", "更正我的", "忘记我的", "安排听歌", "安排游戏", "确认任务")
         )
     )
 
@@ -132,11 +133,14 @@ class Agent:
         )
         # Consent does not survive a process restart or target change.
         self.db.execute("UPDATE mirror_state SET enabled=0 WHERE who=?", (self.scope,))
+        self.planner = bian_plan.Planner(self, config)
         self.expire(all_pending=True)
         self.db.commit()
 
     def expire(self, all_pending=False, voice_only=False):
         sql = "UPDATE plans SET state='expired',code='',value='' WHERE who=? AND state='pending'"
+        if all_pending:
+            self.planner.disconnect(voice_only)
         if voice_only:
             sql += " AND source!='pc'"
         if not all_pending:
@@ -240,7 +244,7 @@ class Agent:
             )
         items = (recall or {}).get("results")
         hit = isinstance(items, list) and any(
-            isinstance(x, dict) and value in str(x.get("text", "")) for x in items
+            isinstance(x, dict) and x.get("text") == field + "是" + value for x in items
         )
         with self.db:
             self.db.execute(
@@ -273,6 +277,8 @@ class Agent:
 
     async def execute(self, row):
         ident, field, value = row["id"], row["field"], row["value"] or None
+        if row["tool"] == "plan":
+            return await self.planner.execute(row)
         if row["tool"] == "app":
             if field not in self.hub.allowed or field not in bian_apps.NAMES:
                 self.finish(ident, "denied")
@@ -331,7 +337,7 @@ class Agent:
         if cmd == "取消任务":
             if (
                 not row
-                or row["state"] not in ("pending", "verify", "launch", "scheduled")
+                or row["state"] not in ("pending", "verify", "launch", "scheduled", "planning", "running", "paused")
                 or (not pc and row["source"] != source)
             ):
                 return "没有可取消的任务。", "denied"
@@ -345,8 +351,17 @@ class Agent:
             if not row:
                 return "没有任务。", "replied"
             if not pc:
+                if row["source"] == source and row["tool"] == "plan":
+                    state = {"planning":"规划中", "running":"核对中", "verified":"核对完毕",
+                             "paused":"未确认", "pending":"待确认", "cancelled":"已取消"}.get(row["state"], "已结束")
+                    return f"任务 {row['id'][:8]} {state}，请在电脑查看详情。", "replied"
                 return "请在电脑查看任务。", "replied"
             detail = f"任务 {row['id'][:8]}，{row['state']}。"
+            if row["tool"] == "plan":
+                detail += self.planner.summary(row)
+                if row["state"] == "pending":
+                    detail += f"，仅本机输入确认任务{row['code']}。"
+                return detail, "replied"
             if row["state"] == "pending":
                 info = (
                     bian_apps.NAMES[row["field"]]
@@ -358,6 +373,8 @@ class Agent:
                 detail += f"{info}，仅本机输入确认任务{row['code']}。"
             return detail, "replied"
         if cmd == "继续任务":
+            if pc and row and row["state"] == "paused" and row["tool"] == "plan":
+                return await self.planner.execute(row, resume=True)
             if pc and row and row["state"] == "verify":
                 return await self.verify(row)
             return "只能在本机重新核对未确认的应用。", "denied"
@@ -421,6 +438,12 @@ class Agent:
                     return "对照已关闭，专用副本已清除。", "verified"
                 return "已关闭，远端删除未确认，请重试清除。", "failed"
             return self.fact(READ.fullmatch(cmd)[1]) or "未保存。", "verified"
+        if row and row["state"] in ("planning", "running", "paused", "launch", "verify", "pending"):
+            return "已有待处理任务，请在电脑查看任务或取消任务。", "clarify"
+        if self.db.execute("SELECT 1 FROM plans WHERE id=?", (ident,)).fetchone():
+            return "重复任务未执行。", "denied"
+        if cmd.startswith("规划"):
+            return await self.planner.propose(cmd[2:].strip(), ident, source)
         write, remove = WRITE.fullmatch(cmd), REMOVE.fullmatch(cmd)
         reminder = REMIND.fullmatch(cmd)
         if reminder:
@@ -439,10 +462,6 @@ class Agent:
             )
         else:
             return "请说明字段和内容，例如记住我的饮品是茶然后核对。", "clarify"
-        if row and row["state"] in ("launch", "verify", "pending"):
-            return "已有待处理任务，请在电脑查看任务或取消任务。", "clarify"
-        if self.db.execute("SELECT 1 FROM plans WHERE id=?", (ident,)).fetchone():
-            return "重复任务未执行。", "denied"
         with self.db:
             self.db.execute(
                 "INSERT INTO plans VALUES(?,?,?,?,?,?,?,?,?,?)",

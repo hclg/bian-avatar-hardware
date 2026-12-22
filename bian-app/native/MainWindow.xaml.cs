@@ -237,6 +237,12 @@ public partial class MainWindow : Window
     async void Submit(object sender,RoutedEventArgs e){
         var text=Input.Text.Trim();
         if(IsStop(text)){Input.Clear();Interrupt();Toast(await Brake());return;}
+        if(text=="取消任务" && hub){
+            Input.Clear();
+            try{Toast((await Post("chat",new{message=text}))["reply"]!.ToString());}
+            catch{Toast("未确认取消，请在本机查看任务。");}
+            return;
+        }
         if(request!=null){Interrupt();return;}
         if(text=="")return;
         Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="…";

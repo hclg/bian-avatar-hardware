@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import bian_apps
 import bian_agent
+import bian_plan
 from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
@@ -20,6 +21,7 @@ from bian_session import Session, clean
 class Hub:
     @staticmethod
     def validate(config):
+        bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
         link_token = secret("BIAN_LINK_TOKEN") if address else None
@@ -95,10 +97,18 @@ class Hub:
         async def reject_redirect(*args):
             raise ValueError("bridge redirects disabled")
 
+        async def respond(ws, data):
+            try:
+                result = await self.dispatch(data)
+                await ws.send_json({"id": data["id"], "result": result})
+            except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
+                await ws.close()
+
         trace = TraceConfig()
         trace.on_request_redirect.append(reject_redirect)
         async with ClientSession(trace_configs=[trace], trust_env=False) as client:
             while True:
+                jobs = set()
                 try:
                     async with client.ws_connect(
                         self.address,
@@ -115,8 +125,12 @@ class Hub:
                             if "manual_result" in data:
                                 self.control.receive(data)
                                 continue
-                            result = await self.dispatch(data)
-                            await ws.send_json({"id": data["id"], "result": result})
+                            if len(jobs) >= 8:
+                                break
+                            # Never block control replies or cancellation on a planner or app call.
+                            job = asyncio.create_task(respond(ws, data))
+                            jobs.add(job)
+                            job.add_done_callback(jobs.discard)
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
                 finally:
@@ -125,6 +139,9 @@ class Hub:
                     self.control.invalidate()
                     if self.agent:
                         self.agent.expire(all_pending=True, voice_only=True)
+                    for task in jobs:
+                        task.cancel()
+                    await asyncio.gather(*jobs, return_exceptions=True)
                 await asyncio.sleep(3)
 
     async def desktop(self, text):
@@ -229,9 +246,9 @@ class Hub:
             if name == "update":
                 result = self.session.update(data)
                 if data.get("op") in ("pair", "clear"):
+                    if self.agent:
+                        self.agent.expire(all_pending=True)
                     await self.control.call({"op": "stop"})
-                if self.agent and data.get("op") in ("pair","clear"):
-                    self.agent.expire(all_pending=True)
                 return web.json_response(result)
             if name == "claim":
                 return web.json_response((self.agent and self.agent.claim()) or self.session.claim("pc"))

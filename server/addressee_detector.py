@@ -272,7 +272,9 @@ def decide(
         return Decision("NO","aside")
     if "举例" in raw and CONTROL.search(cmd):
         return Decision("NO","aside")
-    if QUOTED.search(raw) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):
+    planning = named and not changed and cmd.startswith("规划")
+    quoted = raw.replace("如果", "") if planning else raw
+    if QUOTED.search(quoted) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):
         return Decision("NO", "aside")
     if changed and not (manual or named):
         return Decision("STANDBY", "speaker")
@@ -285,6 +287,8 @@ def decide(
         return Decision("ASK", "ambiguous")
     if NEGATIVE.search(cmd) and CONTROL.search(cmd):
         return Decision("YES", "negation", "deny")
+    if planning:
+        return Decision("YES", "direct", "chat")
     app = bian_apps.requested_app(text)
     target = MOVES.get(cmd) or app
     if target:

@@ -9,6 +9,11 @@ agent = false
 apps = []
 # bridge_url = "wss://gateway.invalid/bian/hub"
 # journal = "data/desktop-usage.jsonl"
+# manual_sim = false
+# [planner]
+# url = "http://127.0.0.1:8080/v1"
+# model = "bian-local"
+# calls_per_day = 12
 # [llm]
 # url = "http://127.0.0.1:8080/v1"
 # model = "local"
