@@ -15,6 +15,7 @@ from acoustic_eval import settings, ctc_options
 from speech_audio import arguments, samples
 from speech_cases import Case
 from bian_gateway import Gateway
+import ram_ready
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,11 +61,8 @@ async def one(tmp, client, gateway, mode, pcm):
             assert status["uplink"] == name and status["voice_stop_protection"] is False
         assert "不收音" in peer.voice_status()
         # The simulated board must already exist before its 250 ms ACK deadline starts.
-        board = await asyncio.create_subprocess_exec(tmp/"board", "peer", "ready",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        board, row["setup"] = await ram_ready.launch(tmp/"board",hello["session_id"])
         try:
-            board.stdin.write((hello["session_id"]+"\n").encode())
-            assert await board.stdout.readline() == b"ready\n"
             if mode != "inactive":
                 await ws.send_json(dict(type="listen", state="start", mode="auto"))
             start = time.monotonic()

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 import test_bian_runtime as rt
+import ram_ready
 
 
 class Manual(unittest.IsolatedAsyncioTestCase):
@@ -35,18 +36,8 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         hello = await sock.receive_json(timeout=2)
         self.assertEqual(hello["manual"], "sim-v1")
         session = hello["session_id"]
-        proc = await asyncio.create_subprocess_exec(str(self.binary), "peer", "ready",
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
-        # Connect the RAM peer before starting any live 250 ms ACK timer. An
-        # absent board is a setup failure, never a successful negative test.
-        proc.stdin.write((session + "\n").encode())
-        try:
-            self.assertEqual(await asyncio.wait_for(proc.stdout.readline(), 2), b"ready\n")
-        except BaseException:
-            if proc.returncode is None:
-                proc.kill()
-            await proc.wait()
-            raise
+        # Only start the independent protocol checks after the RAM peer connected.
+        proc, self.setup_ms = await ram_ready.launch(str(self.binary),session)
         self.armed, self.delay = asyncio.Event(), asyncio.Event()
         self.delay.set()
         self.count, self.ops = 0, []
@@ -275,3 +266,28 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.pulse(key))
         self.assertEqual(self.count, 1)
         self.assertEqual(self.ops[-1], "stop")
+
+
+class FixtureReadiness(unittest.IsolatedAsyncioTestCase):
+    async def test_no_startup_or_incomplete_handshake_never_counts_as_control(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock,Mock
+        import time
+        for stage,reply in (("entry",b""),("ready",b"entry\n"),("entry",b"sensitive\n")):
+            out = asyncio.StreamReader()
+            out.feed_data(reply)
+            proc = SimpleNamespace(stdout=out,stdin=SimpleNamespace(write=Mock(),drain=AsyncMock()))
+            with self.assertRaisesRegex(RuntimeError,"failed at "+stage) as failure:
+                await ram_ready.handshake(proc,"sensitive",time.monotonic(),budget=.02)
+            self.assertNotIn("sensitive",str(failure.exception))
+            self.assertEqual(proc.stdin.write.call_count,1)
+
+    async def test_failed_startup_kills_and_reaps_own_process(self):
+        from unittest.mock import AsyncMock,Mock,patch
+        proc = Mock(returncode=None,wait=AsyncMock())
+        with patch.object(asyncio,"create_subprocess_exec",return_value=proc), \
+                patch.object(ram_ready,"handshake",side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await ram_ready.launch("fixture","sample")
+        proc.kill.assert_called_once()
+        proc.wait.assert_awaited_once()

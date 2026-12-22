@@ -47,9 +47,10 @@ int main(int argc, char**) {
     }
     std::string session, op, action;
     uint32_t seq, fence;
+    if (argc == 4) std::cout << "entry" << std::endl;
     std::cin >> session;
     m.connect(session, 42);
-    if (argc == 3) std::cout << "ready" << std::endl;
+    if (argc == 3 || argc == 4) std::cout << "ready" << std::endl;
     while (std::cin >> seq >> fence >> op >> action) {
         auto now = std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
