@@ -1,0 +1,163 @@
+"""Closed protocol, admission, race, revocation and session tests. No acoustic scores."""
+import asyncio
+import json
+import unittest
+from unittest.mock import Mock,patch
+
+import test_bian_workers as base
+import test_bian_runtime as rt
+from bian_worker import SpeechUnavailable
+from bian_multi import Multi,Decoder
+from bian_providers import Providers
+from multi_probe import KINDS,call,exercise
+from worker_probe import fixture,worker,until
+
+
+class Protocol(unittest.IsolatedAsyncioTestCase):
+    def test_no_early_keyword_or_cross_role_result(self):
+        for kind in KINDS:
+            lane = Decoder(kind,{},2)
+            for result in ([2,"stop"],[1,"move"],[1,1],[1,{}],[1,"stop","extra"]):
+                with self.assertRaises(ValueError):
+                    lane.decode_reply(json.dumps(result),1)
+            if kind!="stream":
+                with self.assertRaises(ValueError):
+                    lane.decode_reply("[1,\"stop\"]",1,early=True)
+        stream = Decoder("stream",{},1)
+        self.assertEqual(stream.decode_reply('[1,"pause"]',1,early=True),"pause")
+        with self.assertRaises(ValueError):
+            stream.decode_reply('[1,"pause"]',1)
+        gate = Decoder("names",{},1)
+        with self.assertRaises(ValueError):
+            gate.decode_reply("[1,\"彼岸\"]",1)
+        cross = Decoder("open_zh",{},1)
+        with self.assertRaises(ValueError):
+            cross.decode_reply('[1,["stop","unsafe"]]',1)
+
+    def test_profile_requires_all_materials_and_explicit_opt_in(self):
+        self.assertEqual(Providers({}).workers,{})
+        asr = dict(engine="paraformer-small",acoustic_v2=True,process_isolation=True,stop_guard=True)
+        for extra in ({"url":"https://invalid"},{"model":"/absent"},{"cloud":True},
+                      {"process_isolation":1},{"binary":"untrusted"}):
+            with self.assertRaises((ValueError,KeyError)):
+                Providers(dict(asr=asr|extra,tts=dict(engine="espeak-ng")))
+
+    async def test_worker_exit_and_saturation_keep_independent_lane_alive(self):
+        healthy = Decoder("ctc_offline",{},1)
+        with patch.object(worker,"command",return_value=fixture("stop")):
+            self.addAsyncCleanup(healthy.close)
+            healthy.start()
+            await asyncio.wait_for(healthy.started.wait(),3)
+            for kind,mode in (("stream","exit"),("open_zh","abort"),("names","wrong"),
+                              ("keyword","memory"),("residual","fail")):
+                with self.subTest(kind=kind,mode=mode):
+                    evidence = await exercise(kind,mode,healthy)
+                    self.assertEqual(evidence["reaped"],evidence["starts"])
+        self.assertEqual(healthy.starts,1)
+
+    async def test_complete_keyword_required(self):
+        lane = Decoder("keyword",{},1)
+        with patch.object(worker,"command",return_value=fixture("early")):
+            self.addAsyncCleanup(lane.close)
+            lane.start()
+            await asyncio.wait_for(lane.started.wait(),3)
+            with self.assertRaises(SpeechUnavailable):
+                await call(lane)
+            self.assertEqual(lane.error,"protocol")
+
+
+class Simulated(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = rt.Offline.asyncSetUp
+    client,connect,post = rt.Offline.client,rt.Offline.connect,rt.Offline.post
+    add_hub,pair = rt.Offline.add_hub,rt.Offline.pair
+    setUpClass = classmethod(base.manual.Manual.setUpClass.__func__)
+    setup_car = base.manual.Manual.setup_car
+    prepare,pulse = base.manual.Manual.prepare,base.manual.Manual.pulse
+    send_segment = base.GatewayRecovery.send_segment
+
+    async def start(self,**modes):
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("optional speech wheels")
+        asr = dict(engine="paraformer-small",acoustic_v2=True,stop_guard=True,process_isolation=True,
+                   named_queries=True,timed_stops=True,ctc_offline="test",ctc_stream="test",open_zh="test")
+        tts = dict(engine="espeak-ng",binary="test",data="test")
+        self.g.cfg.update(asr=asr,tts=tts,text_input=False,require_voice=True)
+        # Synthetic helpers only. Validate model availability independently in the offline test.
+        with patch.object(base.worker,"command",return_value=fixture("ok")), \
+                patch("bian_multi.checked"),patch("bian_multi.Paraformer.validate",return_value=("test","test")):
+            providers = Providers(dict(asr=asr,tts=tts))
+        self.g.providers = providers
+        providers.synthesize = Mock(side_effect=AssertionError("unexpected reply"))
+        self.pool = providers.workers
+        self.assertEqual(set(self.pool),set(KINDS))
+        self.assertIsInstance(providers.recognizer,Multi)
+        self.commands = patch.object(worker,"command",return_value=fixture("test-"+json.dumps(modes)))
+        self.commands.start()
+        self.addCleanup(self.commands.stop)
+        await self.g.start_workers(None)
+        await asyncio.wait_for(asyncio.gather(*(w.started.wait() for w in self.pool.values())),5)
+        self.assertTrue(all(w.available for w in self.pool.values()))
+        self.commands.stop()
+        self.replacement = patch.object(worker,"command",return_value=fixture("ok"))
+        self.replacement.start()
+        self.addCleanup(self.replacement.stop)
+
+    async def test_stream_hang_does_not_gate_stop_or_late_ack(self):
+        await self.start(stream="hang",asr="hang",natural="stop",ctc_offline="stop")
+        sock = await self.setup_car()
+        voice = self.g.active
+        key = await self.prepare()
+        before = len(self.ops)
+        late = []
+        seen = []
+        original = voice.emergency
+        def observed():
+            seen.append((self.pool["stream"].state,self.pool["asr"].state))
+            return original()
+        with patch.object(voice.control,"receive",side_effect=late.append), \
+                patch.object(voice,"emergency",observed):
+            await self.send_segment(sock)
+            await until(lambda:voice.control.events[-1]["phase"]=="timeout")
+        self.assertEqual(seen,[("busy","busy")])
+        self.assertEqual((voice.brake_requests,voice.brake_acks),(1,0))
+        self.assertEqual(len(late),1)
+        voice.control.receive(late[0])
+        self.assertIsNone(voice.control.ticket)
+        self.assertEqual(voice.brake_acks,0)
+        self.assertEqual(self.ops[before:],["stop"])
+        self.assertFalse(await self.pulse(key))
+        self.assertFalse(self.count or self.launches or self.tts)
+        await until(lambda:self.pool["asr"].starts==2 and self.pool["asr"].state=="ready")
+        self.assertEqual((voice.brake_requests,voice.brake_acks,self.count),(1,0,0))
+
+    async def test_unavailable_competitor_cannot_silently_validate_a_greeting(self):
+        await self.start(ctc_stream="exit")
+        sock = await self.setup_car()
+        voice = self.g.active
+        await self.send_segment(sock)
+        await until(lambda:self.pool["ctc_stream"].failures==1)
+        await voice.task
+        await self.g.meter.drain()
+        self.assertEqual(json.loads(self.journal.read_text().splitlines()[-1])["status"],"unavailable")
+        self.assertEqual((voice.read_until,voice.brake_requests),(0,0))
+        self.g.providers.synthesize.assert_not_called()
+        self.assertFalse(self.count or self.launches or self.tts)
+
+    async def test_abort_and_replacement_drop_late_monitor_and_wake(self):
+        await self.start(natural="late",wake="hang")
+        first = await self.connect()
+        previous = self.g.active
+        await self.send_segment(first)
+        await until(lambda:self.pool["natural"].state==self.pool["wake"].state=="busy")
+        await first.send_json(dict(type="abort"))
+        await self.connect()
+        await until(lambda:all(self.pool[k].starts==2 and self.pool[k].state=="ready"
+                               for k in ("natural","wake")))
+        self.assertIsNot(previous,self.g.active)
+        self.assertEqual((previous.brake_requests,self.g.active.brake_requests),(0,0))
+        self.assertFalse(self.launches)
+        self.g.providers.synthesize.assert_not_called()
+        self.assertEqual(self.pool["natural"].discarded,1)
+        self.assertEqual(self.pool["wake"].discarded,1)

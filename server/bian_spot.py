@@ -39,6 +39,21 @@ def checked(folder, hashes):
     return root
 
 
+def native_runtime():
+    import sherpa_onnx
+    return sherpa_onnx
+
+
+def normalized(pcm):
+    import numpy as np
+    return np.frombuffer(pcm,dtype="<i2").astype(np.float32)/32768
+
+
+def transducer(root):
+    paths = {k:str(root/(k+SUFFIX)) for k in ("encoder","decoder","joiner")}
+    return dict(**paths,tokens=str(root/"tokens.txt"),num_threads=1)
+
+
 class LocalDecoder:
     """A single native session and mutex. Never enter one session concurrently."""
     def __init__(self,so,model,kind="shared"):
@@ -59,71 +74,53 @@ class LocalDecoder:
 class Paraformer(LocalDecoder):
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
-    def __init__(self, cfg):
+    @staticmethod
+    def validate(cfg):
         if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "barge_primary", "isolated_stop", "open_zh", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
+        from importlib.metadata import version, PackageNotFoundError
         try:
-            import sherpa_onnx as so
-            from importlib.metadata import version
-            import numpy
             if (version("numpy") != "2.2.6" or version("sherpa-onnx") != "1.12.40"
                     or version("sherpa-onnx-core") != "1.12.40"):
                 raise ValueError("version mismatch, use runtime/requirements-speech.lock")
-        except ImportError as exc:
+        except PackageNotFoundError as exc:
             raise ValueError("install runtime/requirements-speech.lock offline") from exc
-        if set(CTC_FILES).intersection(cfg) and cfg.get("acoustic_v2") is not True:
-            raise ValueError("CTC requires acoustic_v2")
-        if ("fine_frames" in cfg and type(cfg["fine_frames"]) is not bool
-                or (cfg.get("fine_frames") or "open_zh" in cfg) and cfg.get("acoustic_v2") is not True):
-            raise ValueError("fine_frames (boolean) and open_zh require acoustic_v2")
-        if (type(cfg.get("weak_stop", False)) is not bool
-                or cfg.get("weak_stop") and cfg.get("fine_frames") is not True):
+        advanced = cfg.get("acoustic_v2",False)
+        if type(advanced) is not bool or advanced and (not wake or cfg.get("stop_guard") is not True):
+            raise ValueError("acoustic_v2 requires wake_model and stop_guard")
+        for key in ("timed_stops","fine_frames","manual_pause","named_queries","named_brake",
+                    "weak_stop","composed_cues","barge_primary","isolated_stop"):
+            if type(cfg.get(key,False)) is not bool or (cfg.get(key) and not advanced):
+                raise ValueError(key+" requires acoustic_v2 and a boolean")
+        if not advanced and (set(CTC_FILES).intersection(cfg) or "open_zh" in cfg
+                             or "manual_pause" in cfg or "named_queries" in cfg):
+            raise ValueError("advanced decoders require acoustic_v2")
+        if cfg.get("weak_stop") and not cfg.get("fine_frames"):
             raise ValueError("weak_stop requires fine_frames and a boolean")
-        self.composed = cfg.get("composed_cues", False)
-        if (type(self.composed) is not bool or self.composed and cfg.get("named_queries") is not True):
+        if cfg.get("composed_cues") and not cfg.get("named_queries"):
             raise ValueError("composed_cues requires named_queries and a boolean")
+        return model,wake
+
+    def __init__(self, cfg):
+        model,wake = self.validate(cfg)
+        import sherpa_onnx as so
+        self.composed = cfg.get("composed_cues",False)
         self.competitors = {k: ChineseCTC(k, cfg[k]) for k in CTC_FILES if k in cfg}
         self.open_zh = OpenChinese(cfg["open_zh"]) if "open_zh" in cfg else None
-        self.keywords = None
-        if (type(cfg.get("timed_stops", False)) is not bool
-                or cfg.get("timed_stops") and not cfg.get("acoustic_v2")):
-            raise ValueError("timed_stops requires acoustic_v2 and a boolean")
-        self.online = None
-        if type(cfg.get("acoustic_v2", False)) is not bool:
-            raise ValueError("acoustic_v2 must be boolean")
-        if "manual_pause" in cfg and (type(cfg["manual_pause"]) is not bool or not cfg.get("acoustic_v2")):
-            raise ValueError("manual_pause requires acoustic_v2 and a boolean")
+        self.keywords = self.online = None
         self.barge_primary = cfg.get("barge_primary",False)
-        if type(self.barge_primary) is not bool or self.barge_primary and cfg.get("acoustic_v2") is not True:
-            raise ValueError("barge_primary requires acoustic_v2 and a boolean")
-        self.manual_pause = cfg.get("manual_pause", False)
+        self.manual_pause = cfg.get("manual_pause",False)
         if cfg.get("acoustic_v2"):
-            if not wake or cfg.get("stop_guard") is not True:
-                raise ValueError("acoustic_v2 requires wake_model and stop_guard")
             if cfg.get("timed_stops"):
                 from bian_keyword import Keywords
-                self.keywords = Keywords(so, dict(
-                    **{part: str(wake / (part+SUFFIX)) for part in ("encoder", "decoder", "joiner")},
-                    tokens=str(wake/"tokens.txt"), num_threads=1))
-            self.online = so.OnlineRecognizer.from_transducer(
-                **{part: str(wake / (part + SUFFIX)) for part in ("encoder", "decoder", "joiner")},
-                tokens=str(wake/"tokens.txt"), num_threads=1)
-        self.named_brake = cfg.get("named_brake", False)
-        if type(self.named_brake) is not bool or (self.named_brake and not self.online):
-            raise ValueError("named_brake requires acoustic_v2 and a boolean")
-        self.names = None
-        if "named_queries" in cfg:
-            if type(cfg["named_queries"]) is not bool or self.online is None:
-                raise ValueError("named_queries requires acoustic_v2 and a boolean")
-            if cfg["named_queries"]:
-                self.names = NameGate(so, wake)
-        isolated = cfg.get("isolated_stop",False)
-        if type(isolated) is not bool or isolated and self.online is None:
-            raise ValueError("isolated_stop requires acoustic_v2 and a boolean")
+                self.keywords = Keywords(so,transducer(wake))
+            self.online = so.OnlineRecognizer.from_transducer(**transducer(wake))
+        self.named_brake = cfg.get("named_brake",False)
+        self.names = NameGate(so,wake) if cfg.get("named_queries") else None
         super().__init__(so,model)
-        self.stop_decoder = LocalDecoder(so,model,"isolated") if isolated else None
+        self.stop_decoder = LocalDecoder(so,model,"isolated") if cfg.get("isolated_stop") else None
         self.wake_lock = Gate("wake")
         self.online_lock = Gate("online")
         self.kws = None
@@ -269,16 +266,31 @@ class Guard:
         "reject": "几天 吉林 今天 几瓶 几点 电车 停电 听下 屏下 前进 听写 继续 启动".split(),
     }
 
-    def __init__(self, tts, enhanced=False):
+    def __init__(self, tts, enhanced=False, *, residual=None):
         if (tts.get("engine") != "espeak-ng" or not Path(tts.get("binary", "")).is_absolute()
                 or not Path(tts.get("data", "")).is_absolute()):
             raise ValueError("stop guard requires local eSpeak NG with data")
         if not (Path(tts["data"]) / "espeak-ng-data/voices/!v/m3").is_file():
             raise ValueError("missing eSpeak NG cmn+m3 variant")
         voices = ("cmn+m3", "cmn+f4", "cmn") if enhanced else ("cmn+m3",)
+        if residual is not None:
+            voices = tuple(v for v in voices if (v=="cmn")==residual)
         if enhanced and not (Path(tts["data"]) / "espeak-ng-data/voices/!v/f4").is_file():
             raise ValueError("missing eSpeak NG cmn+f4 variant")
         self.refs, self.playback_refs = [], []
+        if residual is False:
+            # At most two short-lived eSpeak helpers in this private guard
+            # session. Keep both competing voice banks in the same decision.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                batches = [pool.submit(self._enroll,tts,enhanced,(voice,)) for voice in voices]
+                for batch in batches:
+                    self.refs.extend(batch.result()[0])
+        else:
+            self.refs,self.playback_refs = self._enroll(tts,enhanced,voices)
+
+    def _enroll(self,tts,enhanced,voices):
+        refs,playback_refs = [],[]
         # Independent enrollment, no user audio and no fixture PCM or test lookup.
         for category, words in self.VOCAB.items():
             if enhanced and category == "reject":
@@ -304,7 +316,8 @@ class Guard:
                     ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))), robust)
                     if ref is None:
                         raise ValueError("empty stop guard enrollment")
-                    (self.playback_refs if robust else self.refs).append((category, ref))
+                    (playback_refs if robust else refs).append((category, ref))
+        return refs,playback_refs
 
     def detect(self, pcm, robust=False):
         if not pcm or len(pcm) > 96000:

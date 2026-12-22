@@ -1,0 +1,183 @@
+"""Frozen continuous WS comparison. Only the child owned by this test may be faulted."""
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import time
+from unittest.mock import patch
+
+import psutil
+from aiohttp.test_utils import TestClient, TestServer
+import clock_eval as clock
+from flow_compare import totals
+from recovery_eval import configure
+from worker_probe import elapsed, until
+from bian_phase import distribution
+
+PIN = "89a0ea42079fa8b6fb5fab2521750219a14e116f33398e2df3a2b354e50e65c6"
+
+
+def assert_source():
+    module = Path(clock.flow.held.__file__)
+    if hashlib.sha256(module.read_bytes().replace(b"\r\n",b"\n")).hexdigest()!=clock.flow.PIN:
+        raise ValueError("changed labels")
+
+
+def aggregate(rows):
+    result = totals("v2","continuous",rows,76)
+    for key in ("source_miss","source_false","ack","by_source"):
+        result[key] = sum(int(r[key]) for r in rows)
+    for key in ("request_ms","ack_ms","stop_ms","first_ms"):
+        result[key] = distribution(r[key] for r in rows if key in r)
+    result["absent"] = sum(not r["events"] for r in rows)
+    result["multiple"] = sum(r["events"]>1 for r in rows)
+    return result
+
+
+class Usage:
+    """Sample owned processes only. Short-lived synthesis and exit tails may be missed."""
+    def __init__(self,workers):
+        self.workers = workers
+        self.peak = self.cpu = 0
+        self.last = {}
+        self.sample()
+
+    def sample(self):
+        rss = 0
+        for key,proc in [("host",psutil.Process())]+[(w.starts,w.proc) for w in self.workers.values()]:
+            if proc is None:
+                continue
+            try:
+                p = psutil.Process(proc.pid)
+                rss += p.memory_info().rss
+                t = p.cpu_times()
+            except psutil.NoSuchProcess:
+                continue
+            stamp = key,proc.pid
+            now = t.user+t.system
+            if stamp in self.last:
+                self.cpu += max(0,now-self.last[stamp])
+            self.last[stamp] = now
+        self.peak = max(self.peak,rss/2**20)
+
+    async def run(self):
+        while True:
+            await asyncio.sleep(.2)
+            self.sample()
+
+
+async def measure(client,g,cfg,source,index,fault):
+    items = clock.flow.held.FLOWS[index]
+    pcm,bounds = clock.flow.waveform(source,76,items)
+    observer = clock.Clock(bounds,"speech")
+    async def run():
+        return await clock.flow.measure(client,g,cfg,pcm,bounds,items,76,index,observer)
+    if not fault:
+        return await run(),None
+    lane = g.providers.workers[fault]
+    first = lane.proc
+    exchange = lane._exchange
+    original = lane.fault
+    log = {}
+    async def fail(*params):
+        nonlocal began
+        if not log:
+            if not first or lane.proc is not first:
+                raise RuntimeError("missing disposable decoder")
+            began = time.monotonic()
+            log["sequence"] = lane.requests
+            first.kill()
+        return await exchange(*params)
+    def event():
+        log.setdefault("detected_ms",elapsed(began))
+        original()
+    async def ready():
+        await until(lambda:"detected_ms" in log,20)
+        await until(lambda:lane.available and lane.proc is not first,20)
+        log["ready_ms"] = elapsed(began)
+        log["additional_before_ready"] = lane.requests-log["sequence"]
+    began = None
+    with patch.object(lane,"_exchange",fail),patch.object(lane,"fault",event):
+        watch = asyncio.create_task(ready())
+        try:
+            record = await run()
+            await watch
+        finally:
+            watch.cancel()
+            await asyncio.gather(watch,return_exceptions=True)
+    if first.returncode is None or log["additional_before_ready"]:
+        raise RuntimeError("failed recovery or replay")
+    return record,log
+
+
+async def evaluate(args):
+    assert_source()
+    args.isolate = args.mode!="thread"
+    args.guard = True
+    if not args.para or not args.wake:
+        raise ValueError("need Paraformer and wake models")
+    cfg = configure(args)
+    cfg["asr"].update(acoustic_v2=True,barge_primary=True,weak_stop=True,composed_cues=True,
+                      timed_stops=True,fine_frames=True,named_queries=True,named_brake=True,
+                      manual_pause=True,ctc_offline=str(args.ctc_offline),ctc_stream=str(args.ctc_stream),
+                      open_zh=str(args.open_zh))
+    source = clock.audit.Source(args.vits)
+    start = time.monotonic()
+    g = clock.audit.bian_gateway.Gateway(cfg)
+    if g.providers.budget.limit or cfg.get("text_input") or not g.providers.guard:
+        raise ValueError("offline only")
+    workers = g.providers.workers
+    results,rows = [],[]
+    sha = hashlib.sha256()
+    fault = args.mode if args.mode not in ("thread","isolated") else None
+    report = dict(mode=args.mode)
+    failed = False
+    async with (TestClient(TestServer(g.application("voice"),host="127.0.0.1")) as client,
+                clock.audit.status_peer.paired(client,g)):
+        for w in workers.values():
+            await w.started.wait()
+            if not w.available:
+                raise RuntimeError("worker not available")
+        report["startup_ms"] = elapsed(start)
+        report["startup_retries"] = sum(w.failures for w in workers.values())
+        failed |= bool(report["startup_retries"])
+        usage = Usage(workers)
+        sampler = asyncio.create_task(usage.run())
+        start = time.monotonic()
+        try:
+            for i in range(3):
+                r,log = await measure(client,g,cfg,source,i,fault if i==1 else None)
+                if log:
+                    report["fault"] = log
+                sha.update(bytes.fromhex(r["pcm"]+r["opus"]))
+                results.append(r)
+                rows.extend(r["rows"])
+                failed |= r["frames"]!=r["received"] or r["decoded"]!=r["frames"] or not r["confirmed"]
+        finally:
+            sampler.cancel()
+            await asyncio.gather(sampler,return_exceptions=True)
+            usage.sample()
+        if sha.hexdigest()!=PIN:
+            raise RuntimeError("different input")
+        report.update(wall_ms=elapsed(start),sample_mib=round(usage.peak,2),cpu_s=round(usage.cpu,3),
+                      frames=sum(r["frames"] for r in results),received=sum(r["received"] for r in results),
+                      decoded=sum(r["decoded"] for r in results),inputs=PIN,total=aggregate(rows))
+    report["workers"] = {k:w.report() for k,w in workers.items()}
+    if any(w.reaped!=w.starts or w.proc is not None for w in workers.values()):
+        raise RuntimeError("worker not reaped")
+    failed |= any(not(r["exact"] and r["raw_address_ok"] and r["ok"] and r["effective"])
+                  or r["source_miss"] or r["source_false"] or r["by_source"]!=r["ack"]
+                  or r["by_source"]!=r["stops"] or r["effects"] for r in rows)
+    failed |= any(w.failures!=int(k==fault) or w.refused for k,w in workers.items())
+    report["strict"] = not failed
+    print(json.dumps(report,sort_keys=True))
+    if failed:
+        raise SystemExit("speech quality check failed")
+
+
+if __name__=="__main__":
+    parser = clock.audit.arguments()
+    parser.add_argument("--mode",required=True,choices=("thread","isolated","asr","stream","natural"))
+    for option in ("ctc-offline","ctc-stream","open-zh","vits"):
+        parser.add_argument("--"+option,type=Path,required=True)
+    asyncio.run(evaluate(parser.parse_args()))

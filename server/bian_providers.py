@@ -114,7 +114,9 @@ class Providers:
                 raise ValueError("process_isolation requires local speech and enforced addressing")
             self.recognizer,self.guard = lanes(asr,cfg["tts"],self.timeout)
             self.workers["asr"] = self.recognizer
-            if self.guard:
+            if hasattr(self.recognizer,"peers"):
+                self.workers.update(self.recognizer.peers)
+            elif self.guard:
                 self.workers["guard"] = self.guard
         elif self.read_only:
             self.recognizer = Paraformer({k:v for k,v in asr.items() if k!="process_isolation"})

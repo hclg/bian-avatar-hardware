@@ -914,6 +914,14 @@ class Voice:
                 if cue == "silence" and choice.intent != "brake":
                     status = "cancelled"
                     return
+            # An unavailable or saturated detector is not negative evidence.
+            # Preserve explicit brake priority and reject all positive routing
+            # when the supervised window could not finish its checks.
+            if (audio and isinstance(self.g.providers.recognizer,Lane)
+                    and hasattr(self.g.providers.recognizer,"peers") and choice.intent!="brake"
+                    and (not monitor or monitor.incomplete or monitor.generation is None
+                         or monitor.generation!=self.g.providers.recognizer.generation())):
+                raise SpeechUnavailable()
             if (limited and monitor and monitor.secondary and not self.block_shared
                     and choice.reason in ("direct", "expired") and choice.intent in ("chat", "none")):
                 explicit = self.manual and now < self.manual_until
@@ -932,6 +940,9 @@ class Voice:
             # promote acoustic evidence into a wake, transcript, grant or agent input.
             if gate and not self.block_shared and choice.reason == "expired":
                 kind = await bian_status.resolve_name(gate, text, audio)
+                if (isinstance(gate,Lane) and monitor
+                        and monitor.generation!=self.g.providers.recognizer.generation()):
+                    raise SpeechUnavailable()
                 if kind and self.valid() and self.g.active is self and not self.block_shared:
                     if kind == "greeting":
                         reply, status = "我在。", "replied"

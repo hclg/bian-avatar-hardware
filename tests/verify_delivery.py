@@ -149,7 +149,8 @@ def exercise(args, temp):
                          "detection_eval", "detection_compare", "noise_probe", "native_probe",
                          "decoder_reference", "onset_probe", "flow_eval", "flow_compare",
                          "phase_eval", "phase_compare", "phase_codec", "clock_eval", "clock_compare",
-                         "limited_replay", "endurance_report", "mandarin_eval", "worker_probe", "recovery_eval"):
+                         "limited_replay", "endurance_report", "mandarin_eval", "worker_probe", "recovery_eval",
+                         "multi_eval", "multi_probe"):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
             fault = subprocess.run([python,"-B","tests/worker_probe.py","--faults"],cwd=install,
@@ -157,7 +158,13 @@ def exercise(args, temp):
             rows = [json.loads(line) for line in fault.stdout.splitlines()]
             if len(rows)!=8 or any(row["starts"]!=row["reaped"] for row in rows):
                 raise ValueError("incomplete packaged worker recovery")
-            print("PASS: isolated gateway process failure checks")
+            multi = subprocess.run([python,"-B","tests/multi_probe.py","--faults"],cwd=install,
+                                   env=env,text=True,capture_output=True,timeout=90,check=True)
+            rows = [json.loads(line) for line in multi.stdout.splitlines()]
+            if len(rows)!=7 or any(row["n"]!=11 or row["peers"]!=11
+                                   or row["starts"]!=row["reaped"] for row in rows):
+                raise ValueError("incomplete packaged multi-decoder recovery")
+            print("PASS: isolated gateway process failure checks and 77 multi-decoder scenarios")
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
     suite("test_bian_process.py")
     print("PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations")

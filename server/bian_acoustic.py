@@ -10,6 +10,7 @@ from bian_media import Codec
 from bian_keyword import Window
 from bian_phase import origin
 from bian_decoder import lease
+from bian_worker import Lane, SpeechUnavailable
 
 
 class Playback:
@@ -127,7 +128,72 @@ def lift(pcm, threshold):
     return x*(gain/32768.)
 
 
-class Monitor:
+def cue(value,composed):
+    if direct_stop(value):
+        return "stop"
+    if command(value) in SILENCE:
+        return "silence"
+    if composed:
+        return spoken_cue(value)
+    return None
+
+
+def raw_views(decode,x,composed,play,obsolete,mark):
+    """Unshifted views and optional playback view. No transcript leaves this pass."""
+    cues = []
+    for pad in (0,1280):
+        if obsolete():
+            return None
+        result = cue(decode(x,1.,pad),composed)
+        if result=="stop":
+            return "stop"
+        if result=="silence":
+            cues.append(result)
+    if not cues and play and not obsolete():
+        mark("play_view")
+        value = decode(x)
+        if (len(command(value))>1 and not QUOTED.search(value) and not SIDE.search(value)
+                and cue(value,composed)=="stop"):
+            mark("view_stop")
+            return "barge_primary"
+        mark("view_reject")
+    return "silence" if len(cues)==2 else None
+
+
+class StreamPass:
+    """Identical pause check in the local monitor and the isolated stream."""
+    def __init__(self):
+        self.time = 0.
+        self.onset = self.end = self.stream = None
+        self.brake = self.decided = False
+
+    def step(self, engine, frame):
+        import numpy as np
+        if self.decided or self.brake:
+            return False
+        x = np.frombuffer(frame, dtype="<i2").astype(np.float32)
+        start = self.time
+        self.time += len(x)/16000
+        if np.mean(x*x) >= 450**2:
+            self.onset = start if self.onset is None else self.onset
+            self.end = self.time
+        self.stream.accept_waveform(16000, x/32768)
+        while engine.is_ready(self.stream):
+            engine.decode_stream(self.stream)
+        if self.end is None or self.time-self.end < .15:
+            return False
+        # One bounded lookahead at a pause; do not detach and classify a suffix
+        # after a quoted prefix. If this fails, full-utterance decoders remain live.
+        self.decided = True
+        self.stream.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
+        self.stream.input_finished()
+        while engine.is_ready(self.stream):
+            engine.decode_stream(self.stream)
+        result = json.loads(engine.get_result_as_json_string(self.stream))
+        return decisive(result, self.onset, self.end)
+
+
+class Monitor(StreamPass):
     """One segment, one brake. Only completed decisions survive an ordinary abort."""
 
     def __init__(self, voice, playback=None):
@@ -139,6 +205,10 @@ class Monitor:
         self.playback = playback
         self.model = voice.g.providers.recognizer
         self.guard = voice.g.providers.guard
+        self.isolated = isinstance(self.model,Lane)
+        self.endpoint = asyncio.get_running_loop().create_future() if self.isolated else None
+        self.incomplete = False
+        self.generation = self.model.generation() if self.isolated else None
         self.stream = None
         self.frames = asyncio.Queue(maxsize=302)
         self.size = 0
@@ -213,6 +283,8 @@ class Monitor:
         if not self.job.done():
             self.mark("queued")
             self.frames.put_nowait((pcm,))
+            if self.endpoint is not None and not self.endpoint.done():
+                self.endpoint.set_result(pcm)
         return self.job
 
     def partial(self, frame):
@@ -223,42 +295,10 @@ class Monitor:
                 return False
             if self.stream is None:
                 self.stream = self.model.online.create_stream()
-            return self._partial(frame)
+            return self.step(self.model.online,frame)
 
-    def _partial(self, frame):
-        import numpy as np
-        if self.decided or self.brake:
-            return False
-        engine = self.model.online
-        x = np.frombuffer(frame, dtype="<i2").astype(np.float32)
-        start = self.time
-        self.time += len(x)/16000
-        if np.mean(x*x) >= 450**2:
-            self.onset = start if self.onset is None else self.onset
-            self.end = self.time
-        self.stream.accept_waveform(16000, x/32768)
-        while engine.is_ready(self.stream):
-            engine.decode_stream(self.stream)
-        if self.end is None or self.time-self.end < .15:
-            return False
-        # One bounded lookahead at a pause; do not detach and classify a suffix
-        # after a quoted prefix. If this fails, full-utterance decoders remain live.
-        self.decided = True
-        self.stream.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
-        self.stream.input_finished()
-        while engine.is_ready(self.stream):
-            engine.decode_stream(self.stream)
-        result = json.loads(engine.get_result_as_json_string(self.stream))
-        return decisive(result, self.onset, self.end)
-
-    def cue(self, value):
-        if direct_stop(value):
-            return "stop"
-        if command(value) in SILENCE:
-            return "silence"
-        if getattr(self.model, "composed", False):
-            return spoken_cue(value)
-        return None
+    def cue(self,value):
+        return cue(value,getattr(self.model,"composed",False))
 
     def alternate(self, pcm):
         # Full, never partial, endpoint result. No cue may issue a positive command.
@@ -281,31 +321,11 @@ class Monitor:
             if not ok:
                 return None
             self.mark("natural_enter")
-            cues = []
-            for pad in (0, 1280):
-                if self.obsolete():
-                    return None
-                value = decoder.decode(x, 1., pad)
-                cue = self.cue(value)
-                if cue == "stop":
-                    return "stop"
-                if cue == "silence":
-                    cues.append("silence")
-            # Only the regular listening path previously tried the existing
-            # primary rate. A fresh, non-dominant reference permits a bounded
-            # stop-only pass. Never promote a transcript or a single syllable.
-            if (not cues and self.playback and self.model.barge_primary
-                    and self.echo in ("echo_near","echo_mixed") and not self.obsolete()
-                    and self.capture_id == self.voice.capture_id):
-                self.mark("play_view")
-                value = decoder.decode(x)
-                if (len(command(value))>1 and not QUOTED.search(value) and not SIDE.search(value)
-                        and self.cue(value)=="stop"):
-                    self.play_view = True
-                    self.mark("view_stop")
-                    return "stop"
-                self.mark("view_reject")
-            return "silence" if len(cues) == 2 else None
+            play = self.playback and self.model.barge_primary and self.echo in ("echo_near","echo_mixed")
+            result = raw_views(decoder.decode,x,getattr(self.model,"composed",False),
+                               play,self.obsolete,self.mark)
+            self.play_view = result=="barge_primary"
+            return "stop" if self.play_view else result
 
     def paused_stop(self, pcm):
         # The button may stay held after a rejected pinyin stream. One independent,
@@ -328,7 +348,113 @@ class Monitor:
             # No keyword fragments, text substitution or delivery to the agent.
             return direct_stop(self.model.decode(x, 1., 0)) and direct_stop(self.model.decode(x))
 
+    async def independent(self):
+        """Frame decoding, keywords and final-only competitors start independently."""
+        peers = self.model.peers
+
+        async def live():
+            result = await peers["stream"].infer(self.frames)
+            if result=="stop":
+                self.mark("stream")
+                return "stream","stop"
+            if (result=="pause" and self.pause_pending and self.frames.empty()
+                    and self.voice.monitor is self and self.voice.segment.silent_ms>=240
+                    and 0<len(self.voice.segment.audio)<=96000 and not self.obsolete()):
+                match = await peers["natural"].infer([bytes(self.voice.segment.audio)],option="pause")
+                if match=="stop":
+                    return "manual_pause","stop"
+            return "stream",None
+
+        async def keywords():
+            # The callback handles successful stops even while this coroutine
+            # is waiting for an endpoint. A retired or failed search never grants anything.
+            outcome, = await asyncio.gather(self.window.job,return_exceptions=True)
+            if isinstance(outcome,BaseException) or outcome in ("expired","unavailable"):
+                self.incomplete = True
+            if outcome=="stop" and self.voice.valid():
+                return "keyword","stop"
+            return "keyword",None
+
+        async def detect(key,pcm,option=None):
+            self.mark("guard_submit")
+            try:
+                cue = await peers[key].infer([pcm],option=option)
+                if key=="open_zh":
+                    cue,self.secondary = cue
+                if key=="natural" and cue=="barge_primary":
+                    if option!="play":
+                        raise SpeechUnavailable()
+                    return "barge_primary","stop"
+                return key,cue
+            finally:
+                self.mark("natural_done" if key=="natural" else "guard_done")
+
+        async def endpoint():
+            pcm = await self.endpoint
+            self.mark("finish")
+            if self.obsolete():
+                return "endpoint",None
+            if not pcm and self.weak and not self.playback:
+                return "weak",(await peers["natural"].infer([self.weak],
+                                  option=["weak",self.voice.segment.threshold]))
+            if not pcm or len(pcm)>96000:
+                return "endpoint",None
+            if self.playback:
+                try:
+                    pcm,self.echo = await self.voice.g.stop_work(self.voice.reference.residual,pcm)
+                    self.mark(self.echo)
+                except (ValueError,ArithmeticError,RuntimeError):
+                    self.mark("echo_error")
+                    self.incomplete = True
+            play = (self.playback and self.model.barge_primary and
+                    self.echo in ("echo_near","echo_mixed"))
+            work = [detect("natural",pcm,"play" if play else "listen"),detect("spectral",pcm)]
+            for name in ("ctc_offline","ctc_stream","open_zh"):
+                if name in peers:
+                    work.append(detect(name,pcm))
+            if self.echo=="echo_mixed":
+                work.append(detect("residual",pcm))
+            return await race(work)
+
+        async def race(work):
+            jobs = [asyncio.create_task(fn) for fn in work]
+            mute = False
+            try:
+                for result in asyncio.as_completed(jobs):
+                    try:
+                        source,cue = await result
+                    except (SpeechUnavailable,TimeoutError,ValueError,OSError):
+                        self.incomplete = True
+                        continue
+                    if cue=="stop":
+                        # Commit immediately. Keep already-admitted native calls
+                        # under their original deadline, with no consumer for
+                        # losing results. Explicit abort still cancels them.
+                        await self.signal(cue,source)
+                        return source,cue
+                    mute |= cue=="silence"
+                return "mute","silence" if mute else None
+            finally:
+                if (not self.brake or asyncio.current_task().cancelling()
+                        or not self.endpoint.done()):
+                    for job in jobs:
+                        job.cancel()
+                await asyncio.gather(*jobs,return_exceptions=True)
+
+        work = [live(),endpoint()]
+        if self.window:
+            work.append(keywords())
+        name,result = await race(work)
+        if self.brake or result=="stop":
+            return await self.signal("stop",name)
+        if result=="silence":
+            return await self.signal(result,name)
+        self.mark("guard_reject")
+        return None,None
+
     async def run(self):
+        if self.isolated:
+            return await self.independent()
         result = await self.scan()
         if self.window and not self.brake:
             # Other detectors call stop immediately. Never wait for a keyword

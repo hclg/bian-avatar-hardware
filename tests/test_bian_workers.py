@@ -296,11 +296,21 @@ class GatewayRecovery(unittest.IsolatedAsyncioTestCase):
         w = await self.install("delay")
         first = await self.connect()
         old = self.g.active
-        with patch("bian_gateway.route",side_effect=AssertionError("stale text")) as route:
+        arrived,release = asyncio.Event(),asyncio.Event()
+        exchange = w._exchange
+        async def held(*args):
+            value = await exchange(*args)
+            arrived.set()
+            await release.wait()
+            return value
+        with patch("bian_gateway.route",side_effect=AssertionError("stale text")) as route, \
+                patch.object(w,"_exchange",held), patch.object(worker,"command",return_value=fixture("ok")):
             await self.send_segment(first)
-            await until(lambda:w.state=="busy")
+            await asyncio.wait_for(arrived.wait(),1)
             await first.send_json(dict(type="abort"))
+            await until(lambda:w.state=="draining")
             await self.connect()
+            release.set()
             await until(lambda:w.state=="ready")
             route.assert_not_called()
         self.assertEqual(w.discarded,1)

@@ -48,6 +48,9 @@ async def resolve_name(gate, text, audio):
         return ""
     try:
         async with asyncio.timeout(.6):
+            from bian_worker import Lane
+            if isinstance(gate,Lane):
+                return kind if await gate.infer([audio]) else ""
             return kind if await asyncio.to_thread(gate.match, audio) else ""
     except (TimeoutError, RuntimeError, ValueError, KeyError, TypeError):
         return ""

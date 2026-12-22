@@ -20,7 +20,7 @@ NUGET = {
     "microsoft.netcore.app.host.win-x64.8.0.34.nupkg": "8ce8729f8acad25ec331e810a31fd54761cc76d9c073bcd65bc2cbe4eb4e9eee",
     "microsoft.windowsdesktop.app.ref.8.0.34.nupkg": "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0",
 }
-MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan assets spot acoustic status condition keyword phase decoder worker".split()
+MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan assets spot acoustic status condition keyword phase decoder worker multi".split()
 TARGETS = {"windows": "win_amd64", "linux": "manylinux_2_28_x86_64", "host": None}
 
 
@@ -291,6 +291,7 @@ def build(args):
             "clock_eval.py", "clock_peers.py", "clock_compare.py",
             "limited_replay.py", "endurance_report.py", "mandarin_eval.py", "mandarin_sources.json",
             "authorized_speech.py", "worker_probe.py", "worker_fault.py", "recovery_eval.py",
+            "multi_probe.py", "multi_eval.py", "multi_retention.py",
             "phase_cases.py", "phase_eval.py", "phase_compare.py", "phase_codec.py",
             "decoder_reference.py", "onset_probe.py", "public_syllables.json",
             "acoustic_eval.py", "acoustic_source.py", "acoustic_probe.py", "acoustic_pair.py",

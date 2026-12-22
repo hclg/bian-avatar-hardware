@@ -12,12 +12,17 @@ class SpeechUnavailable(RuntimeError):
     pass
 
 
-def answer(line, number, guard):
+def payload(line, number):
     if not line or len(line)>8192:
         raise ValueError("invalid result size")
     data = json.loads(line)
     if (type(data) is not list or not data or type(data[0]) is not int or data[0]!=number):
         raise ValueError("wrong speech sequence")
+    return data
+
+
+def answer(line, number, guard):
+    data = payload(line,number)
     if guard:
         if len(data)!=2 or data[1] not in (None,"stop","silence"):
             raise ValueError("invalid acoustic cue")
@@ -47,6 +52,7 @@ class Lane:
     stable = 60.
     backoff = .25
     drain = .10
+    rss_mib = 0  # Optional multi-decoder profile only.
 
     def __init__(self,settings,timeout,*,guard=False):
         self.settings = settings
@@ -60,13 +66,14 @@ class Lane:
         self.error = "none"
         self.proc = self.task = self.offer = self.result = None
         self.starts = self.failures = self.reaped = self.refused = self.discarded = 0
-        self.requests = 0
+        self.requests = self.peak = 0
+        self.watch = self.excess = None
         self.started = asyncio.Event()
         self.closing = False
 
     def report(self):
         return dict(state=self.state,last_error=self.error,starts=self.starts,failures=self.failures,
-                    reaped=self.reaped,rejected=self.refused,discarded=self.discarded,requests=self.requests)
+                    reaped=self.reaped,peak_mib=self.peak,rejected=self.refused,discarded=self.discarded,requests=self.requests)
 
     def start(self):
         if self.task is None:
@@ -83,7 +90,12 @@ class Lane:
     def available(self):
         return self.state in ("ready","busy")
 
-    async def infer(self,frames):
+    def decode_reply(self,line,number,*,early=False):
+        if early:
+            raise ValueError("unexpected early result")
+        return answer(line,number,self.guard)
+
+    async def infer(self,frames,*,option=None):
         if (self.closing or self.state!="ready" or self.proc.returncode is not None):
             self.refused += 1
             raise SpeechUnavailable()
@@ -95,7 +107,7 @@ class Lane:
         self.state = "busy"
         self.result = asyncio.get_running_loop().create_future()
         deadline = time.monotonic()+self.timeout+(15 if live else 0)
-        self.offer.set_result((self.requests,frames,deadline))
+        self.offer.set_result((self.requests,frames,deadline,option))
         # Cancellation marks this exact future. A later capture never shares it.
         result = await self.result
         if self.closing or time.monotonic()>=deadline:
@@ -110,6 +122,8 @@ class Lane:
         size = count = 0
         while True:
             frame = await frames.get()
+            if isinstance(frame,tuple) or frame==b"":
+                frame = None
             cancel = self.result.cancelled()
             if frame is not None and not cancel:
                 size += len(frame)
@@ -126,29 +140,32 @@ class Lane:
                 line = await p.stdout.readline()
                 if not line:
                     raise EOFError
-                if end:
-                    return answer(line,number,False)
+                if end or line.startswith(b"["):
+                    return self.decode_reply(line,number,early=not end)
                 if line!=f"{number} {count}\n".encode():
                     raise ValueError("out of order frame")
 
-    async def _exchange(self,number,frames):
+    async def _exchange(self,number,frames,option):
         if isinstance(frames,asyncio.Queue):
             return await self._stream(number,frames)
         p = self.proc
-        p.stdin.write(json.dumps([number,list(map(len,frames))]).encode()+b"\n")
+        header = [number,list(map(len,frames))]
+        if option is not None:
+            header.append(option)
+        p.stdin.write(json.dumps(header).encode()+b"\n")
         p.stdin.writelines(frames)
         await p.stdin.drain()
         line = await p.stdout.readline()
         if not line:
             raise EOFError
-        return answer(line,number,self.guard)
+        return self.decode_reply(line,number)
 
-    async def _one(self,number,frames,deadline,exited):
+    async def _one(self,number,frames,deadline,option,exited):
         future = self.result
         if future.cancelled():
             self.discarded += 1
             return
-        rpc = asyncio.create_task(self._exchange(number,frames))
+        rpc = asyncio.create_task(self._exchange(number,frames,option))
         try:
             async with asyncio.timeout(deadline-time.monotonic()):
                 # A live decoder can die *between* packets, with no read pending
@@ -185,6 +202,8 @@ class Lane:
                 *command(),stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,limit=16384,env=environment(),
                 start_new_session=self.own_session)
+            if self.rss_mib:
+                self._sample(p)
             p.stdin.write(json.dumps([self.guard,self.settings]).encode()+b"\n")
             await p.stdin.drain()
             if await p.stdout.readline()!=b"ready\n":
@@ -204,10 +223,28 @@ class Lane:
             exited.cancel()
             await asyncio.gather(exited,return_exceptions=True)
 
-    async def _reap(self):
-        p = self.proc
-        if p is None:
-            return True
+    def _sample(self,p):
+        # Only direct children created by this supervisor. The OS may schedule
+        # peaks between samples. Keep this independent of the native executor.
+        import psutil
+        if p is not self.proc or p.returncode is not None:
+            return
+        try:
+            rss = psutil.Process(p.pid).memory_info().rss
+        except psutil.NoSuchProcess:
+            return
+        except psutil.Error:
+            self.excess = "accounting"
+            self._kill(p)
+            return
+        self.peak = max(self.peak,(rss+1048575)//1048576)
+        if rss>self.rss_mib*1048576:
+            self.excess = "memory"
+            self._kill(p)
+            return
+        self.watch = asyncio.get_running_loop().call_later(.20,self._sample,p)
+
+    def _kill(self,p):
         if p.returncode is None:
             try:
                 # No external PID input. Kill the enrollment helper only in
@@ -218,6 +255,15 @@ class Lane:
                     p.kill()
             except ProcessLookupError:
                 pass
+
+    async def _reap(self):
+        if self.watch:
+            self.watch.cancel()
+            self.watch = None
+        p = self.proc
+        if p is None:
+            return True
+        self._kill(p)
         p.stdin.close()
         try:
             async with asyncio.timeout(1):
@@ -242,11 +288,12 @@ class Lane:
         consecutive = 0
         try:
             while not self.closing:
+                self.excess = None
                 began = time.monotonic()
                 try:
                     await self._serve()
                 except Exception as exc:
-                    self.error = ("startup" if self.state=="loading" else
+                    self.error = self.excess or ("startup" if self.state=="loading" else
                                   "cancel" if self.state=="draining" else
                                   "timeout" if isinstance(exc,TimeoutError) else
                                   "exit" if isinstance(exc,(EOFError,OSError)) else "protocol")
@@ -276,6 +323,10 @@ def lanes(asr,tts,timeout):
     cfg = dict(asr)
     cfg.pop("process_isolation")
     guard = None
+    if cfg.get("engine")=="paraformer-small" and cfg.get("acoustic_v2") is True:
+        from bian_multi import Multi
+        primary = Multi(cfg,tts,timeout)
+        return primary,primary.peers["spectral"]
     if cfg.get("engine")=="paraformer-small":
         if set(cfg)-{"engine","model","wake_model","stop_guard"}:
             raise ValueError("process_isolation requires the baseline Paraformer profile")
@@ -321,6 +372,9 @@ def child():
     from bian_spot import Paraformer,Guard
     src = sys.stdin.buffer
     guard,cfg = json.loads(src.readline(16384))
+    if "lane" in cfg:
+        from bian_multi import serve
+        return serve(src,cfg)
     model = Guard(cfg) if guard else (Paraformer(cfg) if cfg["engine"]=="paraformer-small" else Vosk(cfg))
     print("ready",flush=True)
     while header:=src.readline(16384):

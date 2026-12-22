@@ -5,10 +5,58 @@ import sys
 import time
 
 
+def multi(src,kind,mode):
+    for line in src:
+        n,sizes,*options = json.loads(line)
+        if not sizes:
+            count = 0
+            while True:
+                header = src.read(4)
+                if len(header)!=4:
+                    return
+                size = int.from_bytes(header,"big",signed=True)
+                if size<=0:
+                    break
+                if len(src.read(size))!=size:
+                    return
+                count += 1
+                if mode=="early":
+                    print(json.dumps([n,"stop"]),flush=True)
+                    break
+                print(n,count,flush=True)
+            if mode=="early":
+                continue
+        elif len(src.read(sum(sizes)))!=sum(sizes):
+            return
+        if mode=="exit":
+            sys.exit(23)
+        if mode=="hang":
+            time.sleep(60)
+        if mode=="late":
+            time.sleep(.27)
+        if mode=="memory":
+            reserved = bytearray(56*1024*1024)
+            time.sleep(5)
+        if mode=="wrong":
+            n += 1
+        cue = "stop" if mode in ("stop","late") else None
+        if kind=="asr":
+            result = [n,"急停" if cue else "彼岸你好",False,False,""]
+        elif kind in ("wake","names"):
+            result = [n,False]
+        elif kind=="open_zh":
+            result = [n,[cue,""]]
+        else:
+            result = [n,cue]
+        print(json.dumps(result),flush=True)
+
+
 def main():
     mode = sys.argv[1]
     src = sys.stdin.buffer
-    guard,_ = json.loads(src.readline())
+    guard,config = json.loads(src.readline())
+    if mode.startswith("test-"):
+        mode = json.loads(mode[5:]).get(config["lane"],"ok")
     if "BIAN_ROVER_TOKEN" in os.environ or "PYTHONPATH" in os.environ:
         sys.exit(20)
     if mode=="fail":
@@ -27,6 +75,8 @@ def main():
     if mode=="idle_exit":
         time.sleep(.06)
         sys.exit(22)
+    if "lane" in config:
+        return multi(src,config["lane"],mode)
     while line:=src.readline():
         n,lengths = json.loads(line)
         if not lengths:

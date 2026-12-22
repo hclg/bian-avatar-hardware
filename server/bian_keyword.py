@@ -122,7 +122,9 @@ class Window:
         self.deadline = deadline if deadline is not None else time.monotonic()+6
         self.total = 0
         self.lead = bytearray()
-        self.search = Search(model)
+        from bian_worker import Lane
+        self.lane = model if isinstance(model,Lane) else None
+        self.search = None if self.lane else Search(model)
         self.frames = asyncio.Queue(maxsize=302)
         self.size = 0
         self.job = asyncio.create_task(self.run())
@@ -155,6 +157,12 @@ class Window:
 
     async def run(self):
         try:
+            if self.lane:
+                async with asyncio.timeout(self.deadline-time.monotonic()):
+                    result = await self.lane.infer(self.frames)
+                if time.monotonic()>=self.deadline:
+                    return "expired"
+                return result or "unknown"
             while True:
                 frame = await asyncio.wait_for(self.frames.get(), self.deadline-time.monotonic())
                 result = await asyncio.to_thread(self.search.push, frame)

@@ -10,8 +10,8 @@ model = "/opt/bian/experimental/para"
 # Optional. Omit both settings for the unrestricted-vocabulary ASR comparison.
 wake_model = "/opt/bian/experimental/kws"
 stop_guard = true
-# Optional supervised native workers for this baseline only (default off).
-# Incompatible with acoustic_v2 and its options. See docs/RECOVERY.md.
+# Optional supervised native workers (default off). With acoustic_v2 this
+# starts 6 to 11 separate workers. Check memory first. See docs/RECOVERY.md.
 # process_isolation = true
 # Optional experimental stream and echo checks. Requires both settings above.
 # acoustic_v2 = true
