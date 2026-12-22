@@ -8,7 +8,7 @@ import subprocess
 import threading
 
 from bian_media import mono24
-from addressee_detector import BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED
+from addressee_detector import BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED, direct_stop
 
 
 PARA = {
@@ -40,7 +40,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard"}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2"}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -53,6 +53,15 @@ class Paraformer:
                 raise ValueError("version mismatch, use runtime/requirements-speech.lock")
         except ImportError as exc:
             raise ValueError("install runtime/requirements-speech.lock offline") from exc
+        self.online = None
+        if type(cfg.get("acoustic_v2", False)) is not bool:
+            raise ValueError("acoustic_v2 must be boolean")
+        if cfg.get("acoustic_v2"):
+            if not wake or cfg.get("stop_guard") is not True:
+                raise ValueError("acoustic_v2 requires wake_model and stop_guard")
+            self.online = so.OnlineRecognizer.from_transducer(
+                **{part: str(wake / (part + SUFFIX)) for part in ("encoder", "decoder", "joiner")},
+                tokens=str(wake/"tokens.txt"), num_threads=1)
         self.lock = threading.Lock()
         self.engine = so.OfflineRecognizer.from_paraformer(
             paraformer=str(model / "model_int8.onnx"), tokens=str(model / "vocab.txt"), num_threads=1)
@@ -119,6 +128,8 @@ class Buffered:
         x = np.frombuffer(self.audio, dtype=np.int16).astype(np.float32)/32768
         with self.model.lock:
             text = self.model.decode(x)
+            if self.model.online and direct_stop(text):
+                return text
             if not (CONTROL.search(text) or NEGATIVE.search(text) or QUOTED.search(text)):
                 self.greeting = self.model.greeting(x)
                 # A second open-vocabulary decode may recover an exact local query.
@@ -131,7 +142,7 @@ class Buffered:
             return text
 
 
-def features(pcm):
+def features(pcm, robust=False):
     """Whole-utterance normalized log mel spectra at a 15 ms stride."""
     import numpy as np
     x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)/32768
@@ -143,9 +154,14 @@ def features(pcm):
     f = np.fft.rfftfreq(512, 1/16000)[:, None]
     mel = np.maximum(0, np.minimum((f-edges[:-2]) / (edges[1:-1]-edges[:-2]),
                                   (edges[2:]-f) / (edges[2:]-edges[1:-1])))
-    log = np.log(np.maximum(power @ mel, .0001))
+    bands = power @ mel
+    if robust:
+        # Relative floor limits the influence of low-level residual echo and tones.
+        log = np.log1p(bands / (.01*np.maximum(.001, bands.max(1, keepdims=True))))
+    else:
+        log = np.log(np.maximum(bands, .0001))
     energy = power.sum(1)
-    keep = np.flatnonzero(energy > max(1, energy.max()*.002))
+    keep = np.flatnonzero(energy > max(1, energy.max()*(.05 if robust else .002)))
     if len(keep) < 6:
         return None
     log = log[keep[0]:keep[-1]+1]
@@ -178,39 +194,51 @@ class Guard:
         "reject": "几天 吉林 今天 几瓶 几点 电车 停电 听下 屏下 前进 听写 继续 启动".split(),
     }
 
-    def __init__(self, tts):
+    def __init__(self, tts, enhanced=False):
         if (tts.get("engine") != "espeak-ng" or not Path(tts.get("binary", "")).is_absolute()
                 or not Path(tts.get("data", "")).is_absolute()):
             raise ValueError("stop guard requires local eSpeak NG with data")
         if not (Path(tts["data"]) / "espeak-ng-data/voices/!v/m3").is_file():
             raise ValueError("missing eSpeak NG cmn+m3 variant")
-        self.refs = []
+        voices = ("cmn+m3", "cmn+f4", "cmn") if enhanced else ("cmn+m3",)
+        if enhanced and not (Path(tts["data"]) / "espeak-ng-data/voices/!v/f4").is_file():
+            raise ValueError("missing eSpeak NG cmn+f4 variant")
+        self.refs, self.playback_refs = [], []
         # Independent enrollment, no user audio and no fixture PCM or test lookup.
         for category, words in self.VOCAB.items():
+            if enhanced and category == "reject":
+                # Competing first-tone syllables rather than looser positive matching.
+                hearing = {verb + duration for verb in ("听", "再听", "等")
+                           for duration in ("下", "一下", "一会")}
+                # "Stop doing X" and "X is prohibited" have different semantics.
+                objects = {w[2:] for w in BRAKES | SILENCE if w.startswith("停止") and len(w)>2}
+                policy = {prefix + obj for prefix in ("禁止", "不许", "不准") for obj in objects}
+                words = sorted(set(words) | hearing | policy)
             prefixes = ("", "请", "彼岸", "马上", "赶紧") if category == "stop" else ("",)
             for word in (p + w for p in prefixes for w in words):
-                for rate in (128, 216):
+                for voice, rate in itertools.product(voices, (128, 216)):
                     try:
                         raw = subprocess.run(
-                            [tts["binary"], "--path="+tts["data"], "--stdout", "-D", "-v", "cmn+m3",
+                            [tts["binary"], "--path="+tts["data"], "--stdout", "-D", "-v", voice,
                              "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, check=True, timeout=3, env={}).stdout
                     except subprocess.SubprocessError as exc:
                         raise ValueError("stop guard enrollment failed") from exc
                     audio = array("h", mono24(raw))
-                    ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))))
+                    robust = voice == "cmn"
+                    ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))), robust)
                     if ref is None:
                         raise ValueError("empty stop guard enrollment")
-                    self.refs.append((category, ref))
+                    (self.playback_refs if robust else self.refs).append((category, ref))
 
-    def detect(self, pcm):
+    def detect(self, pcm, robust=False):
         if not pcm or len(pcm) > 96000:
             return None
-        x = features(pcm)
+        x = features(pcm, robust)
         if x is None:
             return None
         scores = {name: 2. for name in self.VOCAB}
-        for name, ref in self.refs:
+        for name, ref in (self.playback_refs if robust else self.refs):
             scores[name] = min(scores[name], distance(x, ref))
         (best, label), (other, _), *_ = sorted((v, k) for k, v in scores.items())
         if best < .18 and other - best > .025 and label != "reject":

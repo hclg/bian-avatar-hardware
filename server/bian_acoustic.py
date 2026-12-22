@@ -1,0 +1,244 @@
+"""Experimental local-only receive path. Acoustic evidence cannot create a user command."""
+import asyncio
+import json
+import math
+import time
+
+from addressee_detector import direct_stop, command, SILENCE
+from bian_media import Codec
+
+
+class Playback:
+    """Short ring of the actual downlink after Opus, never the microphone signal."""
+
+    def __init__(self, library, duration, clock=time.monotonic):
+        import numpy as np
+        self.clock = clock
+        self.codec = Codec(library, duration, device=True)
+        self.ref = np.empty(0, dtype=np.float32)
+        self.last = -math.inf
+        self.corrected = 0
+
+    def close(self):
+        self.codec.close()
+        self.ref = self.ref[:0].copy()
+
+    def begin(self):
+        # Do not subtract a previous answer from a new near-end utterance.
+        self.ref = self.ref[:0].copy()
+
+    def sent(self, packet):
+        import numpy as np
+        x = np.frombuffer(self.codec.decode(packet), dtype="<i2").astype(np.float32)
+        low = np.interp(np.arange(0, len(x), 1.5), np.arange(len(x)), x).astype(np.float32)
+        now = self.clock()
+        if now-self.last > .85:
+            self.ref = self.ref[:0]
+        self.last = now
+        self.ref = np.concatenate((self.ref, low))[-24000:]
+
+    def residual(self, pcm):
+        """Estimate a fractional echo path over the complete double-talk segment."""
+        import numpy as np
+        ref = self.ref.astype(np.float64)
+        if not len(ref) or self.clock()-self.last > .85:
+            return pcm, False
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+        n = 1 << (len(x)+len(ref)-2).bit_length()
+        cross = np.fft.irfft(np.fft.rfft(x, n)*np.fft.rfft(ref[::-1], n), n)
+        i = int(np.argmax(abs(cross)))
+        score = abs(cross[i])/max(1., np.linalg.norm(ref)*np.linalg.norm(x))
+        if score < .18:
+            return pcm, False
+        aligned = np.interp(np.arange(len(x))-(i-len(ref)+1), np.arange(len(ref)),
+                            ref, left=0, right=0)
+        # Short, regularized FIR; independent excitation is retained.
+        taps = np.lib.stride_tricks.sliding_window_view(np.pad(aligned, (8, 8)), 17)
+        regularizer = .005*max(1., aligned@aligned)
+        h = np.linalg.solve(taps.T@taps + np.eye(17)*regularizer, taps.T@x)
+        residual = x - taps@h
+        dominant = score >= .8 and residual@residual < .3*(x@x)
+        return np.clip(np.rint(residual), -32768, 32767).astype("<i2").tobytes(), not dominant
+
+    def clean(self, pcm):
+        """Estimate lag and a single tap each frame. Never hard-mute the microphone."""
+        import numpy as np
+        if self.clock()-self.last > .85 or len(self.ref) < len(pcm)//2:
+            return pcm
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+        energy = np.dot(x, x)
+        if energy < 80**2*len(x):
+            return pcm
+        # Search bounded delay, including partial first packets. Residual near speech
+        # remains live even when the far end dominates.
+        ref = np.pad(self.ref, (len(x), 0))
+        dots = np.correlate(ref, x, mode="valid")
+        sums = np.concatenate(([0.], np.cumsum(ref*ref, dtype=np.float64)))
+        power = sums[len(x):] - sums[:-len(x)]
+        corr = dots / np.sqrt(energy*np.maximum(1., power))
+        i = int(np.argmax(abs(corr)))
+        if abs(corr[i]) < .42 or power[i] < 100**2*len(x):
+            return pcm
+        scale = dots[i]/power[i]
+        if not .025 <= abs(scale) <= 2.:
+            return pcm
+        self.corrected += 1
+        residual = x - scale*ref[i:i+len(x)]
+        return np.clip(np.rint(residual), -32768, 32767).astype("<i2").tobytes()
+
+
+# Greedy transducer over the complete tone lexicon. Never use a keyword-only grammar.
+_STOPS = {"jítíng", "tíngchē", "tíngxià", "kuàitíng", "kuàitíngxià",
+          "shāchē", "biédòng", "búyàodòng", "bùyàodòng", "lìkètíngxià",
+          "lìkètíngchē", "tíngzhǐyídòng", "tíngyíxià", "xiāntíngyíxià"}
+PHRASES = {p+s for p in ("", "qǐng", "mǎshàng", "gǎnjǐn", "bǐàn", "xiǎobǐàn")
+           for s in _STOPS}
+
+
+def decisive(result, onset, end):
+    """Reject weak tokens, clipped prefixes and a keyword embedded in a longer phrase."""
+    if result.get("text") not in PHRASES:
+        return False
+    scores, stamps = result.get("ys_probs", []), result.get("timestamps", [])
+    if len(scores) < 4 or len(scores) != len(stamps) or len(scores) != len(result.get("tokens", [])):
+        return False
+    return (all(math.isfinite(v) and -2.4 <= v <= 0 for v in scores)
+            and sum(scores)/len(scores) >= -.95
+            and -.12 <= stamps[0]-onset <= .24 and -.16 <= end-stamps[-1] <= .32)
+
+
+class Monitor:
+    """One segment, one brake. Only completed decisions survive an ordinary abort."""
+
+    def __init__(self, voice, playback=None):
+        self.voice = voice
+        self.playback = playback
+        self.model = voice.g.providers.recognizer
+        self.guard = voice.g.providers.guard
+        self.stream = self.model.online.create_stream()
+        self.frames = asyncio.Queue(maxsize=302)
+        self.size = 0
+        self.time = 0.
+        self.onset = self.end = self.brake = None
+        self.source = None
+        self.decided = False
+        self.job = asyncio.create_task(self.run())
+        voice.scans.add(self.job)
+        self.job.add_done_callback(self._done)
+
+    def _done(self, task):
+        self.voice.scans.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    def stop(self, source="primary"):
+        if self.brake is None and self.voice.g.active is self.voice and not self.voice.ws.closed:
+            self.source = source
+            self.voice.last_brake_source = source
+            self.brake = self.voice.emergency()
+        return self.brake
+
+    def feed(self, pcm):
+        self.size += len(pcm)
+        if not self.job.done() and self.size <= 96000:
+            self.frames.put_nowait(pcm)
+
+    def finish(self, pcm):
+        if not self.job.done():
+            self.frames.put_nowait((pcm,))
+        return self.job
+
+    def partial(self, frame):
+        import numpy as np
+        if self.decided or self.brake:
+            return False
+        engine = self.model.online
+        x = np.frombuffer(frame, dtype="<i2").astype(np.float32)
+        start = self.time
+        self.time += len(x)/16000
+        if np.mean(x*x) >= 450**2:
+            self.onset = start if self.onset is None else self.onset
+            self.end = self.time
+        self.stream.accept_waveform(16000, x/32768)
+        while engine.is_ready(self.stream):
+            engine.decode_stream(self.stream)
+        if self.end is None or self.time-self.end < .15:
+            return False
+        # One bounded lookahead at a pause; do not detach and classify a suffix
+        # after a quoted prefix. If this fails, full-utterance decoders remain live.
+        self.decided = True
+        self.stream.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
+        self.stream.input_finished()
+        while engine.is_ready(self.stream):
+            engine.decode_stream(self.stream)
+        result = json.loads(engine.get_result_as_json_string(self.stream))
+        return decisive(result, self.onset, self.end)
+
+    def natural(self, pcm):
+        # Unshifted open decoding. This pass can only request a brake or silence.
+        import numpy as np
+        x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+        with self.model.lock:
+            cues = []
+            for pad in (0, 1280):
+                value = self.model.decode(x, 1., pad)
+                if direct_stop(value):
+                    return "stop"
+                if command(value) in SILENCE:
+                    cues.append("silence")
+            return "silence" if len(cues) == 2 else None
+
+    async def run(self):
+        while True:
+            frame = await self.frames.get()
+            if isinstance(frame, tuple):
+                pcm, = frame
+                break
+            try:
+                match = await asyncio.to_thread(self.partial, frame)
+            except (OSError, RuntimeError, ValueError, TypeError):
+                self.decided = True
+                continue
+            if match:
+                return await self.signal("stop", "stream")
+        if self.brake:
+            return "stop", self.brake
+        if not pcm or len(pcm) > 96000:
+            return None, None
+        # Compete rather than gating the first brake on the slower recognizer.
+        async def detect(name, fn):
+            try:
+                return name, await asyncio.to_thread(fn, pcm)
+            except (OSError, RuntimeError, ValueError, TypeError):
+                return name, None
+        robust = False
+        if self.playback:
+            try:
+                pcm, robust = await asyncio.to_thread(self.voice.reference.residual, pcm)
+            except (ValueError, ArithmeticError, RuntimeError):
+                pass  # Keep raw near-end input. Never fall back to muting the mic.
+        jobs = [asyncio.create_task(detect("natural", self.natural)),
+                asyncio.create_task(detect("spectral", self.guard.detect))]
+        if robust:
+            jobs.append(asyncio.create_task(detect("residual", lambda x: self.guard.detect(x, True))))
+        mute = False
+        try:
+            for task in asyncio.as_completed(jobs):
+                name, cue = await task
+                if cue == "stop":
+                    return await self.signal(cue, name)
+                mute |= cue == "silence"
+            if mute:
+                return await self.signal("silence", "mute")
+            return None, self.brake
+        finally:
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+
+    async def signal(self, cue, name):
+        if cue == "stop":
+            self.stop(name)
+        if self.playback and self.voice.task is self.playback and self.voice.playing:
+            await self.voice.interrupt()
+        return cue, self.brake

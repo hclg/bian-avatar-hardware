@@ -10,6 +10,8 @@ model = "/opt/bian/experimental/para"
 # Optional. Omit both settings for the unrestricted-vocabulary ASR comparison.
 wake_model = "/opt/bian/experimental/kws"
 stop_guard = true
+# Optional experimental stream and echo checks. Requires both settings above.
+# acoustic_v2 = true
 
 [tts]
 engine = "espeak-ng"

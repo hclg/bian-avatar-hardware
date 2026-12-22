@@ -51,6 +51,8 @@ class Manual(unittest.IsolatedAsyncioTestCase):
             async for frame in sock:
                 if frame.type == rt.WSMsgType.BINARY:
                     self.packets += 1
+                    if getattr(self, "on_packet", None):
+                        self.on_packet(frame.data)
                     continue
                 msg = frame.json()
                 if msg["type"] == "tts":

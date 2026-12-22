@@ -11,6 +11,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from bian_manual import BoardControl
+from bian_acoustic import Monitor, Playback
 import bian_agent
 import bian_apps
 import bian_identity as identity
@@ -218,6 +219,8 @@ class Voice:
         self.control = BoardControl(self)
         self.stops = set()
         self.scans = set()
+        self.reference = self.monitor = None
+        self.last_brake_source = None
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450))
@@ -253,6 +256,8 @@ class Voice:
         ):
             raise ValueError("unsupported client")
         self.codec = Codec(self.g.cfg.get("libopus"), params["frame_duration"])
+        if self.g.cfg.get("asr", {}).get("acoustic_v2") is True:
+            self.reference = Playback(self.g.cfg.get("libopus"), self.codec.duration)
         await self.send(
             "hello",
             manual=self.control.negotiate(data.get("manual")),
@@ -400,6 +405,10 @@ class Voice:
             self.task.cancel()
         self.segment.clear()
         self.barge.clear()
+        if self.monitor:
+            if self.monitor.job is not asyncio.current_task():
+                self.monitor.job.cancel()
+            self.monitor = None
         if self.recognition:
             self.recognition.cancel()
             self.recognition = None
@@ -412,6 +421,8 @@ class Voice:
             *(t for t in (self.task, self.discovery, *self.stops) if t), return_exceptions=True
         )
         await asyncio.gather(*self.scans, return_exceptions=True)
+        if self.reference:
+            self.reference.close()
         if self.codec:
             self.codec.close()
 
@@ -447,19 +458,40 @@ class Voice:
         job.add_done_callback(done)
         return job
 
+    def receive_audio(self, payload, segment, playback=None):
+        pcm = self.codec.decode(unframe(self.version, payload))
+        raw = pcm
+        if self.reference:
+            pcm = self.reference.clean(pcm)
+        done = segment.push(raw if playback else pcm)
+        if self.reference and segment.voice_ms:
+            if not self.monitor and len(self.scans) < 2:
+                self.monitor = Monitor(self, playback)
+                self.monitor.feed(pcm if playback else bytes(segment.audio))
+            elif self.monitor:
+                self.monitor.feed(pcm)
+        return pcm, done
+
+    def finish_playback_input(self):
+        pcm = self.barge.flush()
+        if self.monitor:
+            self.monitor.finish(pcm)
+            self.monitor = None
+        elif pcm:
+            self.scan(pcm, self.task)
+
     async def read(self):
         while not self.ws.closed and self.g.active is self:
             msg = await self.ws.receive(timeout=120)
             if not self.valid():
                 return
             if msg.type == WSMsgType.BINARY:
-                if self.playing and self.g.providers.guard:
-                    pcm = self.codec.decode(unframe(self.version, msg.data))
-                    if self.barge.push(pcm):
-                        self.scan(self.barge.flush(), self.task)
+                if (self.playing or self.barge.voice_ms) and self.g.providers.guard:
+                    _, done = self.receive_audio(msg.data, self.barge, self.task)
+                    if done:
+                        self.finish_playback_input()
                 elif self.listening and not self.playing:
-                    pcm = self.codec.decode(unframe(self.version, msg.data))
-                    done = self.segment.push(pcm)
+                    pcm, done = self.receive_audio(msg.data, self.segment)
                     model = self.g.providers.recognizer
                     if model and self.segment.voice_ms:
                         if self.recognition is None:
@@ -498,7 +530,7 @@ class Voice:
                         self.wake_until = time.monotonic() + 6
                 elif state == "stop":
                     if self.barge.voice_ms:
-                        self.scan(self.barge.flush(), self.task)
+                        self.finish_playback_input()
                     await self.finish_segment()
                     self.listening = False
                 elif state == "text" and self.g.cfg.get("text_input") is True:
@@ -510,12 +542,15 @@ class Voice:
     async def finish_segment(self):
         audio = self.segment.flush()
         recognition, self.recognition = self.recognition, None
+        monitor, self.monitor = self.monitor, None
+        if monitor:
+            monitor.finish(audio)
         if audio:
-            await self.submit(audio=audio, recognition=recognition)
+            await self.submit(audio=audio, recognition=recognition, monitor=monitor)
         elif recognition:
             recognition.cancel()
 
-    async def submit(self, audio=b"", text="", event=None, recognition=None):
+    async def submit(self, audio=b"", text="", event=None, recognition=None, monitor=None):
         if not audio and not text:
             return
         if event is not None and not direct_stop(text):
@@ -528,10 +563,10 @@ class Voice:
         def stop():
             nonlocal brake
             if brake is None:
-                brake = self.emergency()
+                brake = monitor.stop() if monitor else self.emergency()
             return brake
 
-        scan = self.scan(audio, stop=stop)
+        scan = monitor.job if monitor else self.scan(audio, stop=stop)
         self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
@@ -753,6 +788,8 @@ class Voice:
             pcm = await self.g.providers.synthesize(reply, turn)
         if not self.playing:
             self.barge.clear()
+            if self.reference:
+                self.reference.begin()
             self.playing = True
             await self.send("tts", state="start")
         await self.send("tts", state="sentence_start", text=reply)
@@ -760,6 +797,8 @@ class Voice:
             if not self.valid():
                 raise ConnectionError("registration expired")
             await self.ws.send_bytes(frame(self.version, packet))
+            if self.reference:
+                self.reference.sent(packet)
             if turn.first_audio_ms is None:
                 turn.first_audio_ms = turn.elapsed()
             await asyncio.sleep(self.codec.duration / 1000)

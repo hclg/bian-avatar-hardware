@@ -101,9 +101,9 @@ class Providers:
                 raise ValueError("read-only speech requires local TTS and enforce mode")
             self.recognizer = Paraformer(asr)
             if asr.get("stop_guard"):
-                self.guard = Guard(cfg["tts"])
+                self.guard = Guard(cfg["tts"], enhanced=self.recognizer.online is not None)
         else:
-            if "stop_guard" in asr or "wake_model" in asr:
+            if "stop_guard" in asr or "wake_model" in asr or "acoustic_v2" in asr:
                 raise ValueError("acoustic cues require read-only local ASR")
             self.recognizer = Vosk(asr) if asr.get("engine") == "vosk" else None
         self.timeout = float(cfg.get("timeout", 10))

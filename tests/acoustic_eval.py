@@ -1,5 +1,6 @@
 """Anonymous local quality report over fixed synthetic inputs. No recording or upload."""
 import asyncio
+from collections import Counter
 import hashlib
 import json
 import math
@@ -132,6 +133,7 @@ def report(rows):
         out[key] = sum(int(r[key]) for r in rows)
     for key in ("asr_ms", "first_ms", "stop_ms"):
         out[key] = distribution(r[key] for r in rows if key in r)
+    out["paths"] = dict(Counter(r["path"] for r in rows if r["stops"]))
     return out
 
 
@@ -167,6 +169,7 @@ async def evaluate(args):
                         if i:
                             await ws.close()
                         ws = await connect(client, gateway)
+                    gateway.active.last_brake_source = None
                     async with asyncio.timeout(25):
                         if source:
                             t = time.process_time()
@@ -184,6 +187,7 @@ async def evaluate(args):
                         digest.update(bytes.fromhex(audio[k]))
                     if row["effects"] or row["stops"] > 1:
                         raise RuntimeError("unexpected effect or duplicate brake")
+                    row["path"] = gateway.active.last_brake_source or "legacy"
                     row.update(expected_stop=phrase.goal == "brake", quiet=phrase.goal in ("ignore", "silence"))
                     # Only fixed synthetic IDs and outcome classes leave this process.
                     failed = [k for k in ("exact", "raw_address_ok", "ok", "effective") if not row[k]]
