@@ -30,6 +30,12 @@ def exercise(args, temp):
         if result.returncode != expected:
             raise RuntimeError(f"unexpected exit {result.returncode} for {command[0]}")
 
+    def gateway_files(folder):
+        for name in ("docs/BOUNDED.md", "rover/UPSTREAM.md", "tests/proxy_offline.py",
+                     "runtime/ops/Caddyfile", "server/bian_identity.py"):
+            if (folder/name).read_bytes() != (ROOT/name).read_bytes():
+                raise ValueError("incomplete gateway media")
+
     def suite(pattern):
         run("-W", "error", "-m", "unittest", "discover", "-s", "tests", "-p", pattern)
 
@@ -59,6 +65,8 @@ def exercise(args, temp):
                 "--wheels", args.targets/target, *options)
             digest = hashlib.sha256((media/"manifest.json").read_bytes()).hexdigest()
             run(*kit,"verify",media,"--digest",digest)
+            if role == "gateway":
+                gateway_files(media)
             print("PASS: offline CPython 3.12 dependency resolution and package integrity", target, role)
         # The lock includes both operating systems. A renamed Windows
         # extension retains its whitelisted digest but must fail on Linux.
@@ -128,6 +136,14 @@ def exercise(args, temp):
                 or summary["unknown"]!=1 or summary["physical_stop_verified"]):
             raise ValueError("inconsistent kit diagnostics")
         if role=="gateway":
+            gateway_files(install)
+            if args.caddy:
+                subprocess.run([python, "-I", "-B", "tests/proxy_offline.py",
+                                "--caddy", args.caddy.resolve(strict=True), "--opus", args.opus.resolve()],
+                               cwd=install, env=env, check=True, timeout=35)
+                print("PASS: packaged Caddy HTTPS discovery, WSS, credentials and private paths")
+            else:
+                print("PENDING: provide --caddy for the isolated reverse proxy checks")
             missing = subprocess.run([python, "-B", "tests/recovery_eval.py", "--inventory"],
                                      cwd=install, env=env, text=True, capture_output=True,
                                      check=True, timeout=8)
@@ -243,6 +259,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for name in ("wheels", "feed", "opus"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--caddy", type=Path, help="verified test binary, requires OpenSSL with -addext")
     parser.add_argument("--speech-wheels", type=Path)
     parser.add_argument("--targets",type=Path,help="offline linux, windows and speech wheel directories")
     options = parser.parse_args()
