@@ -109,6 +109,37 @@ class Bundle(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bian_kit.verify(d, "bogus")
 
+    def test_same_manifest_must_bind_the_approved_asset_digest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            kit = Path(temp)
+            path = kit / "assets" / "opus"
+            path.parent.mkdir()
+            path.write_bytes(b"approved")
+            approved = {"opus": {"sha256": bian_kit.digest(path)}}
+            record = kit / "manifest.json"
+            for data, assets in ((b"approved", approved), (b"different", approved), (b"extra", {})):
+                path.write_bytes(data)
+                record.write_text(json.dumps(dict(files=bian_kit.index(kit), assets=assets)))
+                if data == b"approved":
+                    bian_kit.verify(kit, bian_kit.digest(record))
+                else:
+                    with self.subTest(data=data), self.assertRaisesRegex(ValueError, "asset"):
+                        bian_kit.verify(kit, bian_kit.digest(record))
+
+    def test_offline_rejects_nested_wheel_directory_before_copy(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            wheels = root / "wheelhouse"
+            (wheels / "unrelated").mkdir(parents=True)
+            (wheels / "unrelated" / "note").write_text("not a wheel")
+            args = SimpleNamespace(folder=root/"kit",offline=True,wheels=wheels,nuget=None,
+                                   role="gateway",assets=None,full=False,target="host")
+            with patch.object(bian_kit.shutil, "copytree", side_effect=AssertionError("unexpected recursion")):
+                with self.assertRaisesRegex(ValueError, "unlocked wheel"):
+                    bian_kit.build(args)
+            self.assertFalse(args.folder.exists())
+
     def test_optional_speech_rejects_partial_or_unknown_dependencies(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "wheels"

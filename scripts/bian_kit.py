@@ -49,6 +49,14 @@ def index(root):
     return files
 
 
+def check_inventory(files, assets):
+    # The digest of the media and the approved material must describe the
+    # same bytes, including when a source changes while the kit is copied.
+    staged = {path: sha for path, sha in files.items() if path.startswith("assets/")}
+    if staged != {"assets/" + name: entry["sha256"] for name, entry in assets.items()}:
+        raise ValueError("staged asset differs from approved inventory")
+
+
 def verify(folder, expected):
     path = folder / "manifest.json"
     if path.is_symlink() or digest(path) != expected:
@@ -56,6 +64,7 @@ def verify(folder, expected):
     record = json.loads(path.read_text("utf8"))
     if index(folder) != record["files"]:
         raise ValueError("missing, changed or unexpected file")
+    check_inventory(record["files"], record.get("assets", {}))
     return record
 
 
@@ -341,14 +350,20 @@ def _build(args, out):
         ]
         if args.nuget:
             check_nuget(args.nuget)
-            shutil.copytree(args.nuget, out / "nuget")
+            (out / "nuget").mkdir()
+            for name in NUGET:
+                shutil.copyfile(args.nuget / name, out / "nuget" / name)
+            check_nuget(out / "nuget")
     for name in files:
         if (ROOT / name).is_symlink():
             raise ValueError("source link")
         (out / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, out / name)
     if args.wheels:
-        shutil.copytree(args.wheels, out / "wheels", symlinks=True)
+        inventory = wheel_inventory(args.wheels, ROOT / "runtime/requirements.lock", TARGETS[args.target])
+        (out / "wheels").mkdir()
+        for name in inventory:
+            shutil.copyfile(args.wheels / name, out / "wheels" / name)
     else:
         wheels(out / "wheels", args.target)
     licenses = wheel_inventory(out / "wheels", ROOT / "runtime/requirements.lock", TARGETS[args.target])
@@ -357,6 +372,8 @@ def _build(args, out):
         if role != "gateway" or args.target not in ("linux", "host"):
             raise ValueError("speech wheels require Linux or host gateway media")
         licenses.update(stage_speech(args.speech_wheels, out, args.target))
+    files = index(out)
+    check_inventory(files, assets)
     manifest = out / "manifest.json"
     manifest.write_text(
         json.dumps(
@@ -368,7 +385,7 @@ def _build(args, out):
                 nuget={
                     k: "see embedded LICENSE and notices" for k in NUGET if (out / "nuget" / k).exists()
                 },
-                files=index(out),
+                files=files,
             ),
             ensure_ascii=False,
             sort_keys=True,
