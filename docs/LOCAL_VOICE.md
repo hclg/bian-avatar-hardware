@@ -32,7 +32,7 @@ python scripts/bian_kit.py verify "$OUT" --digest "$MANIFEST_SHA"
 python scripts/bian_kit.py voice "$OUT" "$NEW_STOCK" --digest "$MANIFEST_SHA"
 ```
 
-需要可选推理时在最后一行加 --inference。使用未安装的已核验介质。导入只处理文件，不执行导入物。把输出的 voice_digest 独立保管。网关 TOML 顶层设 voice_stock 为新目录绝对路径和 voice_digest 为可信摘要，移除手写 asr、tts、libopus 和 fallback。离线模式不要配置云服务。启动与 --check 均重新校验完整树、架构、执行权限、发音数据、模型及库，之后才加载 Vosk 与 Opus。推理程序可先执行 `python scripts/local_llm.py "$NEW_STOCK/bin/llama-server" "$NEW_STOCK/model.gguf" --check --voice-digest "$VOICE_DIGEST"`。在获准的目标环境另验本机动态依赖、字典和合成 WAV，--check 不执行 TTS 或推理。任一缺件、变更或错误架构应拒绝启动，从受信任介质导入另一新目录，核对摘要后再切换。保留原目录可回退。测试使用合成 ELF 头及 ZIP，不代表目标平台运行或权重效果。
+需要可选推理时在最后一行加 --inference。使用未安装的已核验介质。导入只处理文件，不执行导入物。把输出的 voice_digest 独立保管。网关 TOML 顶层设 voice_stock 为新目录绝对路径和 voice_digest 为可信摘要，移除手写 asr、tts、libopus 和 fallback。离线模式不要配置云服务。启动与 --check 均重新校验完整树、架构、执行权限、发音数据、模型及库，之后才加载 Vosk 与 Opus。推理程序可先执行 `python scripts/local_llm.py "$NEW_STOCK/bin/llama-server" "$NEW_STOCK/model.gguf" --check --voice-digest "$VOICE_DIGEST"`。在获准的目标环境另验本机动态依赖、字典和合成 WAV，上述标准 Vosk 包的 --check 不合成语音，不向外部服务推理。顶层可选 stock_process_isolation = true。手配识别器可选 [asr] 下的 process_isolation = true。[受管进程](RECOVERY.md)在 --check 时实际加载再退出，另配 Paraformer 的 stop_guard 会调用本机合成器建模板。任一缺件、变更或错误架构应拒绝启动，从受信任介质导入另一新目录，核对摘要后再切换。保留原目录可回退。测试使用合成 ELF 头及 ZIP，不代表目标平台运行或权重效果。
 
 ## 既有手工配置与兼容路径
 
