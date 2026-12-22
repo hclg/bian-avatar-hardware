@@ -99,7 +99,7 @@ async def trial(root, provider, constrained):
     return result
 
 
-async def evaluate(binary, model, binary_sha, constrained, conditions=False, held=False):
+async def evaluate(binary, model, binary_sha, constrained, conditions=False, held=False, numbers=False):
     if not binary.is_absolute() or binary.is_symlink() or not binary.is_file() or binary_sha != digest(binary):
         raise ValueError("unapproved local executable")
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
@@ -123,9 +123,9 @@ async def evaluate(binary, model, binary_sha, constrained, conditions=False, hel
         try:
             await ready(proc, cfg, secret)
             cold = round(1000*(time.monotonic()-start))
-            if conditions or held:
+            if conditions or held or numbers:
                 from condition_eval import trial as condition_trial
-                result = await condition_trial(root, cfg, held)
+                result = await condition_trial(root, cfg, held, numbers)
             else:
                 result = await trial(root, cfg, constrained)
             if proc.poll() is not None:
@@ -147,12 +147,13 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--binary-sha", required=True)
     parser.add_argument("--constrained", action="store_true")
-    parser.add_argument("--conditions", action="store_true")
-    parser.add_argument("--held", action="store_true")
+    special = parser.add_mutually_exclusive_group()
+    for flag in ("--conditions", "--held", "--numbers"):
+        special.add_argument(flag, action="store_true")
     args = parser.parse_args()
     report = asyncio.run(evaluate(**vars(args)))
     print(json.dumps(report))
-    if args.conditions or args.held:
+    if args.conditions or args.held or args.numbers:
         if report["passed"] != len(report["rows"]):
             raise SystemExit("conditional plan quality check failed")
     elif not report["answer"] or not report["greeting"] or report["semantic"] != 3:

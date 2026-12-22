@@ -34,6 +34,8 @@ class Plan(unittest.IsolatedAsyncioTestCase):
 
     async def offer(self, goal="若电量低于47就检查颜色", source="电量", field="颜色", ok=True):
         result = dict(source=source, field=field)
+        if source in ("电量", "音量"):
+            result = dict(condition=source+"低于47", field=field)
         raw = json.dumps(dict(choices=[dict(message=dict(content=json.dumps(result)))]))
         with patch("bian_plan.request", return_value=raw):
             reply = await self.hub.desktop("规划"+goal)
@@ -57,6 +59,14 @@ class Plan(unittest.IsolatedAsyncioTestCase):
             state.pop("sampled_at")
         if fault == "missing":
             state.pop("battery")
+        if fault == "unsupported":
+            state["battery"]["supported"] = False
+        if fault == "absent":
+            state["has_battery"] = False
+        if fault == "voltage":
+            state["battery"]["unit"] = "mV"
+        if fault == "percent":
+            state["battery"]["percentage"] = level+1
         if fault == "conflict":
             result["structuredContent"] = dict(state, battery=dict(level=88))
         if fault == "duplicate":
@@ -83,7 +93,7 @@ class Plan(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_cancel_conflict_do_not_run_or_resume(self):
         await self.start()
-        for fault in ("no_stamp", "ambiguous_time", "stale", "missing", "conflict", "duplicate", "cancel", "timeout", None):
+        for fault in ("unsupported", "absent", "voltage", "percent", "no_stamp", "ambiguous_time", "stale", "missing", "conflict", "duplicate", "cancel", "timeout", None):
             reply, state = await self.sensor(21 if fault else True, fault)
             self.assertEqual(state, "cancelled" if fault == "cancel" else "failed", reply)
             self.assertNotIn("核对记录", await self.hub.desktop("继续任务"))
@@ -203,6 +213,36 @@ class Plan(unittest.IsolatedAsyncioTestCase):
             record('{"id":"x","probe_result":{"value":76,"value":2}}')
         with self.assertRaises(ValueError):
             record('{"payload":{"result":{},"result":{}}}')
+
+    def test_span_binding_units_and_negation(self):
+        literal = "音量不低于百分之二十一"
+        goal = "若"+literal+"就检查称呼"
+        result = cond.parse(goal)
+        self.assertEqual(result, ("volume",">=21",True,"称呼"))
+        self.assertIn("音量不低于21%", bian_plan.describe(cond.steps(result)))
+        for change in ("音量低于百分之二十一", "音量不低于百分之二十", "音量不低于二十一",
+                       "音量不低于21%", "电量不低于百分之二十一", "unknown"):
+            with self.assertRaises(ValueError):
+                cond.bind(dict(condition=change,field="称呼"), result, goal)
+        data = dict(condition=literal,field="称呼")
+        self.assertEqual(cond.bind(data,result,goal),cond.steps(result))
+        for forged in (dict(data,value=0), dict(data,field="音乐"), dict(data,source="音量")):
+            with self.assertRaises(ValueError):
+                cond.bind(forged,result,goal)
+        for level in ("01", "0.5", "二十十", "101%", "百分之三%", "35毫伏", "5dB", "负一"):
+            self.assertIsNone(cond.parse("如果电量不高于"+level+"则查询颜色"))
+        for text in ("如果电量不足15%就不要查饮品", "如果电量不超过15%就检查音乐并打开应用",
+                     "电量不少于15%或音量低于60%才查称呼", "若电量不是低于三十则核对称呼"):
+            self.assertIsNone(cond.parse(text))
+
+    async def test_ambiguous_numeric_never_spends_model_budget(self):
+        await self.start()
+        with patch("bian_plan.request", side_effect=AssertionError("model invoked")):
+            for goal in ("如果电量不高于百分之三十%就检查颜色", "电量太低就核对颜色",
+                         "音量小于30分贝就打开微信", "电量高于20%就不要查颜色"):
+                await self.hub.desktop("规划"+goal)
+        self.read.assert_not_called()
+        self.assertFalse(self.device.queries)
 
     def test_condition_cannot_be_dropped_or_added(self):
         unconditional = [dict(tool="remembered", arg="颜色", when="always")]

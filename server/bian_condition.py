@@ -8,27 +8,46 @@ import bian_status
 
 FIELDS = ("称呼", "颜色", "音乐", "饮品")
 SUBJECTS = {"桌面": "desktop", "固件": "firmware", "电量": "battery", "音量": "volume"}
-LIMIT = re.compile(r"(battery|volume)([<>])(100|[1-9]?[0-9])")
+LIMIT = re.compile(r"(battery|volume)([<>]=?)(100|[1-9]?[0-9])")
 MARKER = re.compile(r"如果|若|假如|否则|只有|只要|除非|才|则|低于|高于|超过|小于|大于|当.+时|通过后|失败后|成功后|就|假使|一旦|倘若|前提|前后|满足|不足|超过|不低|不高|非得|等到|时再")
-# Explicit subject, operator, threshold and a single read-only consequent. No free suffix.
+OPS = {
+    "小于":"<", "低于":"<", "不足":"<",
+    "大于":">", "高于":">", "超过":">",
+    "不高于":"<=", "不超过":"<=", "至多":"<=", "至多为":"<=", "不大于":"<=",
+    "不低于":">=", "不少于":">=", "至少":">=", "至少为":">=", "不小于":">=",
+}
+DIGITS = "零一二三四五六七八九"
+LEVELS = {str(i): str(i) for i in range(101)}
+LEVELS.update({char:str(i) for i,char in enumerate(DIGITS)})
+for tens in range(1, 10):
+    for ones in range(10):
+        text = (DIGITS[tens] if tens > 1 else "")+"十"+(DIGITS[ones] if ones else "")
+        LEVELS[text] = str(10*tens+ones)
+LEVELS["一百"] = "100"
+
+# Require a single literal predicate, an explicit check verb, and one read-only field.
+# No free suffix, implicit boolean inversion, physical units or normalized substitutions.
 WHEN = re.compile(
-    r"(?:请)?(?:检查|核对|查询)?(?:如果|若|当)?(?:最近(?:一次)?)?"
-    r"(?:(桌面|固件)构建[,，]?(?:如果|若)?(未通过|失败|成功|通过)|"
-    r"(电量|音量)(低于|高于|小于|大于|超过)(100|[1-9]?[0-9])%?)"
-    r"(?:(?:时|后)[,，]?(?:则|就|才|再)?|[,，]?(?:则|就|才|再))(?:请)?(?:检查|查|查询|核对)(?:是否)?(?:已)?(?:保存|记录|保留)?"
-    r"(?:了)?(?:我的)?(称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
+    r"(?:请)?(?P<leading>检查|核对|查询)?(?:如果|若|当|假如)?"
+    r"(?:(?:最近(?:一次)?)?(?P<build>桌面|固件)构建[,，]?(?:如果|若)?(?P<result>未通过|失败|成功|通过)|"
+    rf"(?P<span>(?P<sensor>电池电量|电量|音量)(?P<op>{'|'.join(OPS)})(?P<prefix>百分之)?"
+    rf"(?P<level>[0-9{DIGITS}十百]{{1,3}})(?P<suffix>[%％])?))"
+    r"(?:(?:时|后)[,，]?(?:则|就|才|再)?|[,，]?(?:则|就|才|再))(?:请)?"
+    r"(?P<verb>检查|查|查询|核对)?(?P<question>是否)?(?:已)?(?:保存|记录|保留)?"
+    r"(?:了)?(?:我的)?(?P<field>称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
 
 
 def parse(goal):
     m = WHEN.fullmatch(goal)
-    if not m:
+    if not m or not (m["verb"] or m["leading"] and m["question"]):
         return None
-    build, result, sensor, op, level, field = m.groups()
-    subject = SUBJECTS[build or sensor]
-    if sensor:
-        comparison = "<" if op in ("低于", "小于") else ">"
-        return subject, comparison+level, True, field
-    return subject, "", result in ("成功", "通过"), field
+    if m["sensor"]:
+        level = LEVELS.get(m["level"])
+        if level is None or m["prefix"] and m["suffix"]:
+            return None
+        subject = "volume" if m["sensor"] == "音量" else "battery"
+        return subject, OPS[m["op"]]+level, True, m["field"]
+    return SUBJECTS[m["build"]], "", m["result"] in ("成功", "通过"), m["field"]
 
 
 def steps(condition):
@@ -37,7 +56,18 @@ def steps(condition):
             dict(tool="remembered", arg=field, when="1:true" if polarity else "1:false")]
 
 
-def proposal():
+def proposal(numeric=False):
+    if numeric:
+        schema = dict(type="object", additionalProperties=False, required=["condition", "field"],
+                      properties=dict(condition=dict(type="string", maxLength=24),
+                                      field={"enum":[*FIELDS, "unknown"]}))
+        instructions = (
+            "逐字摘抄两个片段到JSON，不要计算、执行或修改原文。"
+            "condition只抄从电量、电池电量或音量开始到数值及百分号结束的条件，保留否定词。"
+            "field只抄后面要核对的一个偏好名。缺失填unknown。"
+            '例：若音量大于15%就检查饮品，输出{"condition":"音量大于15%","field":"饮品"}。')
+        return instructions, dict(type="json_object", schema=schema)
+
     # All choices remain available, including refusal. Comparisons stay bound to the original text.
     schema = dict(type="object", additionalProperties=False, required=["source", "field"],
                   properties=dict(source={"enum":[*SUBJECTS, "unknown"]},
@@ -49,7 +79,12 @@ def proposal():
     return instructions, dict(type="json_object", schema=schema)
 
 
-def bind(doc, condition):
+def bind(doc, condition, goal=""):
+    if condition[1]:
+        if (parse(goal) != condition or
+                doc != {"condition": WHEN.fullmatch(goal)["span"], "field": condition[3]}):
+            raise ValueError("unverified numeric predicate")
+        return steps(condition)
     label = next(key for key, value in SUBJECTS.items() if value == condition[0])
     if doc != {"source": label, "field": condition[3]}:
         raise ValueError("unverified subjects")

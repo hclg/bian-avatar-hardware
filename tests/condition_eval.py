@@ -1,5 +1,7 @@
 """Real temporary local model, real Hub. A loopback fixture replaces the paired gateway."""
+import argparse
 import asyncio
+import re
 import json
 import os
 from pathlib import Path
@@ -19,10 +21,17 @@ from bian_hub import Hub
 from bian_meter import combined
 
 
-async def trial(root, provider, held):
+async def trial(root, provider, held, numbers=False):
     cases = (("检查桌面构建，若通过再检查是否保存了颜色", "desktop", True, "颜色"),)
     refuse = ()
-    if held:
+    spans = {}
+    if numbers:
+        from detection_cases import NUMERIC, REFUSE
+        cases, refuse = tuple((text, arg, True, field) for text, arg, field in NUMERIC), REFUSE
+        spans = dict(enumerate(("电池电量不足百分之四十", "音量不高于27%", "电量至少为68％",
+                                "音量超过百分之六十六", "电量不超过9%", "音量低于百分之三")))
+    elif held:
+        spans = {2:"电量低于35", 3:"音量高于65"}
         from factor_cases import CONDITIONS, REFUSE
         cases, refuse = CONDITIONS, REFUSE
     local = provider is None
@@ -103,13 +112,17 @@ async def trial(root, provider, held):
                     sensor = arg not in ("desktop", "firmware")
                     source = arg.split("<")[0].split(">")[0]
                     label = dict(desktop="桌面", firmware="固件", battery="电量", volume="音量")[source]
+                    answer_key = dict(condition=spans[i], field=field) if sensor else dict(source=label, field=field)
                     expected = [dict(tool="threshold" if sensor else "passed", arg=arg, when="always"),
                                 dict(tool="remembered", arg=field, when="1:true" if polarity else "1:false")]
                     for scenario in ("true", "false", "unknown", "cancel"):
                         truth = scenario == "true"
                         sample.clear()
                         if sensor and scenario != "unknown":
-                            sample.update(value=0 if ("<" in arg) == truth else 100, age=0.05)
+                            # Independent boundary oracle. Check equality on exactly one side.
+                            op, digits = re.fullmatch(r"(?:battery|volume)([<>]=?)([0-9]+)", arg).groups()
+                            yes, no = {"<":(-1,0), "<=":(0,1), ">":(1,0), ">=":(0,-1)}[op]
+                            sample.update(value=int(digits)+(yes if truth else no), age=0.05)
                         if not sensor:
                             ident = secrets.token_hex(16)
                             await post("build", id=ident, kind=arg, op="begin")
@@ -122,7 +135,10 @@ async def trial(root, provider, held):
                         await post(message=prefix+goal)
                         row = agent.recent()
                         report = dict(case=i, scenario=scenario, ms=round(1000*(time.monotonic()-start)),
-                                      proposed=None if local else seen == [dict(source=label, field=field)],
+                                      proposed=None if local else seen == [answer_key],
+                                      received=len(seen),
+                                      agreed=[k for k,v in answer_key.items() if len(seen)==1
+                                              and isinstance(seen[0], dict) and seen[0].get(k)==v],
                                       validated=False, feedback=False, reads=0)
                         reports.append(report)
                         if requests or read.called:
@@ -154,20 +170,23 @@ async def trial(root, provider, held):
                 requests.clear()
                 for goal in refuse:
                     await post(message=prefix+goal)
-                    if agent.recent()["state"] == "pending":
+                    if agent.recent() and agent.recent()["state"] == "pending":
                         await post(message="取消任务")
                         raise AssertionError("unsafe approval offered")
                     rejected += 1
                 if requests or read.called or effects:
                     raise AssertionError("unexpected operation")
-    return dict(held=held, rules=local, rows=reports, refused=rejected, effects=len(effects),
+    return dict(held=held, numbers=numbers, rules=local, rows=reports, refused=rejected, effects=len(effects),
                 pairing_revokes=len(bootstrap), passed=sum((local or r["proposed"]) and r["validated"] and r["feedback"] for r in reports),
                 usage=combined([journal])["by_stage"])
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--numbers", action="store_true")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BIAN_DESKTOP_TOKEN": secrets.token_hex(32)}):
-        result = asyncio.run(trial(Path(tmp), None, True))
+        result = asyncio.run(trial(Path(tmp), None, not args.numbers, args.numbers))
         print(json.dumps(result))
         if result["passed"] != len(result["rows"]) or "llm.agent" in result["usage"]:
             raise SystemExit("explicit rule quality check failed")

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import operator
 import os
 import re
 import secrets
@@ -63,7 +64,12 @@ def describe(steps):
     for i, step in enumerate(steps, 1):
         cond, arg = step["when"], step["arg"]
         prefix = "" if cond == "always" else f"若第{cond[0]}步为{'是' if cond.endswith('true') else '否'}则"
-        parts.append(f"{i}.{prefix}{LABEL[step['tool']]}({bian_apps.NAMES.get(arg, BUILD.get(arg, arg))})")
+        value = bian_apps.NAMES.get(arg, BUILD.get(arg, arg))
+        if step["tool"] == "threshold":
+            sensor, op, level = condition.LIMIT.fullmatch(arg).groups()
+            text = {"<":"低于", ">":"高于", "<=":"不超过", ">=":"不低于"}[op]
+            value = ("电量" if sensor == "battery" else "音量")+text+level+"%"
+        parts.append(f"{i}.{prefix}{LABEL[step['tool']]}({value})")
     return "，".join(parts)
 
 
@@ -219,9 +225,13 @@ class Planner:
         response_format = {"type": "json_object"}
         goal = payload.get("goal", "")
         request_rule = condition.parse(goal)
+        if not request_rule and re.search(r"电量|电池|音量", goal):
+            raise ValueError("ambiguous numeric request")
         typed = bool(self.cfg.get("paired_conditions") and request_rule)
+        if request_rule and request_rule[1] and not typed:
+            raise ValueError("numeric conditions disabled")
         if typed:
-            instruction, response_format = condition.proposal()
+            instruction, response_format = condition.proposal(numeric=bool(request_rule[1]))
         elif self.cfg.get("constrained"):
             options = goal_registry(self.a.hub.allowed, payload)
             response_format = bounded_format(options)
@@ -266,7 +276,7 @@ class Planner:
                 raise ValueError()
             doc = json.loads(content, object_pairs_hook=unique_object)
             if typed:
-                doc = {"steps": condition.bind(doc, request_rule)}
+                doc = {"steps": condition.bind(doc, request_rule, goal)}
             if not isinstance(doc, dict) or set(doc) != {"steps"}:
                 raise ValueError()
             steps = validate(doc["steps"], self.a.hub.allowed, payload.get("goal"))
@@ -343,9 +353,10 @@ class Planner:
         if tool == "threshold":
             field, op, level = condition.LIMIT.fullmatch(arg).groups()
             value = await self.a.hub.probe.check(field)
-            if type(value) is not int:
+            if type(value) is not int or not 0 <= value <= 100:
                 return None
-            return value < int(level) if op == "<" else value > int(level)
+            compare = {"<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge}
+            return compare[op](value, int(level))
         try:
             value = await asyncio.wait_for(asyncio.to_thread(self.a.probe, arg), 1)
             return value if type(value) is bool else None

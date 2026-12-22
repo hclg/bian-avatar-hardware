@@ -69,6 +69,8 @@ def _fresh(data, voice, now):
                           ("session_id", voice.session)):
         if key in data and data[key] != expected:
             raise ValueError("wrong peer")
+    if any(data.get(k, True) is not True for k in ("available", "supported", "valid")):
+        raise ValueError("unavailable reading")
     # The S3 synchronous tool reads on demand. Never use cached replies.
     for key in ("sampled_at", "observed_at", "timestamp"):
         if key in data and (type(data[key]) not in (int, float) or not 0 <= now-data[key] <= MAX_AGE):
@@ -101,6 +103,18 @@ def readings(result, voice):
         value = data[group][key]
         if type(value) is not int or not 0 <= value <= 100:
             raise ValueError("invalid level")
+        # The tool reports normalized 0..100 levels. Never interpret a voltage,
+        # dB, charging flag, or an explicitly unsupported placeholder as one.
+        section = data[group]
+        for flag in (group+"_supported", group+"_available", "has_"+group):
+            if data.get(flag, True) is not True:
+                raise ValueError("unsupported sensor")
+        for name in ("unit", key+"_unit"):
+            if name in section and section[name] not in ("%", "percent", "％"):
+                raise ValueError("unexpected sensor unit")
+        for name in ("percent", "percentage"):
+            if name in section and (type(section[name]) is not int or section[name] != value):
+                raise ValueError("conflicting percentage")
         values[key] = value
     battery = data.get("battery", {})
     if (any(type(battery.get(k, False)) is not bool for k in ("charging", "discharging"))
