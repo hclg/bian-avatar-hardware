@@ -28,6 +28,28 @@ class Accounts(unittest.IsolatedAsyncioTestCase):
                            prices=self.rates, journal=str(self.log))
         self.cloud = dict(cloud=True, model="count", url="https://counter.invalid/v1")
 
+    def test_zero_rate_zero_usage_and_local_are_separate_from_unpriced(self):
+        self.assertIsNone(summarize([])["recorded_cost"])
+        for prices, usage, expected in (({}, 0, None), ({}, 3, None),
+                                        (dict(input=0, cached=0, output=0), 3, 0),
+                                        (self.rates, 0, 0)):
+            with self.subTest(prices=prices, usage=usage):
+                t = Meter(self.log, prices, role="hub").turn()
+                t.tokens(t.attempt("llm"), dict(prompt_tokens=usage, completion_tokens=usage,
+                                              prompt_tokens_details={"cached_tokens":0}))
+                t.finish("replied")
+                stats = summarize([self.log.read_text().splitlines()[-1]])
+                self.assertEqual(stats["recorded_cost"], expected)
+                self.assertEqual(stats["costs_and_counts"].get("unpriced_attempts", 0),
+                                 int(expected is None))
+        local = Meter(self.log, role="hub").turn()
+        local.record(local.attempt("tool", "local"), "local", calls=1)
+        local.finish("verified")
+        stats = summarize([self.log.read_text().splitlines()[-1]])
+        self.assertEqual(stats["recorded_cost"], 0)
+        self.assertEqual(stats["budget"]["logged"], 0)
+        self.assertEqual(stats["by_stage"]["tool.local"]["local"], 1)
+
     def test_inconsistent_usage_is_not_a_price(self):
         for usage in (dict(prompt_tokens=6, completion_tokens=4, total_tokens=11),
                       dict(prompt_tokens=6, completion_tokens=4, prompt_tokens_details={"cached_tokens":7})):
@@ -281,9 +303,17 @@ class Accounts(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(s["cost_per_verified"])
 
     async def test_cli_offline_export_with_independent_days_and_missing_file(self):
-        async def cli(*args, success=True):
+        import os
+
+        async def cli(*args, role="gateway", success=True):
+            # The delivery suite supplies its two isolated installs, as for SplitRuntime.
+            kit = os.getenv("BIAN_TEST_" + role.upper() + "_PACKAGE")
+            entry, python = Path(bian_meter.__file__), Path(sys.executable)
+            if kit:
+                entry = Path(kit) / "server/bian_meter.py"
+                python = Path(kit) / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", "-B", bian_meter.__file__, *args,
+                python, "-I", "-B", entry, *args,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             out, err = await proc.communicate()
             if not success:
@@ -302,7 +332,7 @@ class Accounts(unittest.IsolatedAsyncioTestCase):
             t = Meter(path,self.rates,role=role).turn()
             t.tokens(t.attempt("llm",budget=ticket), dict(prompt_tokens=10,completion_tokens=2))
             t.finish("verified")
-            data = await cli("--snapshot", db)
+            data = await cli("--snapshot", db, role=role)
             self.assertEqual(data["days"], {day:1})
             self.assertEqual(set(data), {"ledger","days"})
             snap.write_text(json.dumps(data))
@@ -311,6 +341,7 @@ class Accounts(unittest.IsolatedAsyncioTestCase):
         result = await cli(*files,*snapshots)
         self.assertEqual(result["budget"]["matched"],2)
         self.assertEqual(result["budget"]["ledgers"],2)
+        self.assertEqual(await cli(*files,*snapshots,role="hub"), result)
         self.assertAlmostEqual(result["recorded_cost"], .000056)
         self.assertNotIn(ticket["ledger"], json.dumps(result))
         self.assertNotIn("request_id", json.dumps(result))

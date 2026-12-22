@@ -324,7 +324,14 @@ class Scenario(Loop):
         self.check(not totals.get("llm_attempts") and not totals.get("fallbacks"), "no_model")
         self.check(not totals.get("invalid_lines") and not self.device.queries, "no_actions")
         self.check(not attempts or stats["cost_per_verified"] is None, "no_false_price")
+        # Only this isolated fixture can corroborate client send traces with server receipts.
+        wire = {k:stage.get(k, 0) for k in ("not_sent", "sending", "response", "complete")}
+        require(sum(wire.values()) == attempts and wire["not_sent"] == attempts-len(ops),
+                "mirror transport observations")
+        require(not stats["budget"]["logged"] and not stats["budget"]["unlinked"]
+                and stats["recorded_cost"] == (None if attempts else 0), "mirror budget boundary")
         return dict(checks=self.passed, passed=self.passed, approvals_ms=distribution(self.waits),
+                    wire=wire, cloud_credits=stats["budget"]["logged"], recorded_cost=stats["recorded_cost"],
                     attempts=attempts, received=len(ops), retain=ops.count("retain"),
                     recall=ops.count("recall"), delete=ops.count("delete"),
                     unexpected_resends=len(ops)-len(pattern), model_attempts=totals.get("llm_attempts", 0),

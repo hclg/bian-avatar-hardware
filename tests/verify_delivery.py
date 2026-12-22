@@ -181,7 +181,9 @@ def exercise(args, temp):
                     or sum(row["received"] for row in rows.values()) != 30
                     or any(row["checks"] != row["passed"] or row["unexpected_resends"]
                            or row["model_attempts"] or row["attempts"] != row["unpriced"]
-                           or row["service_cost"] is not None for row in rows.values())):
+                           or row["cloud_credits"] or row["service_cost"] is not None
+                           or row["recorded_cost"] != (None if row["attempts"] else 0)
+                           for row in rows.values())):
                 raise ValueError("incomplete isolated memory checks")
             print("PASS: SQLite profiles and 11 optional mirror controls without SDK or external endpoints")
             snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
@@ -230,6 +232,9 @@ def exercise(args, temp):
                 raise ValueError("incomplete packaged multi-decoder recovery")
             print("PASS: isolated gateway process failure checks and 77 multi-decoder scenarios")
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
+    run("-W", "error", "-m", "unittest", "discover", "-s", "tests", "-p",
+        "test_bian_accounting.py", "-k", "test_cli_offline_export_with_independent_days_and_missing_file")
+    print("PASS: each host kit exports its own counters and reconciles both roles")
     suite("test_bian_process.py")
     print("PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations")
 

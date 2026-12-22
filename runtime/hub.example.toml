@@ -12,6 +12,10 @@ agent = false
 apps = []
 # bridge_url = "wss://gateway.invalid/bian/hub"
 # journal = "data/desktop-usage.jsonl"
+# 门限按本端每个 UTC 日的外部请求次数，示例保持关闭。与网关分配不同额度、路径和日志。
+# cloud_calls_per_day = 0
+# budget_database = "data/hub-budget.sqlite"
+# 单价与离线核对见 docs/BIAN_RUNTIME.md。缺单价时金额未知。
 # manual_sim = false
 # [planner]
 # url = "http://127.0.0.1:8080/v1"
