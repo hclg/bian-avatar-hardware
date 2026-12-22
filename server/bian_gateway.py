@@ -11,6 +11,7 @@ import uuid
 from urllib.parse import urlsplit
 
 from bian_manual import BoardControl
+from bian_phase import Timeline, origin
 from bian_acoustic import Monitor, Playback
 import bian_agent
 import bian_apps
@@ -33,6 +34,8 @@ def status_question(text):
 class Gateway:
     def __init__(self, config):
         self.cfg = config
+        if type(config.get("voice_timing",False)) is not bool:
+            raise ValueError("voice_timing must be boolean")
         self.registry = config.get("registry")
         if "registry" in config and not self.registry:
             raise ValueError("missing device registry")
@@ -233,6 +236,7 @@ class Voice:
     def __init__(self, gateway, ws, version):
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
+        self.trace = Timeline() if gateway.cfg.get("voice_timing") is True else None
         self.uplink = "unknown"
         self.rx_frames = self.decoded_frames = self.playback_frames = 0
         self.segments = self.brake_requests = self.brake_acks = 0
@@ -246,6 +250,7 @@ class Voice:
         self.pending_keyword = None
         self.capture_id = 0
         self.cut = None
+        self.retired = set()
         self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450),
@@ -269,6 +274,8 @@ class Voice:
         )
 
     async def send(self, kind, **fields):
+        if asyncio.current_task() in self.retired:
+            raise asyncio.CancelledError()
         if not self.valid():
             raise ConnectionError("registration expired")
         await self.ws.send_json(dict(type=kind, session_id=self.session, **fields))
@@ -358,16 +365,21 @@ class Voice:
 
     def uplink_summary(self):
         # Volatile counters for this connection only. An ACK is never a physical observation.
-        return dict(uplink=self.uplink, voice_stop_protection=False, received=self.rx_frames,
+        info = dict(uplink=self.uplink, voice_stop_protection=False, received=self.rx_frames,
                     button="advertised" if self.uplink == "button-half-v1" else "unknown",
                     playback_uplink="unavailable" if self.uplink == "button-half-v1" else "unknown",
                     battery="unknown",
                     playback=self.playback_frames, decoded=self.decoded_frames,
                     skipped=self.rx_frames-self.decoded_frames, segments=self.segments,
                     voice_brakes=self.brake_requests, board_acks=self.brake_acks)
+        if self.trace:
+            info["timing"] = self.trace.report()
+        return info
 
     def emergency(self):
         self.brake_requests += 1
+        if self.trace:
+            self.trace.add("stop_request", self.rx_frames)
         # A following abort/listen can cancel narration, never the brake itself.
         self.control.invalidate()
         self.read_until = 0
@@ -478,10 +490,12 @@ class Voice:
         if self.cut:
             self.cut.cancel()
             await asyncio.gather(self.cut,return_exceptions=True)
+        for job in self.retired:
+            job.cancel()
         if self.discovery:
             self.discovery.cancel()
         await asyncio.gather(
-            *(t for t in (self.task, self.discovery, *self.stops) if t), return_exceptions=True
+            *(t for t in (self.task, self.discovery, *self.stops, *self.retired) if t), return_exceptions=True
         )
         await asyncio.gather(*self.scans, return_exceptions=True)
         if self.reference:
@@ -489,15 +503,36 @@ class Voice:
         if self.codec:
             self.codec.close()
 
+    def release(self,task):
+        self.retired.discard(task)
+        if not task.cancelled():
+            task.exception()
+
+    async def cut_playback(self):
+        await self.send("tts",state="stop")
+        if self.trace:
+            self.trace.add("cut_sent",self.rx_frames)
+
     async def interrupt(self, *, playback_only=False, defer=False):
         self.cancel(playback_only=playback_only)
-        if self.task:
+        if self.task and defer and not self.task.done():
+            # Provider cleanup can block. Never await it on the WS ACK reader.
+            # Repeated cancellation must not leave an unbounded tail.
+            if len(self.retired)>=2:
+                for job in self.retired:
+                    job.cancel()
+            self.retired.add(self.task)
+            self.task.add_done_callback(self.release)
+            self.task = None
+        elif self.task:
             await asyncio.gather(self.task, return_exceptions=True)
         if self.playing:
             self.playing = False
+            if self.trace:
+                self.trace.add("cancel_playback",self.rx_frames)
             # Keep the sole ACK reader free even when the peer stops reading
             # playback. Serialize the next narration behind this control frame.
-            self.cut = asyncio.create_task(self.send("tts", state="stop"))
+            self.cut = asyncio.create_task(self.cut_playback())
             self.cut.add_done_callback(lambda task: None if task.cancelled() else task.exception())
         if self.cut and not defer:
             await asyncio.shield(self.cut)
@@ -530,12 +565,18 @@ class Voice:
     def receive_audio(self, payload, segment, playback=None):
         pcm = self.codec.decode(unframe(self.version, payload))
         self.decoded_frames += 1
+        if self.trace:
+            self.trace.add("decoded", self.rx_frames,segment.first_voiced_frame)
         raw = pcm
         # After playback a ring of the previous answer is not an aligned mic reference.
         # Treat a fresh listening turn as near speech, with no speculative subtraction.
         if self.reference and playback:
             pcm = self.reference.clean(pcm)
         done = segment.push(raw if playback else pcm)
+        if segment.voice_ms and not segment.first_voiced_frame:
+            segment.first_voiced_frame = self.rx_frames
+            if self.trace:
+                self.trace.add("overlap" if playback else "onset",self.rx_frames,self.rx_frames)
         # Only the first segment of an explicitly opened listen window is
         # eligible. Never detach a suffix after a long quote or during playback.
         if self.keyword_start and not playback:
@@ -552,9 +593,13 @@ class Voice:
                 self.monitor.feed(pcm if playback else bytes(segment.audio))
             elif self.monitor:
                 self.monitor.feed(pcm if self.monitor.size or playback else bytes(segment.audio))
+        if self.monitor and segment.first_voiced_frame:
+            self.monitor.first = segment.first_voiced_frame
         return pcm, done
 
     def finish_playback_input(self):
+        if self.trace and self.barge.voice_ms:
+            self.trace.add("edge",self.rx_frames,self.barge.first_voiced_frame)
         pcm = self.barge.flush()
         if self.monitor:
             self.monitor.finish(pcm)
@@ -569,6 +614,8 @@ class Voice:
                 return
             if msg.type == WSMsgType.BINARY:
                 self.rx_frames += 1
+                if self.trace:
+                    self.trace.add("rx",self.rx_frames,0)
                 if self.playing:
                     self.playback_frames += 1
                 if (self.playing or self.barge.voice_ms) and self.g.providers.guard:
@@ -613,6 +660,8 @@ class Voice:
                 # The transport may still deliver mic packets from the old
                 # capture. A new listen event is required before decoding them.
                 self.listening = self.manual = False
+                if self.trace:
+                    self.trace.add("abort",self.rx_frames,0)
                 self.capture_id += 1
                 self.retire_keyword()
                 self.read_until = self.manual_until = self.wake_until = 0
@@ -620,6 +669,8 @@ class Voice:
             elif kind == "listen":
                 state = obj["state"]
                 if state in ("start", "detect"):
+                    if self.trace:
+                        self.trace.add("listen",self.rx_frames,0)
                     self.capture_id += 1
                     self.retire_keyword()
                     await self.interrupt(defer=True)
@@ -641,6 +692,9 @@ class Voice:
                     await self.submit(text=text, event=obj.get("event_id"))
 
     async def finish_segment(self):
+        first = self.segment.first_voiced_frame
+        if self.trace and first:
+            self.trace.add("edge",self.rx_frames,first)
         weak = self.segment.weak
         audio = self.segment.flush()
         recognition, self.recognition = self.recognition, None
@@ -654,7 +708,11 @@ class Voice:
             monitor.finish(audio)
         if audio:
             self.segments += 1
-            await self.submit(audio=audio, recognition=recognition, monitor=monitor)
+            token = origin.set(first)
+            try:
+                await self.submit(audio=audio, recognition=recognition, monitor=monitor)
+            finally:
+                origin.reset(token)
         elif recognition:
             recognition.cancel()
 
@@ -675,6 +733,12 @@ class Voice:
             return brake
 
         scan = monitor.job if monitor else self.scan(audio, stop=stop)
+        if len(self.retired)>=2:
+            # Bound stalled provider cleanup. Only the independent stop lanes
+            # and already-issued brake may continue. Never queue another action.
+            if recognition:
+                recognition.cancel()
+            return
         self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
@@ -688,13 +752,19 @@ class Voice:
                 key = turn.attempt("asr", "local")
                 try:
                     async with asyncio.timeout(self.g.providers.timeout):
+                        if self.trace:
+                            self.trace.add("normal_start",self.rx_frames)
                         text = await recognition.finish()
+                        if self.trace:
+                            self.trace.add("normal_done",self.rx_frames)
                 finally:
                     turn.record(key, "local", seconds=len(audio) / 32000)
                 if len(text) > 500:
                     raise ValueError()
             elif audio:
                 text, evidence = await self.g.providers.transcribe(audio, turn)
+            if asyncio.current_task() in self.retired:
+                raise asyncio.CancelledError()
             if recognition and getattr(recognition, "brake", False) is True and stop:
                 brake = stop("named_brake")
                 await asyncio.shield(brake)
@@ -959,6 +1029,8 @@ class Voice:
         pcm = b""
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
+        if asyncio.current_task() in self.retired:
+            raise asyncio.CancelledError()
         if self.cut:
             await asyncio.shield(self.cut)
         if not self.playing:
@@ -966,6 +1038,8 @@ class Voice:
             if self.reference:
                 self.reference.begin()
             self.playing = True
+            if self.trace:
+                self.trace.add("playback_on",self.rx_frames)
             await self.send("tts", state="start")
         await self.send("tts", state="sentence_start", text=reply)
         for packet in self.codec.encode(pcm):
@@ -981,3 +1055,5 @@ class Voice:
             return
         await self.send("tts", state="stop")
         self.playing = False
+        if self.trace:
+            self.trace.add("playback_off",self.rx_frames)

@@ -7,6 +7,7 @@ import time
 from addressee_detector import direct_stop, command, SILENCE, spoken_cue
 from bian_media import Codec
 from bian_keyword import Window
+from bian_phase import origin
 
 
 class Playback:
@@ -43,14 +44,14 @@ class Playback:
         import numpy as np
         ref = self.ref.astype(np.float64)
         if not len(ref) or self.clock()-self.last > .85:
-            return pcm, False
+            return pcm, "echo_stale" if len(ref) else "echo_missing"
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
         n = 1 << (len(x)+len(ref)-2).bit_length()
         cross = np.fft.irfft(np.fft.rfft(x, n)*np.fft.rfft(ref[::-1], n), n)
         i = int(np.argmax(abs(cross)))
         score = abs(cross[i])/max(1., np.linalg.norm(ref)*np.linalg.norm(x))
         if score < .18:
-            return pcm, False
+            return pcm, "echo_near"
         aligned = np.interp(np.arange(len(x))-(i-len(ref)+1), np.arange(len(ref)),
                             ref, left=0, right=0)
         # Short, regularized FIR; independent excitation is retained.
@@ -59,7 +60,7 @@ class Playback:
         h = np.linalg.solve(taps.T@taps + np.eye(17)*regularizer, taps.T@x)
         residual = x - taps@h
         dominant = score >= .8 and residual@residual < .3*(x@x)
-        return np.clip(np.rint(residual), -32768, 32767).astype("<i2").tobytes(), not dominant
+        return np.clip(np.rint(residual), -32768, 32767).astype("<i2").tobytes(), ("echo_mixed" if not dominant else "echo_dominant")
 
     def clean(self, pcm):
         """Estimate lag and a single tap each frame. Never hard-mute the microphone."""
@@ -130,6 +131,8 @@ class Monitor:
     def __init__(self, voice, playback=None):
         self.voice = voice
         self.capture_id = voice.capture_id
+        self.first = 0
+        self.echo = None
         self.playback = playback
         self.model = voice.g.providers.recognizer
         self.guard = voice.g.providers.guard
@@ -148,6 +151,10 @@ class Monitor:
         voice.scans.add(self.job)
         self.job.add_done_callback(self._done)
 
+    def mark(self,stage):
+        if self.voice.trace:
+            self.voice.trace.add(stage,self.voice.rx_frames,self.first)
+
     def _done(self, task):
         self.voice.scans.discard(task)
         if self.window and not self.window.job.done():
@@ -160,7 +167,13 @@ class Monitor:
                 and self.capture_id == self.voice.capture_id):
             self.source = source
             self.voice.last_brake_source = source
-            self.brake = self.voice.emergency()
+            token = origin.set(self.first)
+            try:
+                self.brake = self.voice.emergency()
+            finally:
+                origin.reset(token)
+        elif self.brake is None:
+            self.mark("stop_stale")
         return self.brake
 
     def feed(self, pcm):
@@ -184,6 +197,7 @@ class Monitor:
         if self.window and not self.job.done():
             self.window.feed(b"")
         if not self.job.done():
+            self.mark("queued")
             self.frames.put_nowait((pcm,))
         return self.job
 
@@ -237,7 +251,9 @@ class Monitor:
         # Unshifted open decoding. This pass can only request a brake or silence.
         import numpy as np
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+        self.mark("natural_wait")
         with self.model.lock:
+            self.mark("natural_enter")
             cues = []
             for pad in (0, 1280):
                 value = self.model.decode(x, 1., pad)
@@ -284,6 +300,7 @@ class Monitor:
             frame = await self.frames.get()
             if isinstance(frame, tuple):
                 pcm, = frame
+                self.mark("finish")
                 break
             try:
                 match = await asyncio.to_thread(self.partial, frame)
@@ -291,6 +308,7 @@ class Monitor:
                 self.decided = True
                 continue
             if match:
+                self.mark("stream")
                 return await self.signal("stop", "stream")
             if (self.pause_pending and self.decided and not self.brake and self.frames.empty()
                     and self.voice.monitor is self and self.voice.segment.silent_ms >= 240
@@ -316,15 +334,24 @@ class Monitor:
         # Compete rather than gating the first brake on the slower recognizer.
         async def detect(name, fn):
             try:
-                return name, await asyncio.to_thread(fn, pcm)
+                def work():
+                    self.mark("guard_start")
+                    try:
+                        return fn(pcm)
+                    finally:
+                        self.mark("natural_done" if name=="natural" else "guard_done")
+                self.mark("guard_submit")
+                return name, await asyncio.to_thread(work)
             except (OSError, RuntimeError, ValueError, TypeError):
                 return name, None
         robust = False
         if self.playback:
             try:
-                pcm, robust = await asyncio.to_thread(self.voice.reference.residual, pcm)
+                pcm, self.echo = await asyncio.to_thread(self.voice.reference.residual, pcm)
+                robust = self.echo == "echo_mixed"
+                self.mark(self.echo)
             except (ValueError, ArithmeticError, RuntimeError):
-                pass  # Keep raw near-end input. Never fall back to muting the mic.
+                self.mark("echo_error")  # Keep the near-end input.
         jobs = [asyncio.create_task(detect("natural", self.natural)),
                 asyncio.create_task(detect("spectral", self.guard.detect))]
         for key, recognizer in self.model.competitors.items():
@@ -342,6 +369,7 @@ class Monitor:
                 mute |= cue == "silence"
             if mute:
                 return await self.signal("silence", "mute")
+            self.mark("guard_reject")
             return None, self.brake
         finally:
             for job in jobs:
@@ -353,5 +381,9 @@ class Monitor:
             self.stop(name)
         if (self.capture_id == self.voice.capture_id and self.playback
                 and self.voice.task is self.playback and self.voice.playing):
-            await self.voice.interrupt(playback_only=True)
+            token = origin.set(self.first)
+            try:
+                await self.voice.interrupt(playback_only=True)
+            finally:
+                origin.reset(token)
         return cue, self.brake

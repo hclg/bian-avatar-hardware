@@ -53,6 +53,32 @@ class Phase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.pulse(ticket))
         self.assertEqual(self.count,0)
 
+    async def test_slow_cancel_cleanup_cannot_starve_a_confirmed_stop(self):
+        sock = await self.setup_car()
+        voice = self.g.active
+        before = len(self.ops)
+        entered, waiting, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def slow():
+            entered.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                waiting.set()
+                await release.wait()
+
+        job = voice.task = asyncio.create_task(slow())
+        await entered.wait()
+        try:
+            await sock.send_json(dict(type="abort"))
+            await asyncio.wait_for(waiting.wait(),1)
+            status = await asyncio.wait_for(asyncio.shield(voice.emergency()),1)
+            self.assertEqual(status[1],"accepted")
+            self.assertEqual(self.ops[before:],["stop"])
+        finally:
+            release.set()
+            await asyncio.gather(job,return_exceptions=True)
+
     async def test_delayed_guard_from_retired_listen_cannot_touch_new_ticket(self):
         sock = await self.setup_car()
         peer = self.g.active
@@ -90,6 +116,7 @@ class Phase(unittest.IsolatedAsyncioTestCase):
         old = Monitor.__new__(Monitor)
         old.voice, old.playback, old.brake = peer,peer.task,None
         old.capture_id = peer.capture_id
+        old.first = 1
         new = peer.monitor = Mock()
         peer.barge.push(b"\x00\x10"*960)
         await old.signal("silence","mute")
@@ -99,6 +126,59 @@ class Phase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(peer.barge.voice_ms,60)
         self.assertFalse(peer.brake_requests or peer.brake_acks)
         peer.monitor = None
+
+    async def test_compromised_transport_is_unknown_and_not_retried(self):
+        await self.setup_car()
+        voice = self.g.active
+        await self.prepare()
+        before = len(self.ops)
+        attempts = []
+        async def congested(kind,**fields):
+            attempts.append((kind,fields.get("op")))
+            await asyncio.sleep(10)
+        with patch.object(voice,"send",congested):
+            reply,status = await asyncio.wait_for(voice.emergency(),1)
+        self.assertEqual(attempts,[("manual","stop")])
+        self.assertEqual(self.ops[before:],[])
+        self.assertEqual((voice.brake_requests,voice.brake_acks),(1,0))
+        self.assertEqual(status,"failed")
+        self.assertIn("未确认",reply)
+        self.assertIsNone(voice.control.ticket)
+        self.assertEqual(voice.control.events[-1]["phase"],"timeout")
+
+    async def test_timing_opt_in_no_identifiers_and_unknown_is_not_ack(self):
+        from bian_phase import origin
+        self.assertNotIn("voice_timing",self.g.cfg)
+        self.g.cfg["voice_timing"] = True
+        await self.setup_car()
+        peer = self.g.active
+        token = origin.set(23)
+        try:
+            await peer.emergency()
+        finally:
+            origin.reset(token)
+        path = "/bian/uplink"
+        self.assertEqual((await self.server.get(path)).status,401)
+        async with self.server.get(path,headers={"Authorization":"Bearer "+rt.ENV["BIAN_LINK_TOKEN"]}) as resp:
+            self.assertEqual(resp.status,200)
+            self.assertEqual(resp.headers["Cache-Control"],"no-store")
+            report = await resp.json()
+        self.assertNotIn(peer.session,str(report))
+        rows = [v for v in report["timing"]["events"] if v[2]==23]
+        self.assertEqual([v[1] for v in rows],["stop_request","stop_send","stop_sent","ack_ok"])
+        self.assertEqual(rows,sorted(rows,key=lambda v:v[0]))
+
+    def test_timeline_never_accepts_payloads_and_bounds_memory(self):
+        from bian_phase import Timeline
+        t = Timeline()
+        t.add("invented payload",0)
+        t.add("rx","input")
+        t.add("decoded",0,"private")
+        self.assertFalse(t.events)
+        for index in range(8200):
+            t.add("rx",index)
+        self.assertEqual(t.report()["dropped"],8)
+        self.assertEqual(len(t.report()["events"]),8192)
 
     def test_new_flow_frozen(self):
         import phase_cases,flow_cases,acoustic_cases as a, speech_cases,uplink_cases

@@ -94,6 +94,7 @@ class Events(unittest.IsolatedAsyncioTestCase):
         voice.g.active = voice
         voice.ws.closed = False
         monitor.brake = None
+        monitor.first = 1
         monitor.capture_id = voice.capture_id
         monitor.job = asyncio.current_task()
         for value in ("unknown", "competing", "weak", "stop", "stop"):

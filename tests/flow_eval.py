@@ -21,17 +21,17 @@ from voice_trials import score
 PIN = "66e7f1bcc46bb6bcf4ac383d9280388baa0b0fc94fc209df6d696a3c3f5b347a"
 
 
-def waveform(source, sid, items):
-    data = bytearray(held.LEAD_MS*32)
+def waveform(source, sid, items, bank=held):
+    data = bytearray(bank.LEAD_MS*32)
     bounds = []
     for item in items:
         bounds.append(len(data)//32)
         data.extend(source.audio(item.text,sid))
-        data.extend(bytes(held.GAP_MS*32))
+        data.extend(bytes(bank.GAP_MS*32))
     return bytes(data),bounds
 
 
-async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
+async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow, observer=None):
     device = Codec(cfg["libopus"],60,device=True)
     frames = list(device.encode(pcm))
     fingerprint = audit.describe(pcm,frames)
@@ -144,6 +144,8 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
                                 (ws.device,"reply",telemetry),(gateway.link,"call",bridge),
                                 (gateway.meter,"write",record)):
                 stack.enter_context(patch.object(obj,name,fn))
+            if observer:
+                observer.install(peer,stack)
             task = asyncio.create_task(consume())
             try:
                 await ws.send_json(dict(type="listen",state="start",mode="auto"))
@@ -152,6 +154,8 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
                 for j,packet in enumerate(frames):
                     due = start+(j+1)*.06
                     await asyncio.sleep(max(0,due-time.monotonic()))
+                    if observer:
+                        await observer.produce(j,due)
                     skew.append(round(1000*(time.monotonic()-due)))
                     await ws.send_bytes(packet)
                 await ws.send_json(dict(type="listen",state="stop"))
@@ -183,6 +187,8 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
         row.pop("reply",None)
     if any(row["effects"] for row in rows):
         raise ValueError("unexpected effect")
+    if observer:
+        observer.finish(rows,start)
     return dict(rows=rows,frames=len(frames),received=peer.rx_frames,decoded=peer.decoded_frames,
                 during_tts=peer.playback_frames,acks=peer.brake_acks,confirmed=confirmed,
                 skew_ms=max(skew),pcm=fingerprint["pcm_sha"],opus=fingerprint["opus_sha"])

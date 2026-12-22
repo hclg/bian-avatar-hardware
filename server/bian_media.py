@@ -126,6 +126,7 @@ class Segment:
         self.clear()
 
     def clear(self):
+        self.first_voiced_frame = 0
         self.audio = bytearray()
         self.weak = bytearray() if self.weak_stop else None
         self.voice_ms = self.silent_ms = 0

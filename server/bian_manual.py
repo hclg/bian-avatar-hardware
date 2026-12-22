@@ -52,9 +52,14 @@ class BoardControl:
         result = self.pending[seq] = asyncio.get_running_loop().create_future()
         start = self.clock()
         phase = "cancelled"
+        trace = getattr(self.voice,"trace",None) if op=="stop" else None
         try:
             async with asyncio.timeout(.25):
+                if trace:
+                    trace.add("stop_send", self.voice.rx_frames)
                 await self.voice.send("manual", op=op, action=action, fence=fence, seq=seq)
+                if trace:
+                    trace.add("stop_sent", self.voice.rx_frames)
                 ack = await result
                 # A starved event loop may schedule an already-ready future before its timer.
                 if self.clock() - start >= .25:
@@ -77,6 +82,8 @@ class BoardControl:
         except (OSError, RuntimeError):
             phase = "disconnect"
         finally:
+            if trace:
+                trace.add("ack_ok" if phase=="confirmed" else "ack_unknown",self.voice.rx_frames)
             self.pending.pop(seq, None)
             elapsed = round((self.clock() - start) * 1000)
             self.events.append(dict(op=op, seq=seq, phase=phase, elapsed_ms=elapsed))
