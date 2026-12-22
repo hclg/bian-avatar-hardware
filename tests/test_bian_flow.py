@@ -31,6 +31,23 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hashlib.sha256(Path(flow_cases.__file__).read_bytes().replace(b"\r\n",b"\n")).hexdigest(),
                          "66e7f1bcc46bb6bcf4ac383d9280388baa0b0fc94fc209df6d696a3c3f5b347a")
 
+    def test_changed_or_reordered_measurements_are_rejected(self):
+        from flow_compare import digest, check, LOCK
+        rows = [dict(raw="0"*64,encoded="1"*64),dict(raw="2"*64,encoded="3"*64)]
+        h = hashlib.sha256(bytes.fromhex("".join(str(n)*64 for n in range(4)))).hexdigest()
+        with patch.dict(LOCK,{"trial":h}):
+            digest("trial",rows,("raw","encoded"))
+            for bad in (rows[:1],rows[::-1],rows+rows[:1],[rows[0]]*2):
+                with self.assertRaises(ValueError):
+                    digest("trial",bad,("raw","encoded"))
+        expected = (1,1,"brake","urgent",False)
+        row = dict(sid=1,index=1,goal="brake",family="urgent",named=False,expected_stop=True,
+                   quiet=False,stops=0,miss=True,false_stop=False,false_reply=False,named_hit=False)
+        check(row,expected)
+        for changes in (dict(miss=False),dict(goal="ignore"),dict(stops=1),dict(named_hit=True)):
+            with self.assertRaises(ValueError):
+                check(dict(row,**changes),expected)
+
     async def test_floor_is_bounded_and_nonzero_onset_preserved(self):
         worker = Window(Mock())
         frames = []

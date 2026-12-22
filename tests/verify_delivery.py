@@ -124,7 +124,8 @@ def exercise(args, temp):
                             "from acoustic_pair import freeze_labels;freeze_labels()"],
                            cwd=install / "tests", env=env, check=True)
             for tool in ("acoustic_eval", "short_probe", "factor_eval", "factor_playback", "factor_compare",
-                         "detection_eval", "detection_compare", "noise_probe"):
+                         "detection_eval", "detection_compare", "noise_probe", "native_probe",
+                         "decoder_reference", "onset_probe", "flow_eval", "flow_compare"):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
