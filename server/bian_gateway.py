@@ -596,6 +596,9 @@ class Voice:
                 ):
                     future.set_result(data.get("result", {}))
             elif kind == "abort":
+                # The transport may still deliver mic packets from the old
+                # capture. A new listen event is required before decoding them.
+                self.listening = self.manual = False
                 self.retire_keyword()
                 self.read_until = self.manual_until = self.wake_until = 0
                 await self.interrupt()

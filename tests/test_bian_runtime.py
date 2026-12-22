@@ -360,6 +360,42 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(stats["outcomes"]["cancelled"], 3)
         self.assertEqual(stats["first_audio_samples"], 3)
 
+    async def test_abort_closes_input_until_explicit_restart_and_disconnect_discards_audio(self):
+        sock = await self.connect()
+        peer = self.g.active
+        codec = Codec(OPUS,60,device=True)
+        self.addCleanup(codec.close)
+        packet = next(iter(codec.encode(b"".join(struct.pack("<h",(n%60-30)*400)
+                                                 for n in range(960)))))
+        async def count(car,expected):
+            async with asyncio.timeout(1):
+                while car.rx_frames < expected:
+                    await asyncio.sleep(.005)
+
+        start = dict(type="listen",state="start",mode="manual")
+        await sock.send_json(start)
+        await sock.send_bytes(packet)
+        await count(peer,1)
+        self.assertGreater(peer.segment.voice_ms,0)
+        await sock.send_json(dict(type="abort"))
+        await sock.send_bytes(packet)  # in flight after cancellation
+        await count(peer,2)
+        self.assertEqual(peer.decoded_frames,1)
+        self.assertFalse(peer.listening or peer.manual or peer.segment.audio)
+        await sock.send_json(start)
+        await sock.send_bytes(packet)
+        await count(peer,3)
+        self.assertEqual(peer.decoded_frames,2)
+        await sock.close()
+        fresh = await self.connect()
+        new = self.g.active
+        self.assertNotEqual(new.session,peer.session)
+        await fresh.send_json(dict(start,session_id=peer.session))
+        await fresh.send_bytes(packet)
+        await count(new,1)
+        self.assertFalse(new.listening or new.segment.audio or new.decoded_frames)
+        self.assertFalse(peer.segments or new.segments or peer.stops or new.stops)
+
     async def test_abort_does_not_wait_for_native_decoder(self):
         import threading
         from unittest.mock import Mock
