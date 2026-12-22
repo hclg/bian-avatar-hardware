@@ -2,6 +2,8 @@
 
 本路径只启动 `server/bian_runtime.py`、WPF 与现场自有代理。按 [运行手册](BIAN_RUNTIME.md) 配置独立凭据。网关另需 libopus，正式音频配置请设 `require_voice=true`。不提供语音时可保留桌面模式。对照旧版需单独选用旧版本，禁止同机同端口双开。旧守护、WSL 启动器、镜像同步检查和旧网页均不参与新入口。
 
+已有 `/app/` 时先用[后端隔离预检包](PREVIEW.md)，禁止整站替换。需要电脑关机时保留独立文字问答、按能力查询、播报与只停，请按[云端先行与恢复步骤](CLOUD.md)选择可选的 Caddyfile.owner。默认 Caddyfile 不开放网页。无目标主机时先做[分包、混版和浏览器离线复验](CLOUD.md#离线复验)。
+
 ## 一次备料，多次离线验收
 
 1. 在受控备料机用 Python 3.12 和 pip 执行 `python scripts/bian_kit.py prepare OUT --role gateway --target linux` 或 `--role hub --target windows --nuget FEED`。OUT 为全新目录。目标为 x86_64，其他架构在目标同平台用 host。断网备料应加 `--offline --wheels WHEELS`，可选 Linux 语音还需 `--speech-wheels SPEECH_WHEELS`。两种轮包不能混放。会核对文件名与内嵌平台标签，并在无索引和无缓存环境按锁文件解析。跨平台解析不能证明目标系统可以加载二进制。默认只做代码及 Python 依赖包。仅从可信源备料，离线机另备可信 Python 3.12 含 venv、ensurepip，平台依赖及其许可。

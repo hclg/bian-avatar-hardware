@@ -21,7 +21,7 @@ NUGET = {
     "microsoft.netcore.app.host.win-x64.8.0.34.nupkg": "8ce8729f8acad25ec331e810a31fd54761cc76d9c073bcd65bc2cbe4eb4e9eee",
     "microsoft.windowsdesktop.app.ref.8.0.34.nupkg": "5989566e437b7f1b1d9bb3c3ff4118a6b7306de6e58edff6d342afa9bfe032c0",
 }
-MODULES = "apps gateway hub link media meter providers runtime session limits speech identity agent manual plan assets spot acoustic status condition keyword phase decoder worker multi".split()
+MODULES = "apps gateway hub link owner media meter providers runtime session limits speech identity agent manual plan assets spot acoustic status condition keyword phase decoder worker multi".split()
 TARGETS = {"windows": "win_amd64", "linux": "manylinux_2_28_x86_64", "host": None}
 
 
@@ -271,6 +271,11 @@ def new_version(path):
 
 
 def build(args):
+    if getattr(args, "preview_only", False) and (
+        args.role != "gateway" or args.target not in ("host","linux") or not args.offline
+        or args.assets or args.nuget or args.full or args.speech_wheels
+    ):
+        raise ValueError("preview requires an offline host/Linux gateway without extra assets")
     if getattr(args,"offline",False) and not args.wheels:
         raise ValueError("offline preparation requires --wheels")
     if args.wheels and (not args.wheels.is_dir() or args.wheels.is_symlink()):
@@ -307,12 +312,14 @@ def _build(args, out):
         "runtime/voice-local.example.toml",
         "runtime/requirements.lock",
         f"runtime/{role}.example.toml",
-        "docs/BIAN_RUNTIME.md",
+        "docs/BIAN_RUNTIME.md", "docs/CLOUD.md", "docs/PREVIEW.md",
         "docs/OPERATIONS.md",
         "global.json",
     ]
     if role == "gateway":
-        files.extend(["docs/BOUNDED.md", "rover/UPSTREAM.md", "rover/LICENSE",
+        files.extend(["runtime/companion/" + name for name in ("index.html","app.css","app.js")])
+        files.extend(["tests/companion_offline.py", "tests/companion_browser.py",
+                      "docs/BOUNDED.md", "rover/UPSTREAM.md", "rover/LICENSE",
                       "rover/main/display/lvgl_display/gif/LICENSE.txt", "tests/proxy_offline.py",
                       "scripts/bian_guard_bank.py", "runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md", "docs/RECOVERY.md",
@@ -339,7 +346,7 @@ def _build(args, out):
     files += ["server/bian_" + m + ".py" for m in MODULES]
     files += [
         "runtime/ops/" + name
-        for name in (["windows.ps1"] if role == "hub" else ["bian.service", "Caddyfile"])
+        for name in (["windows.ps1"] if role == "hub" else ["bian.service", "Caddyfile", "Caddyfile.owner"])
     ]
     if role == "hub":
         files += [
@@ -360,6 +367,16 @@ def _build(args, out):
             for name in NUGET:
                 shutil.copyfile(args.nuget / name, out / "nuget" / name)
             check_nuget(out / "nuget")
+    preview = getattr(args, "preview_only", False)
+    if preview:
+        # No existing site, service unit, public reverse proxy, UI, operator
+        # settings or desktop payload belongs in the isolated readiness kit.
+        files = ["server/bian_" + name + ".py" for name in MODULES] + [
+            "server/addressee_detector.py", "runtime/requirements.lock",
+            "scripts/bian_kit.py", "tests/preview_gateway.py", "docs/PREVIEW.md",
+        ]
+        (out / "runtime").mkdir()
+        (out / "runtime/preview-only").write_text("loopback-check-v1\n",encoding="ascii")
     for name in files:
         if (ROOT / name).is_symlink():
             raise ValueError("source link")
@@ -392,6 +409,7 @@ def _build(args, out):
                     k: "see embedded LICENSE and notices" for k in NUGET if (out / "nuget" / k).exists()
                 },
                 files=files,
+                **({"profile":"preview-only"} if preview else {}),
             ),
             ensure_ascii=False,
             sort_keys=True,
@@ -474,6 +492,7 @@ if __name__ == "__main__":
             p.add_argument("--target", choices=TARGETS, required=True)
             for flag in ("assets", "nuget", "wheels", "speech-wheels"):
                 p.add_argument("--" + flag, type=Path)
+            p.add_argument("--preview-only", action="store_true", help="isolated backend check only, no UI or service")
             p.add_argument("--full", action="store_true")
             p.add_argument("--offline", action="store_true", help="require local wheelhouse, never fetch")
         else:

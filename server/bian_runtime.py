@@ -20,7 +20,7 @@ from bian_providers import Providers
 def storage(config):
     """Protect SQLite files and their sidecars from accidental journal appends."""
     occupied = []
-    for key in ("registry", "database", "budget_database", "journal"):
+    for key in ("registry", "database", "budget_database", "owner_database", "journal"):
         value = config.get(key)
         if value is None or (key=="database" and value==":memory:"):
             continue
@@ -50,9 +50,9 @@ def check(config):
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")
-    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url"}.intersection(config):
+    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat"}.intersection(config):
         raise ValueError("profiles, tasks and memory belong on the Windows Hub")
-    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing"}.intersection(config):
+    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing", "owner_database", "owner_origin"}.intersection(config):
         raise ValueError("device and speech settings belong on the gateway")
     if "condition_reads" in config and (role != "gateway" or type(config["condition_reads"]) is not bool
             or config["condition_reads"] and config.get("bridge") is not True):
@@ -154,6 +154,8 @@ if __name__ == "__main__":
     parser.add_argument("--hub-port", action="store_true")
     args = parser.parse_args()
     try:
+        if (Path(__file__).resolve().parents[1]/"runtime/preview-only").exists():
+            raise ValueError("preview media cannot start a service, use tests/preview_gateway.py")
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
         prepared = check(settings)

@@ -50,6 +50,7 @@ def authenticated(request, token):
 class Broker:
     def __init__(self, token):
         self.token = token
+        self.generation = uuid.uuid4().hex
         self.socket = None
         self.pending = {}
         self.control = None
@@ -65,6 +66,7 @@ class Broker:
         if self.socket is not None:
             raise web.HTTPConflict()
         ws = web.WebSocketResponse(protocols=(PAIRING_PROTOCOL,), heartbeat=15, max_msg_size=128_000, compress=False)
+        self.generation = uuid.uuid4().hex
         self.socket = ws
         jobs = set()
 
@@ -145,8 +147,9 @@ class Broker:
         key = uuid.uuid4().hex
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
-            async with asyncio.timeout(6 if op == "agent" else 4 if op == "app" else 1):
-                await ws.send_json(dict(id=key, device=device, op=op, **fields, expires=time.time() + 2))
+            async with asyncio.timeout(6 if op in ("agent", "owner_chat") else 4 if op == "app" else 1):
+                await ws.send_json(dict(id=key, device=device, op=op, **fields,
+                                        expires=time.time() + (6 if op=="owner_chat" else 2)))
                 return await future
         except (TimeoutError, ConnectionError, RuntimeError):
             return {}

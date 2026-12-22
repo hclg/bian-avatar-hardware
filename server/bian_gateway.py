@@ -17,6 +17,7 @@ from bian_phase import Timeline, origin
 from bian_acoustic import Monitor, Playback
 import bian_agent
 import bian_apps
+import bian_owner
 import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
@@ -200,6 +201,7 @@ class Gateway:
         self.delivery = Deliveries(budget.path, "gateway:" + self.ident) if budget.limit else None
         self.meter = Meter(config.get("journal"), config.get("prices"), role="gateway")
         self.active = None
+        self.console = bian_owner.Console(self) if bian_owner.settings(config) else None
         self.seen = {}
         self.stop_workers = None
         self.stop_slots = asyncio.BoundedSemaphore(2)
@@ -391,12 +393,14 @@ class Gateway:
             await asyncio.shield(asyncio.gather(*cleanup, return_exceptions=True))
         return ws
 
-    def application(self, side="both"):
+    def application(self, side="both", *, preview_token=None):
         async def health(request):
+            if preview_token is not None and not authenticated(request,preview_token):
+                raise web.HTTPUnauthorized()
             voice = bool(self.cfg.get("asr") and self.cfg.get("tts"))
             bridge = self.link.socket is not None and not self.link.socket.closed
             ready = (voice or not self.cfg.get("require_voice")) and (
-                not self.link.token or self.link.compatible
+                not self.link.token or self.link.compatible or self.console is not None
             )
             workers = self.providers.workers
             credential = identity.active(self.registry, self.ident) if self.registry else None
@@ -416,6 +420,7 @@ class Gateway:
                     uplink=peer.uplink if peer else "disconnected",
                     voice_stop_protection=False,
                     bridge=bridge,
+                    owner_enabled=self.console is not None,
                     pairing_protocol=("compatible" if self.link.compatible else
                                       "upgrade_required" if bridge else "offline"),
                     device=peer is not None,
@@ -435,7 +440,16 @@ class Gateway:
         app = web.Application(client_max_size=65536)
         app.router.add_get("/health", health)
         app.router.add_get("/ready", health)
+        if preview_token is not None:
+            # Short-lived offline kit only. No discovery, WS, bridge or pages.
+            if not preview_token or not self.console or self.link.token:
+                raise ValueError("isolated check requires separate credentials and no bridge")
+            self.console.routes(app,api_only=True)
+            app.on_cleanup.append(self.flush_usage)
+            return app
         if side != "ota":
+            if self.console:
+                self.console.routes(app)
             app.on_startup.append(self.start_workers)
             app.on_cleanup.append(self.close_stop_workers)
             app.on_cleanup.append(self.flush_usage)
@@ -1350,7 +1364,7 @@ class Voice:
             self.history = [*self.history[-1:], dict(user=text, reply=reply)]
         return reply, "replied"
 
-    async def say(self, reply, turn, display_only=False, stream=False, *, bound=None):
+    async def say(self, reply, turn, display_only=False, stream=False, *, bound=None, continuous=None):
         pcm = b""
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
@@ -1374,8 +1388,12 @@ class Voice:
             if self.trace:
                 self.trace.add("playback_on",self.rx_frames)
             await self.send("tts", state="start")
+        if continuous and not continuous():
+            raise asyncio.CancelledError()
         await self.send("tts", state="sentence_start", text=reply)
         for packet in self.codec.encode(pcm):
+            if continuous and not continuous():
+                raise asyncio.CancelledError()
             if not self.valid():
                 raise ConnectionError("registration expired")
             await self.ws.send_bytes(frame(self.version, packet))

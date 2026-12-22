@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>彼岸 · 云端伴侣</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 40 40"><rect x="1" y="1" width="38" height="38" rx="13" fill="#2154dd"/><path d="M8 21q6-15 12-3t12-3M8 28q6-15 12-3t12-3" stroke="white" stroke-width="3.1" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="bot" viewBox="0 0 180 144">
+    <defs>
+      <linearGradient id="shell" x1="0" y1="0" x2=".75" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#f5fdff"/><stop offset="1" stop-color="#a2caff"/></linearGradient>
+      <linearGradient id="glass" x2=".5" y2="1"><stop stop-color="#243d7d"/><stop offset="1" stop-color="#071932"/></linearGradient>
+    </defs>
+    <g transform="rotate(-7 90 78)">
+      <path d="M112 31l13-17" stroke="#cbe4ff" stroke-width="5"/><circle cx="126" cy="13" r="7" fill="#8bfff2"/>
+      <rect x="19" y="61" width="142" height="39" rx="15" fill="#81aeff"/>
+      <rect x="29" y="27" width="122" height="100" rx="44" fill="url(#shell)"/>
+      <rect x="40" y="47" width="100" height="64" rx="30" fill="url(#glass)"/>
+      <path d="M54 65q6-12 26-12" stroke="#5875ab" fill="none" stroke-width="3" stroke-linecap="round"/>
+      <path d="M69 73v12m42-12v12" stroke="#89fff4" stroke-width="10" stroke-linecap="round"/>
+      <path d="M84 89q6 6 12 0" fill="none" stroke="#9efffb" stroke-width="3" stroke-linecap="round"/>
+    </g>
+  </symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V5m-7 7 7-7 7 7" stroke="currentColor" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+<header><div class="wrap"><div class="brand"><svg><use href="#logo"/></svg>彼岸<span>云端伴侣</span></div>
+  <button id="logout" hidden>退出连接</button></div></header>
+<main class="wrap">
+  <section id="login">
+    <div class="art"><svg><use href="#bot"/></svg></div>
+    <h1>连接你的机器人</h1>
+    <p>使用为这台设备单独签发的主人访问码。</p>
+    <form id="loginForm" autocomplete="off">
+      <label for="token">主人访问码</label>
+      <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="输入访问码">
+      <button class="primary">连接彼岸</button>
+    </form>
+    <p class="hint" role="status" id="loginNote">访问码只在本页内存中使用。请勿输入设备密钥。</p>
+  </section>
+  <div id="panel" hidden>
+    <div class="overview">
+      <section class="hero">
+        <div><small>连接概览</small><h1 id="headline">正在核对连接</h1>
+          <p id="route"></p></div><svg aria-hidden="true"><use href="#bot"/></svg>
+      </section>
+      <section class="row" aria-label="服务连接">
+        <div>云端<span id="cloud"></span></div><div>机器人<span id="robot"></span></div><div>电脑<span id="pc"></span></div>
+      </section>
+      <section class="card controls">
+        <h2>设备交互<button class="link" id="refresh">刷新状态</button></h2>
+        <p id="note"></p>
+        <div class="pair"><button id="volume">查音量</button><button id="battery">查电量</button></div>
+        <form id="speech"><label for="words">机器人播报</label>
+          <div class="composer"><input id="words" placeholder="输入要朗读的内容" maxlength="180" autocomplete="off" required><button class="primary" id="speak">播报</button></div>
+        </form>
+        <div class="pair"><button id="silence">中止播报</button><button id="stop"><i></i>请求制动</button></div>
+        <p class="safety">中止播报不会制动。远程回执无法证明静止，紧急时请现场停机。</p>
+        <div id="brakeReceipt" role="alert" hidden></div>
+        <div id="receipt" role="status">尚未发送操作</div>
+      </section>
+      <section class="card computer"><h2>Windows 协同</h2><p id="pcNote"></p></section>
+    </div>
+    <section class="card chat">
+      <h2>和彼岸聊天</h2>
+      <p id="model"></p>
+      <div id="messages" role="log" aria-label="对话记录"></div>
+      <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
+      <label id="permission" hidden><input type="checkbox" id="usePc">仅本次选择电脑模型，基础问答仍由云端处理</label>
+      <form id="question" class="composer">
+        <input id="text" required maxlength="180" placeholder="输入问题…" aria-label="文字问题" autocomplete="off">
+        <button id="ask" class="primary" aria-label="发送"><svg><use href="#send"/></svg></button>
+      </form>
+      <p class="hint">聊天只回复文字，不执行操作。退出会清空本页对话。</p>
+    </section>
+  </div>
+</main>
+</body></html>

@@ -1,0 +1,98 @@
+"""Optional headless component of companion_offline.py. Only the synthetic local proxy."""
+from pathlib import Path
+import re
+import sys
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def check(origin, credential, chromium, target, mode):
+    if not re.fullmatch(r"https://localhost:[0-9]{1,5}", origin):
+        raise ValueError("loopback origin required")
+    out = Path(target)
+    out.mkdir(parents=True, exist_ok=False)
+    base = origin + "/companion/"
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(executable_path=chromium, headless=True, args=[
+            "--disable-background-networking", "--disable-sync", "--disable-component-update",
+            "--no-first-run", "--no-default-browser-check", "--no-proxy-server",
+            "--host-resolver-rules=MAP localhost 127.0.0.1, MAP * ~NOTFOUND"])
+        try:
+            for name, width, height in [("desktop", 1360, 900), ("mobile", 390, 844)]:
+                context = browser.new_context(viewport={"width":width, "height":height},
+                    ignore_https_errors=True, is_mobile=name=="mobile", has_touch=name=="mobile")
+                context.route("**/*", lambda route: route.continue_()
+                              if route.request.url.startswith(base) else route.abort())
+                page = context.new_page()
+                page.set_default_timeout(5000)
+                errors = []
+                page.on("pageerror", lambda error: errors.append(type(error).__name__))
+                loc = page.locator
+                page.goto(base)
+                expect(loc("#login")).to_be_visible()
+                page.screenshot(path=out/(name+"-login.png"), full_page=True)
+                loc("#token").fill(Path(credential).read_text().strip())
+                loc("#loginForm button").click()
+                expect(loc("#panel")).to_be_visible()
+                expect(loc("#token")).to_have_value("")
+                expect(loc("#cloud")).to_have_text("在线")
+                expect(loc("#robot")).to_have_text("在线")
+                if mode=="paired":
+                    expect(loc("#pc")).to_have_text("已配对")
+                    expect(loc("#permission")).to_be_visible()
+                    expect(loc("#usePc")).not_to_be_checked()
+                    loc("#usePc").check()
+                    loc("#text").fill("描述白云")
+                    loc("#ask").click()
+                    expect(loc("#messages")).to_contain_text("本机文字样本")
+                    expect(loc("#messages")).to_contain_text("电脑 · 模型回答")
+                    expect(loc("#usePc")).not_to_be_checked()
+                    page.screenshot(path=out/(name+".png"), full_page=True)
+                    loc("#logout").click()
+                    if errors:
+                        raise ValueError("paired browser error")
+                    context.close()
+                    continue
+                expect(loc("#pc")).to_have_text("离线")
+                expect(loc("#permission")).to_be_hidden()
+                loc("#volume").click()
+                expect(loc("#receipt")).to_contain_text("音量36")
+                loc("#text").fill("现在几点了")
+                loc("#ask").click()
+                expect(loc("#messages")).to_contain_text("北京时间")
+                page.screenshot(path=out/(name+".png"), full_page=True)
+                if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
+                    raise ValueError("layout overflow")
+                loc("#words").fill("播报回环")
+                loc("#speak").click()
+                expect(loc("#speak")).to_be_disabled()
+                # Wait for the gateway to report playback, not just a disabled form.
+                for _ in range(16):
+                    loc("#refresh").click()
+                    if "正在发送播报" in loc("#route").text_content():
+                        break
+                    page.wait_for_timeout(50)
+                expect(loc("#route")).to_contain_text("正在发送播报")
+                loc("#silence").click()
+                expect(loc("#receipt")).to_contain_text("已取消网关播报")
+                loc("#stop").click()
+                expect(loc("#brakeReceipt")).to_contain_text("新板已受理撤权")
+                context.set_offline(True)
+                expect(loc("#cloud")).to_have_text("失联")
+                for action in ("stop","silence","volume","speak","ask"):
+                    expect(loc("#"+action)).to_be_disabled()
+                context.set_offline(False)
+                loc("#refresh").click()
+                expect(loc("#cloud")).to_have_text("在线")
+                loc("#logout").click()
+                expect(loc("#login")).to_be_visible()
+                expect(loc("#messages")).to_be_empty()
+                if errors or page.evaluate("localStorage.length+sessionStorage.length") or context.cookies():
+                    raise ValueError("page errors or client persistence")
+                context.close()
+        finally:
+            browser.close()
+
+
+if __name__=="__main__":
+    check(*sys.argv[1:])

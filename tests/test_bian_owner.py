@@ -1,0 +1,407 @@
+"""No user profiles, external endpoints or physical actions. All credentials are disposable."""
+import asyncio
+import json
+import os
+import secrets
+import sqlite3
+import time
+import unittest
+from contextlib import closing
+from unittest.mock import patch
+
+from aiohttp import web
+import test_bian_runtime as rt
+from test_bian_lifecycle import wait
+import bian_owner as owner
+import bian_runtime
+import bian_identity
+from bian_gateway import Gateway
+from bian_media import wav
+
+ORIGIN = "https://companion.invalid"
+API = "/companion/api"
+
+
+class Owner(unittest.IsolatedAsyncioTestCase):
+    client, connect, add_hub = rt.Offline.client, rt.Offline.connect, rt.Offline.add_hub
+    post, pair, mcp = rt.Offline.post, rt.Offline.pair, rt.Offline.mcp
+
+    async def asyncSetUp(self):
+        await rt.Offline.asyncSetUp(self)
+        self.original = self.server
+        self.root = self.journal.parent
+        self.db = self.root/"grants.db"
+        self.device, self.client_id = rt.ROVER["Device-Id"], rt.ROVER["Client-Id"]
+        self.cfg.update(move=False,owner_origin=ORIGIN,owner_database=str(self.db))
+        self.headers = dict(Host="companion.invalid",Origin=ORIGIN)
+        self.grant()
+        self.g = Gateway(self.cfg)
+        self.server = await self.client(self.g.application("voice"))
+        self.hits = []
+
+    def grant(self):
+        path = self.root/secrets.token_hex(8)
+        owner.provision(self.cfg,self.device,self.client_id,path)
+        self.key = path.read_text().strip()
+        self.headers["Authorization"] = "Bearer "+self.key
+
+    def revoke(self):
+        owner.provision(self.cfg,self.device,self.client_id)
+
+    async def raw(self, data, **headers):
+        return await self.server.post(API,json=data,headers=dict(self.headers,**headers))
+
+    async def state(self):
+        r = await self.raw(dict(op="state"))
+        self.assertEqual(r.status,200)
+        return await r.json()
+
+    async def event(self, op, **args):
+        return dict(op=op,id=secrets.token_hex(16),view=(await self.state())["view"],**args)
+
+    async def act(self, data):
+        response = await self.raw(data)
+        self.assertEqual(response.status,200)
+        return await response.json()
+
+    async def model(self, delay=None):
+        async def count(request):
+            msg=await request.json()
+            self.hits.append(msg)
+            if delay:
+                await delay.wait()
+            return web.json_response(dict(choices=[dict(message=dict(content="回答样本"))],
+                                          usage=dict(prompt_tokens=11,completion_tokens=3)))
+        app=web.Application()
+        app.router.add_post("/chat/completions",count)
+        service=await self.client(app)
+        return dict(url=str(service.make_url("/")).rstrip("/"),model="temporary")
+
+    async def test_closed_default_and_auth_boundaries(self):
+        self.assertEqual((await self.original.get("/companion/")).status,404)
+        self.assertEqual((await self.original.post(API,json={"op":"state"})).status,404)
+        self.assertEqual((await self.server.get("/companion/")).status,404)
+        r = await self.server.get("/companion/",headers={"Host":"companion.invalid"})
+        self.assertEqual(r.status,200)
+        self.assertIn("frame-ancestors 'none'",r.headers["Content-Security-Policy"])
+        self.assertNotIn(self.key,await r.text())
+        for name in ("BIAN_ROVER_TOKEN","BIAN_LINK_TOKEN","BIAN_DESKTOP_TOKEN"):
+            r = await self.raw(dict(op="state"),Authorization="Bearer "+os.environ[name])
+            self.assertEqual(r.status,401)
+        self.assertEqual((await self.raw(dict(op="state"),Origin="https://wrong.invalid")).status,403)
+        self.assertEqual((await self.raw(dict(op="state"),Host="wrong.invalid")).status,403)
+        for op in ["arm","move","pulse","rpc","prepare","app","approve","read","stop"]:
+            data=await self.event(op,action="forward")
+            self.assertEqual((await self.raw(data)).status,400)
+        self.assertFalse(self.launches)
+
+    async def test_no_implicit_cloud_or_shared_history(self):
+        self.cfg.update(llm=dict(cloud=True),fallback=dict(cloud=True),tts=dict(cloud=True))
+        with patch.object(self.g.providers,"chat") as model,patch.object(self.g.providers,"synthesize") as tts:
+            self.assertFalse((await self.state())["model"])
+            for question in ("打开一个文件","记住我的称呼","分析白云","前进"):
+                self.assertIn((await self.act(await self.event("chat",text=question)))["outcome"],
+                              ("denied","unavailable"))
+            self.assertFalse(model.called or tts.called)
+
+    async def test_origin_and_storage_validation(self):
+        for origin in ("http://localhost","https://unrelated/","https://a:b@host","https://a/path"):
+            with self.assertRaises(ValueError):
+                owner.settings(dict(self.cfg,owner_origin=origin))
+        for key in ("journal","budget_database","registry"):
+            with self.assertRaises(ValueError):
+                bian_runtime.storage(dict(self.cfg,**{key:str(self.db)}))
+        with self.assertRaises(ValueError):
+            bian_runtime.check(dict(role="hub",owner_database=str(self.db),database=":memory:"))
+        with self.assertRaises(ValueError):
+            owner.provision(self.cfg,self.device,"not-this-device",self.root/"key")
+
+    async def test_revocation_expiry_rotation_and_target_binding(self):
+        self.assertTrue((await self.state())["cloud"])
+        old=self.key
+        self.grant()
+        self.assertEqual((await self.raw(dict(op="state"),Authorization="Bearer "+old)).status,401)
+        for var in ("BIAN_CLIENT_ID","BIAN_DEVICE_ID","BIAN_ROVER_TOKEN"):
+            with patch.dict(os.environ,{var:secrets.token_hex(32)}):
+                other=await self.client(Gateway(self.cfg).application())
+                self.assertEqual((await other.post(API,json=dict(op="state"),headers=self.headers)).status,401)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("UPDATE owner SET until=unixepoch()")
+        self.assertEqual((await self.raw(dict(op="state"))).status,401)
+        self.grant()
+        await self.state()
+        self.revoke()
+        self.assertEqual((await self.raw(dict(op="state"))).status,401)
+
+    async def test_offline_greeting_no_queue_and_cold_ready(self):
+        self.assertEqual((await self.server.get("/ready")).status,200)
+        state=await self.state()
+        self.assertFalse(state["device"])
+        self.assertEqual(state["computer"],"offline")
+        self.assertEqual((await self.act(await self.event("chat",text="你好")))["outcome"],"replied")
+        data=await self.event("volume")
+        self.assertEqual((await self.act(data))["outcome"],"unavailable")
+        await self.connect()
+        self.assertEqual((await self.raw(data)).status,409)
+        data["view"]=(await self.state())["view"]
+        self.assertEqual((await self.raw(data)).status,409)
+        self.assertFalse(self.g.active.calls)
+
+    async def tools(self):
+        ws=await self.connect(mcp=True)
+        await self.mcp(ws,"initialize",dict(protocolVersion="2024-11-05"))
+        await self.mcp(ws,"tools/list",dict(tools=[dict(name="self.get_device_status")]))
+        await self.g.active.discovery
+        return ws
+
+    async def reading(self,ws,doc,expected,*,revoke=False):
+        data=await self.event("volume")
+        job=asyncio.create_task(self.raw(data))
+        msg=await ws.receive_json(timeout=1)
+        self.assertEqual(msg["payload"]["params"],dict(name="self.get_device_status",arguments={}))
+        if revoke:
+            self.revoke()
+        await ws.send_json(dict(type="mcp",session_id=msg["session_id"],payload=dict(
+            id=msg["payload"]["id"],jsonrpc="2.0",result=dict(content=[dict(type="text",text=json.dumps(doc))]))))
+        resp=await job
+        if revoke:
+            self.assertEqual(resp.status,401)
+        else:
+            result=await resp.json()
+            self.assertEqual(result["outcome"],expected)
+            self.assertNotIn("secret",str(result))
+            self.assertEqual((await self.raw(data)).status,409)
+
+    async def test_actual_read_no_cache_stale_contradictory_and_inflight_revoke(self):
+        ws=await self.tools()
+        value=dict(audio_speaker=dict(volume=42),network=dict(ssid="secret"))
+        await self.reading(ws,value,"verified")
+        for extra in [dict(stale=True),dict(sampled_at=time.time()-60),dict(device_id="another"),
+                      dict(audio_speaker=dict(volume=True)),dict(audio_speaker=dict(volume=101))]:
+            await self.reading(ws,value|extra,"unknown")
+        await self.reading(ws,value,"unknown",revoke=True)
+
+    async def test_gateway_model_once_with_restart_and_no_fallback(self):
+        self.cfg["llm"]=await self.model()
+        data=await self.event("chat",text="描述这朵云")
+        self.assertEqual((await self.act(data))["via"],"gateway_model")
+        self.assertEqual((await self.raw(data)).status,409)
+        await self.g.meter.drain()
+        self.assertNotIn("描述这朵云",self.journal.read_text())
+        self.server=await self.client(Gateway(self.cfg).application())
+        data["view"]=(await self.state())["view"]
+        self.assertEqual((await self.raw(data)).status,409)
+        self.assertEqual(len(self.hits),1)
+
+    async def test_windows_explicit_stateless_once_lost_consent(self):
+        await self.add_hub(owner_chat=True,llm=await self.model())
+        await self.connect()
+        await self.g.active.discovery
+        self.assertEqual((await self.state())["computer"],"unpaired")
+        await self.pair()
+        await self.post("chat",message="记住我叫测试甲")
+        current=await self.state()
+        self.assertTrue(current["windows"])
+        data=await self.event("chat",text="讲一个故事")
+        self.assertEqual((await self.act(data))["outcome"],"unavailable")
+        data=await self.event("chat",text="讲一个故事",windows=current["windows"])
+        self.assertEqual((await self.act(data))["via"],"windows_model")
+        self.assertEqual((await self.raw(data)).status,409)
+        self.assertNotIn("测试甲",str(self.hits))
+        self.assertFalse(self.hub.session.messages)
+        await self.post("update",op="pair",value="")
+        self.assertFalse((await self.state())["windows"])
+        await self.post("update",op="discover")
+        await self.pair()
+        data["id"]=secrets.token_hex(16)
+        self.assertEqual((await self.act(data))["outcome"],"denied")
+        self.assertEqual(len(self.hits),1)
+
+    async def test_inflight_hub_unbind_cannot_forward_answer(self):
+        wait_for_release=asyncio.Event()
+        await self.add_hub(owner_chat=True,llm=await self.model(wait_for_release))
+        await self.connect()
+        await self.pair()
+        data=await self.event("chat",text="讲一个故事",windows=(await self.state())["windows"])
+        job=asyncio.create_task(self.act(data))
+        await wait(lambda:self.hits)
+        await self.post("update",op="pair",value="")
+        wait_for_release.set()
+        self.assertEqual((await job)["outcome"],"unknown")
+        self.assertEqual((await self.raw(data)).status,409)
+        self.assertEqual(len(self.hits),1)
+
+    async def test_stopped_browser_playback_sends_no_manual_action(self):
+        async def speech(request):
+            self.hits.append(request.path)
+            return web.Response(body=wav(b"\x40\x01"*24000,24000))
+        app=web.Application()
+        app.router.add_post("/audio/speech",speech)
+        self.cfg["tts"]=dict(url=str((await self.client(app)).make_url("/")).rstrip("/"),model="test",voice="test")
+        legacy=await self.connect()
+        self.assertEqual((await self.act(await self.event("speak",text="测试")))["outcome"],"unavailable")
+        self.assertFalse(self.hits)
+        await legacy.close()
+        with patch.dict(rt.HELLO,uplink="button-half-v1"):
+            ws=await self.connect()
+        job=asyncio.create_task(self.act(await self.event("speak",text="测试")))
+        self.assertEqual((await ws.receive_json(timeout=1))["state"],"start")
+        self.assertEqual((await ws.receive_json(timeout=1))["state"],"sentence_start")
+        self.assertTrue(await ws.receive_bytes(timeout=1))
+        self.assertEqual((await self.act(await self.event("silence")))["outcome"],"cancelled")
+        while True:
+            packet=await ws.receive(timeout=1)
+            if packet.type==rt.WSMsgType.TEXT:
+                self.assertEqual(packet.json()["state"],"stop")
+                break
+        self.assertEqual((await job)["outcome"],"unknown")
+        self.assertEqual(self.g.active.brake_requests,0)
+        self.assertEqual(self.hits,["/audio/speech"])
+
+    async def test_brake_preempts_model_and_unknown_is_not_retried(self):
+        wait_for_release=asyncio.Event()
+        self.cfg["llm"]=await self.model(wait_for_release)
+        ws=await self.server.ws_connect(rt.VOICE,headers=dict(rt.ROVER,Authorization="Bearer "+rt.ENV["BIAN_ROVER_TOKEN"]))
+        self.addAsyncCleanup(ws.close)
+        await ws.send_json(dict(rt.HELLO,manual="stop-v1"))
+        await ws.receive_json()
+        job=asyncio.create_task(self.act(await self.event("chat",text="讲个故事")))
+        await wait(lambda:self.hits)
+        data=await self.event("stop")
+        result=asyncio.create_task(self.act(data))
+        packet=await ws.receive_json(timeout=1)
+        self.assertEqual(packet["op"],"stop")
+        self.assertFalse(packet["action"])
+        self.assertEqual((await result)["outcome"],"unknown")
+        self.assertEqual((await self.raw(data)).status,409)
+        wait_for_release.set()
+        self.assertEqual((await job)["outcome"],"unknown")
+        self.assertEqual(self.g.active.brake_requests,1)
+        self.assertEqual(len(self.hits),1)
+
+    async def test_mixed_versions_and_silent_bridge_timeout(self):
+        await self.connect()
+        auth={"Authorization":"Bearer "+rt.ENV["BIAN_LINK_TOKEN"]}
+        # Suppress PONG on a private fixture. Only reduce the test heartbeat.
+        original=web.WebSocketResponse
+        def accelerated(**kwargs):
+            self.assertEqual(kwargs.pop("heartbeat"),15)
+            return original(heartbeat=.15,**kwargs)
+        with patch("bian_link.web.WebSocketResponse",accelerated):
+            ws=await self.server.ws_connect("/bian/hub",headers=auth,autoping=False)
+        self.addAsyncCleanup(ws.close)
+        state=await self.state()
+        self.assertEqual(state["computer"],"incompatible")
+        self.assertIsNone(state["windows"])
+        await wait(lambda:self.g.link.socket is None)
+        self.assertEqual((await self.state())["computer"],"offline")
+        self.assertEqual((await self.server.get("/ready")).status,200)
+        await ws.close()
+        async with self.server.ws_connect("/bian/hub",headers=auth,protocols=("bian-pair-v2",)) as old:
+            # A prior pairing protocol is not consent to browser chat.
+            pending=asyncio.create_task(self.state())
+            while True:
+                data=await old.receive_json(timeout=1)
+                await old.send_json(dict(id=data["id"],result={"paired":True}))
+                if data["op"]=="capabilities":
+                    break
+            state=await pending
+            self.assertEqual(state["computer"],"unknown")
+            self.assertIsNone(state["windows"])
+
+    async def test_revoked_during_synthesis_no_audio(self):
+        with patch.dict(rt.HELLO,uplink="button-half-v1"):
+            ws=await self.connect()
+        self.cfg["tts"]={"model":"local"}
+        wait_for_release=asyncio.Event()
+        async def speech(*args):
+            self.hits.append(1)
+            await wait_for_release.wait()
+            return b"\x01\x02"*24000
+        with patch.object(self.g.providers,"synthesize",speech):
+            job=asyncio.create_task(self.raw(await self.event("speak",text="测试")))
+            await wait(lambda:self.hits)
+            state=await self.state()
+            self.assertFalse(state["playing"])
+            self.assertTrue(state["preparing"])
+            self.revoke()
+            wait_for_release.set()
+            self.assertEqual((await job).status,401)
+            with self.assertRaises(TimeoutError):
+                await ws.receive(timeout=.12)
+        self.assertFalse(self.g.active.playing)
+
+    async def test_local_model_unreachable_no_automatic_handoff(self):
+        await self.add_hub(owner_chat=True,llm=await self.model())
+        await self.connect()
+        await self.pair()
+        ticket=(await self.state())["windows"]
+        unavailable=await self.client(web.Application())
+        self.cfg.update(llm={"url":str(unavailable.make_url("/")).rstrip("/"),"model":"offline"},
+                        fallback=await self.model())
+        data=await self.event("chat",text="描述白云")
+        result=await self.act(data)
+        self.assertEqual(result["outcome"],"unknown")
+        self.assertIn("未转发",result["message"])
+        self.assertFalse(self.hits)
+        self.assertEqual((await self.raw(dict(data,windows=ticket))).status,409)
+        self.assertFalse(self.hits)
+        # No fallback for this event. A new, explicitly scoped question may
+        # use a healthy computer without changing gateway settings.
+        next_question=await self.event("chat",text="介绍一座山",windows=ticket)
+        self.assertEqual((await self.act(next_question))["via"],"windows_model")
+        self.assertEqual(len(self.hits),1)
+        self.assertNotIn("描述白云",str(self.hits))
+
+    async def test_no_pc_configuration_device_heartbeat_and_replacement(self):
+        # The first registration and owner login must not require a PC secret.
+        self.cfg["bridge"]=False
+        with patch.dict(os.environ,BIAN_DESKTOP_TOKEN="",BIAN_LINK_TOKEN=""):
+            self.grant()
+            self.g=bian_runtime.check(self.cfg)
+            self.server=await self.client(self.g.application("voice"))
+            self.assertEqual((await self.state())["computer"],"disabled")
+            self.assertEqual((await self.server.get("/ready")).status,200)
+            original=web.WebSocketResponse
+            def fast(**kw):
+                self.assertEqual(kw.pop("heartbeat"),20)
+                return original(heartbeat=.20,**kw)
+            auth=dict(rt.ROVER,Authorization="Bearer "+rt.ENV["BIAN_ROVER_TOKEN"])
+            with patch("bian_gateway.web.WebSocketResponse",fast):
+                ws=await self.server.ws_connect(rt.VOICE,headers=auth,autoping=False)
+            self.addAsyncCleanup(ws.close)
+            await ws.send_json(dict(rt.HELLO,manual="stop-v1"))
+            await ws.receive_json(timeout=1)
+            state=await self.state()
+            self.assertTrue(state["device"] and state["stop"])
+            await wait(lambda:self.g.active is None)
+            self.assertFalse((await self.state())["device"])
+            self.assertEqual((await self.act(await self.event("chat",text="你好")))["outcome"],"replied")
+            await self.connect()
+            previous=dict(op="stop",view=state["view"],id=secrets.token_hex(16))
+            self.assertEqual((await self.raw(previous)).status,409)
+            self.assertEqual(self.g.active.brake_requests,0)
+
+    async def test_two_role_meter_one_model_attempt_and_no_hidden_handoff(self):
+        await self.add_hub(owner_chat=True,llm=await self.model(),journal=self.root/"hub.jsonl")
+        await self.connect()
+        await self.pair()
+        ticket=(await self.state())["windows"]
+        self.assertEqual((await self.act(await self.event("chat",text="你好",windows=ticket)))["via"],"gateway")
+        data=await self.event("chat",text="描述天空",windows=ticket)
+        self.assertEqual((await self.act(data))["via"],"windows_model")
+        self.assertEqual((await self.raw(data)).status,409)
+        await self.g.meter.drain()
+        await self.hub.meter.drain()
+        self.assertEqual(len(self.hits),1)
+        for path, expected in ((self.journal,0),(self.root/"hub.jsonl",1)):
+            raw=path.read_text()
+            rows=[json.loads(line) for line in raw.splitlines()]
+            llm=[event for row in rows for event in row["attempts"].values() if event["stage"]=="llm"]
+            self.assertEqual(len(llm),expected)
+            for attempt in llm:
+                self.assertEqual(attempt["source"],"local")
+                self.assertEqual(attempt["units"],dict(input=11,cached=0,output=3))
+                self.assertNotIn("budget",attempt)
+            for private in (data["id"],self.key,ticket,data["text"],"回答样本"):
+                self.assertNotIn(private,raw)

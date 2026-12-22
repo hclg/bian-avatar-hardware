@@ -255,7 +255,7 @@ class Providers:
         finally:
             turn.record(k, "estimated" if cloud else "local", characters=n)
 
-    async def chat(self, text, history, turn, sentence=None):
+    async def chat(self, text, history, turn, sentence=None, *, primary_only=False):
         messages = [dict(role="system", content="中文简短回答。只有对话权限，不能声称已执行任何操作。")]
         for old in history[-2:]:
             messages.extend(
@@ -266,7 +266,7 @@ class Providers:
             )
         messages.append(dict(role="user", content=text))
         attempted = None
-        for name in ("llm", "fallback"):
+        for name in (("llm",) if primary_only else ("llm", "fallback")):
             cfg = self.cfg.get(name)
             if not cfg:
                 continue

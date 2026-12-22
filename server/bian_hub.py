@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import bian_apps
 import bian_agent
 import bian_plan
+import bian_owner
 import bian_condition
 from bian_manual import DesktopControl
 from addressee_detector import direct_stop
@@ -27,6 +28,9 @@ class Hub:
     def validate(config):
         if type(config.get("hub_timing",False)) is not bool:
             raise ValueError("hub_timing must be boolean")
+        if "owner_chat" in config and (type(config["owner_chat"]) is not bool or
+                config["owner_chat"] and (not config.get("bridge_url") or not bian_owner.local(config,"llm"))):
+            raise ValueError("owner_chat requires a bridge and a local primary model")
         bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
@@ -68,6 +72,8 @@ class Hub:
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
+        self.owner_chat = config.get("owner_chat") is True
+        self.owner_events = Deliveries(config["database"], "browser:" + config.get("profile", ""))
         self.seen = {}
         # A bridge trace is a turn, independent of the transport envelope ID.
         # A restarted Hub generates a fresh session epoch before accepting work.
@@ -213,11 +219,44 @@ class Hub:
         if op == "offline":
             self.detach_peer()
             return {"ok": True}
+        if op == "capabilities":
+            # No conversation, approval, user identity or device readings on this path.
+            if not self.authorized:
+                return {"paired":False}
+            return dict(paired=True, epoch=session.epoch, session=sid, agent=bool(self.agent),
+                        apps=bool(self.allowed), owner_chat=self.owner_chat)
         def current():
             return (self.peer == binding and device == session.prefs["paired"]
                     and data.get("epoch") == session.epoch and time.time() < data["expires"])
         if not current():
             return {}
+        if op == "owner_chat":
+            if (not self.owner_chat or self.busy or not isinstance(data.get("text"),str)
+                    or not 0 < len(data["text"].strip()) <= 180
+                    or not isinstance(data.get("event"),str)
+                    or not bian_owner.EVENT.fullmatch(data["event"])):
+                return {}
+            self.busy = True
+            try:
+                if (await self.owner_events.admit(data["event"],bridge=device)!="new"
+                        or not self.authorized or not current()):
+                    return {}
+                # This is stateless, unprivileged text. It must never call desktop(),
+                # the agent, the fallback provider or a private history reader.
+                turn = self.meter.turn()
+                outcome = "unavailable"
+                try:
+                    answer = await self.provider.chat(data["text"],[],turn,primary_only=True)
+                    if self.authorized and current():
+                        outcome = "replied"
+                        return dict(epoch=session.epoch,answer=answer)
+                    return {}
+                except (Unavailable,TimeoutError,OSError):
+                    return {}
+                finally:
+                    turn.defer(outcome)
+            finally:
+                self.busy = False
         if op in ("agent", "app") and "delivery" in data:
             event = data["delivery"]
             bridge = self.control.socket
