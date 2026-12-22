@@ -282,8 +282,15 @@ public partial class MainWindow : Window
             foreach(var a in new[]{"打开计算器","打开记事本","打开资源管理器","打开任务管理器","切换静音","音量小一点","音量大一点","播放或暂停","下一首"})
                 panel.Children.Add(Btn(a,()=>{try{Toast(Local(a)!);}catch{Toast("Windows 未确认这项操作");}},true));
             Heading("彼岸 Rover");Line(robot);
-            if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"运动中":"静止"));
+            if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"报告运动中":"未确认静止"));
             Command("急停并核验底盘",async()=>Toast(await Brake()));
+            if(hub && ScopedHub){
+                Heading("新板手控 · 仅仿真");
+                Command("准备单次点动",async()=>Toast(await DesktopClient.Manual("prepare")));
+                var controls=new WrapPanel();Body.Children.Add(controls);
+                foreach(var (title,action) in new[]{("前进","forward"),("后退","backward"),("左转","turn_left"),("右转","turn_right")})
+                    controls.Children.Add(Btn(title,async()=>Toast(await DesktopClient.Manual(action)),true));
+            }
             Heading("跨端续聊");
             Line(VoiceStatus());
             var consent=ScopedHub

@@ -9,6 +9,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from bian_manual import BoardControl
 import bian_agent
 import bian_apps
 import bian_identity as identity
@@ -154,7 +155,9 @@ class Gateway:
         try:
             await peer.hello(await ws.receive_json(timeout=6))
             previous, self.active = self.active, peer
+            self.link.control = peer.control
             if previous:
+                previous.control.invalidate()
                 previous.cancel()
                 await previous.ws.close()
             await peer.read()
@@ -167,7 +170,8 @@ class Gateway:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
             if self.active is peer:
-                self.active = None
+                self.active = self.link.control = None
+            peer.control.invalidate()
             await peer.close()
         return ws
 
@@ -209,6 +213,7 @@ class Voice:
     def __init__(self, gateway, ws, version):
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
+        self.control = BoardControl(self)
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450))
         self.codec = self.task = self.discovery = None
@@ -245,6 +250,7 @@ class Voice:
         self.codec = Codec(self.g.cfg.get("libopus"), params["frame_duration"])
         await self.send(
             "hello",
+            manual=self.control.negotiate(data.get("manual")),
             version=self.version,
             transport="websocket",
             audio_params=dict(
@@ -308,6 +314,10 @@ class Voice:
     async def brake(self):
         # Never accept a direction from the caller. The V1.5 board has no
         # device-side fencing for already issued commands or delayed packets.
+        if self.control.mode:
+            if (await self.control.stop())["ok"]:
+                return "新板已受理撤权，未确认物理静止，请现场检查。", "accepted"
+            return "新板撤权未确认，请立即现场停机。", "failed"
         unknown = ("刹车未确认，请立即现场停机。", "failed")
         if "self.chassis.move" not in self.tools:
             return unknown
@@ -419,7 +429,9 @@ class Voice:
             kind = obj["type"]
             if obj.get("session_id", self.session) != self.session:
                 continue
-            if kind == "mcp":
+            if kind == "manual_ack":
+                self.control.receive(obj)
+            elif kind == "mcp":
                 data = obj["payload"]
                 future = self.calls.get(data.get("id"))
                 if (

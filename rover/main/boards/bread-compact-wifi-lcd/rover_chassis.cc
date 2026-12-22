@@ -10,6 +10,7 @@
 #include <esp_log.h>
 #include <esp_rom_sys.h>
 #include <esp_timer.h>
+#include <esp_random.h>
 
 #define TAG "RoverChassis"
 
@@ -238,6 +239,7 @@ void RoverChassis::MotionTaskLoop() {
         auto observation = sensors_.sample();
         std::lock_guard<std::mutex> lock(mutex_);
         last_sample_ = observation;
+        manual_.tick(esp_timer_get_time(), !sleeping_);
         const auto flags = bian::faults(last_sample_, kWiring, esp_timer_get_time(), pca_online_);
         if (flags && (step_active_ || cur_left_pct_ || cur_right_pct_ || !queue_.empty())) {
             queue_.clear();
@@ -261,6 +263,7 @@ bool RoverChassis::Move(const std::string& direction, int speed_pct, int duratio
 
 void RoverChassis::Stop(bool active_brake) {
     std::lock_guard<std::mutex> lock(mutex_);
+    manual_.stop();
     queue_.clear();
     step_active_ = false;
     current_step_ = {0, 0, 0, false};
@@ -274,6 +277,29 @@ void RoverChassis::Stop(bool active_brake) {
     }
 }
 
+void RoverChassis::ManualSession(const std::string& session) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (session.empty()) manual_.disconnect();
+    else manual_.connect(session, esp_random());
+}
+
+std::string RoverChassis::ManualFrame(const std::string& session, const std::string& op,
+                                      const std::string& action, uint32_t seq, uint32_t fence) {
+    if (op == "stop") EmergencyStop();
+    std::lock_guard<std::mutex> lock(mutex_);
+    bool accepted = op == "stop";
+#ifdef CONFIG_BIAN_SIM_MANUAL
+    // No link from SimOutput to PCA, even in this explicitly synthetic build.
+    if (!accepted) accepted = manual_.request(session, fence, seq, op, action,
+        esp_timer_get_time(), motion_task_ && !sleeping_);
+#endif
+    return "{\"type\":\"manual_ack\",\"session_id\":\"" + session +
+        "\",\"seq\":" + std::to_string(seq) + ",\"fence\":" + std::to_string(manual_.fence()) +
+        ",\"ok\":" + (accepted ? "true" : "false") +
+        ",\"left\":" + std::to_string(manual_.output.left) +
+        ",\"right\":" + std::to_string(manual_.output.right) + "}";
+}
+
 void RoverChassis::EmergencyStop() {
     Stop(false);
     ESP_LOGW(TAG, "PWM off requested; check output readback");
@@ -281,6 +307,7 @@ void RoverChassis::EmergencyStop() {
 
 void RoverChassis::SetSleep(bool sleep) {
     std::lock_guard<std::mutex> lock(mutex_);
+    manual_.stop();
     if (sleep) {
         queue_.clear();
         step_active_ = false;

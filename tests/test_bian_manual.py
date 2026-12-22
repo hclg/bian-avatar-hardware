@@ -1,0 +1,124 @@
+"""Desktop HTTP -> reverse bridge -> authenticated WS -> real C++ lease."""
+import asyncio
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import test_bian_runtime as rt
+
+
+class Manual(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = rt.Offline.asyncSetUp
+    client = rt.Offline.client
+    add_hub = rt.Offline.add_hub
+    post = rt.Offline.post
+    pair = rt.Offline.pair
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.binary = Path(tmp.name) / "manual"
+        root = Path(__file__).resolve().parents[1]
+        subprocess.run(["c++", "-std=c++17", "-I", str(root / "rover/main/boards/bread-compact-wifi-lcd"),
+                        str(root / "tests/rover_manual.cc"), "-o", str(cls.binary)], check=True)
+
+    async def setup_car(self):
+        self.g.cfg["manual_sim"] = True
+        await self.add_hub(manual_sim=True)
+        sock = await self.server.ws_connect(rt.VOICE, headers=dict(
+            rt.ROVER, Authorization="Bearer " + rt.ENV["BIAN_ROVER_TOKEN"]))
+        self.addAsyncCleanup(sock.close)
+        await sock.send_json(dict(rt.HELLO, manual="sim-v1"))
+        hello = await sock.receive_json(timeout=2)
+        self.assertEqual(hello["manual"], "sim-v1")
+        session = hello["session_id"]
+        proc = await asyncio.create_subprocess_exec(str(self.binary), "peer",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        proc.stdin.write((session + "\n").encode())
+        self.armed, self.delay = asyncio.Event(), asyncio.Event()
+        self.delay.set()
+        self.count, self.ops = 0, []
+        self.replies = []
+
+        async def reply(msg):
+            await self.delay.wait()
+            await sock.send_json(msg)
+
+        async def peer():
+            async for frame in sock:
+                msg = frame.json()
+                if msg["type"] != "manual":
+                    continue
+                op = msg["op"]
+                self.ops.append(op)
+                line = f"{msg['seq']} {msg['fence']} {op} {msg['action'] or '-'}\n"
+                proc.stdin.write(line.encode())
+                ok, fence, left, right, self.count = map(int, (await proc.stdout.readline()).split())
+                ack = dict(type="manual_ack", session_id=session, seq=msg["seq"],
+                           ok=bool(ok), fence=fence, left=left, right=right)
+                if op == "arm":
+                    self.armed.set()
+                    self.replies.append(asyncio.create_task(reply(ack)))
+                else:
+                    await sock.send_json(ack)
+
+        job = asyncio.create_task(peer())
+
+        async def cleanup():
+            for task in [job, *self.replies]:
+                task.cancel()
+            await asyncio.gather(job, *self.replies, return_exceptions=True)
+            proc.stdin.close()
+            await proc.wait()
+        self.addAsyncCleanup(cleanup)
+        await self.pair()
+        return sock
+
+    async def prepare(self):
+        return (await self.post("manual", op="prepare"))["ticket"]
+
+    async def pulse(self, ticket):
+        return (await self.post("manual", op="pulse", ticket=ticket, action="turn_right"))["ok"]
+
+    async def test_positive_once_revoke_and_fresh(self):
+        await self.setup_car()
+        key = await self.prepare()
+        self.assertTrue(await self.pulse(key))
+        self.assertFalse(await self.pulse(key))
+        old = await self.prepare()
+        self.assertTrue((await self.post("revoke"))["revoked"])
+        self.assertFalse(await self.pulse(old))
+        self.assertTrue(await self.pulse(await self.prepare()))
+        self.assertEqual(self.count, 2)
+
+    async def test_stop_overtakes_delayed_arm(self):
+        await self.setup_car()
+        self.delay.clear()
+        pending = asyncio.create_task(self.pulse(await self.prepare()))
+        await asyncio.wait_for(self.armed.wait(), 1)
+        self.assertTrue((await self.post("revoke"))["revoked"])
+        self.delay.set()
+        self.assertFalse(await pending)
+        self.assertNotIn("pulse", self.ops)
+
+    async def test_bridge_loss_and_reconnect(self):
+        await self.setup_car()
+        old = await self.prepare()
+        await self.g.link.socket.close()
+        async with asyncio.timeout(6):
+            while not self.hub.connected or self.g.link.socket is None or self.g.link.socket.closed:
+                await asyncio.sleep(.03)
+        self.assertFalse(await self.pulse(old))
+        self.assertTrue(await self.pulse(await self.prepare()))
+        self.assertEqual(self.count, 1)
+
+    async def test_missing_ack_and_legacy_deny(self):
+        await self.setup_car()
+        self.delay.clear()
+        self.assertFalse(await self.pulse(await self.prepare()))
+        self.delay.set()
+        self.assertEqual(self.count, 0)
+        await rt.Offline.connect(self)
+        self.assertFalse((await self.post("manual", op="prepare"))["ok"])

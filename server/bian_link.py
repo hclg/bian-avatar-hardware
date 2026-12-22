@@ -30,6 +30,7 @@ class Broker:
         self.token = token
         self.socket = None
         self.pending = {}
+        self.control = None
 
     async def connect(self, request):
         if not self.token or not authenticated(request, self.token):
@@ -38,12 +39,28 @@ class Broker:
             raise web.HTTPConflict()
         ws = web.WebSocketResponse(heartbeat=15, max_msg_size=128_000, compress=False)
         self.socket = ws
+        jobs = set()
+
+        async def manual(control, data):
+            try:
+                result = await control.handle(ws, data) if control else {}
+                await ws.send_json(dict(id=data["id"], manual_result=result))
+            except (TypeError, KeyError, ValueError, OSError, RuntimeError):
+                await ws.close()
+
         try:
             await ws.prepare(request)
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     break
                 data = msg.json()
+                if data.get("manual") is True:
+                    if len(jobs) >= 8:
+                        break
+                    job = asyncio.create_task(manual(self.control, data))
+                    jobs.add(job)
+                    job.add_done_callback(jobs.discard)
+                    continue
                 future = self.pending.get(data["id"])
                 if future and not future.done() and isinstance(data["result"], dict):
                     future.set_result(data["result"])
@@ -51,9 +68,17 @@ class Broker:
             await ws.close()
         finally:
             self.socket = None
+            control = self.control
+            if control:
+                control.invalidate()
+            for job in jobs:
+                job.cancel()
             for future in self.pending.values():
                 if not future.done():
                     future.set_result({})
+            if control and control.mode:
+                await control.stop()
+            await asyncio.gather(*jobs, return_exceptions=True)
         return ws
 
     async def call(self, device, op, **fields):

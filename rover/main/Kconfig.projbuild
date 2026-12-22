@@ -1246,6 +1246,9 @@ menu "TAIJIPAI_S3_CONFIG"
 endmenu
 
 menu "Bian V1.5 diagnostics only (no motor enable)"
+    config BIAN_SIM_MANUAL
+        bool "Synthetic manual pulses (RAM only, no motor output)"
+        default n
     config BIAN_IMU
         bool "Commissioned MPU-6050 on address 0x68"
         default n

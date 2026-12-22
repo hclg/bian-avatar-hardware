@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 import bian_apps
 import bian_agent
+from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, secret
@@ -45,6 +46,7 @@ class Hub:
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
         self.connected = False
+        self.control = DesktopControl(self, config.get("manual_sim") is True)
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
@@ -105,16 +107,22 @@ class Hub:
                         headers={"Authorization": "Bearer " + self.link_token},
                     ) as ws:
                         self.connected = True
+                        self.control.socket = ws
                         async for msg in ws:
                             if msg.type != WSMsgType.TEXT:
                                 break
                             data = msg.json()
+                            if "manual_result" in data:
+                                self.control.receive(data)
+                                continue
                             result = await self.dispatch(data)
                             await ws.send_json({"id": data["id"], "result": result})
                 except (ClientError, OSError, ValueError, KeyError, RuntimeError, TypeError):
                     pass
                 finally:
                     self.connected = False
+                    self.control.socket = None
+                    self.control.invalidate()
                     if self.agent:
                         self.agent.expire(all_pending=True, voice_only=True)
                 await asyncio.sleep(3)
@@ -122,6 +130,9 @@ class Hub:
     async def desktop(self, text):
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
             raise ValueError()
+        if direct_stop(text) or clean(text) == "撤销运动授权":
+            if (await self.control.call({"op": "stop"})).get("revoked"):
+                return "新板已受理撤权，请现场确认静止。"
         if clean(text) == "撤销运动授权":
             return "没有可用运动许可，自动运动已禁用。"
         if direct_stop(text):
@@ -210,9 +221,15 @@ class Hub:
         try:
             data = await request.json()
             if name == "revoke":
-                return web.json_response(dict(ok=True, motion=False))
+                result = await self.control.call({"op": "stop"})
+                return web.json_response(dict(ok=True, motion=False, revoked=bool(result.get("revoked"))))
+            if name == "manual":
+                result = await self.control.call(data)
+                return web.json_response(result or dict(ok=False))
             if name == "update":
                 result = self.session.update(data)
+                if data.get("op") in ("pair", "clear"):
+                    await self.control.call({"op": "stop"})
                 if self.agent and data.get("op") in ("pair","clear"):
                     self.agent.expire(all_pending=True)
                 return web.json_response(result)

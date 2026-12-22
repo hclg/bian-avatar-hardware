@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include "sensor_port.h"
+#include "manual.h"
 #include <mutex>
 #include <string>
 #include <vector>
@@ -57,6 +58,9 @@ public:
     bool DriveRaw(int left_pct, int right_pct, int duration_ms = 800, bool active_brake = false);
     void Stop(bool active_brake = false);
     void EmergencyStop();
+    void ManualSession(const std::string& session);
+    std::string ManualFrame(const std::string& session, const std::string& op,
+                            const std::string& action, uint32_t seq, uint32_t fence);
 
     // Expressive choreographed actions: wiggle, spin_happy, nod, patrol, shy_retreat
     bool PerformAction(const std::string& action_name);
@@ -106,6 +110,7 @@ private:
     bool aht20_online_ = false;
     bool mpu6050_online_ = false;
 
+    bian::Manual manual_;
     bian::SensorPort sensors_;
     bian::Observation last_sample_{};
     RoverCalibration cal_;

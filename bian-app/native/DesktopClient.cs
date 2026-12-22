@@ -87,24 +87,53 @@ public static class DesktopClient
         }catch{}
         return "刹车已受理，轮输出未确认，请现场停机检查。";
     }
+    static string? ticket;
+    static int revision;
+    public static async Task<string> Manual(string action)
+    {
+        var current=Interlocked.Increment(ref revision);
+        var key=Interlocked.Exchange(ref ticket,null);
+        try {
+            if(action=="prepare"){
+                var result=await Post("manual",new {op="prepare"});
+                if(result["mode"]?.ToString()=="sim-v1" && result["ok"]?.GetValue<bool>()==true
+                    && current==revision && result["ticket"]?.ToString() is string value){
+                    ticket=value;
+                    return "仅模拟，三秒内点选一次方向。";
+                }
+            }else if(key!=null && action is ("forward" or "backward" or "turn_left" or "turn_right")){
+                var result=await Post("manual",new {op="pulse",ticket=key,action});
+                if(current==revision && result["mode"]?.ToString()=="sim-v1" && result["ok"]?.GetValue<bool>()==true)
+                    return "已核对一次模拟输出，未驱动电机。";
+            }
+        }catch { await NotifyRevoke(); }
+        return "手控未确认，请检查模拟配置、配对与连接，重新准备。";
+    }
     public static async Task<string> Stop()
     {
         // Never queue the direct brake behind the Hub or a conversation.
+        Interlocked.Increment(ref revision);
+        Interlocked.Exchange(ref ticket,null);
         var brake=DirectBrake();
         var revoke=NotifyRevoke();
         var answer=await brake;
-        return answer+(await revoke ? "" : "中枢撤权未确认。");
+        var status=await revoke;
+        if(status=="confirmed" && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")))
+            return "新板撤权已受理，请现场确认静止。";
+        return answer+(status=="confirmed"?"新板撤权已受理。":status=="offline"?"中枢撤权未确认。":"新板未回执。");
     }
-    static async Task<bool> NotifyRevoke()
+    static async Task<string> NotifyRevoke()
     {
-        if(!ScopedHub)return false;
+        if(!ScopedHub)return "offline";
         try {
             using var req=Request(HttpMethod.Post,"revoke");
             req.Content=Body(new{});
             using var deadline=new CancellationTokenSource(500);
             using var response=await Client.SendAsync(req,deadline.Token);
-            return response.IsSuccessStatusCode;
-        }catch{return false;}
+            response.EnsureSuccessStatusCode();
+            var result=await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken:deadline.Token);
+            return result?["revoked"]?.GetValue<bool>()==true?"confirmed":"unknown";
+        }catch{return "offline";}
     }
     static async Task<string> Read(StreamReader reader,Action<string> change,CancellationToken ct,bool needResult,Action? markPrivate)
     {
