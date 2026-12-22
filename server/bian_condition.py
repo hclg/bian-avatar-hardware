@@ -50,8 +50,12 @@ def read_request(text):
     subject = re.search("音量|电池|电量|(?:桌面|固件)构建", text)
     field = any(label in text for label in FIELDS)
     check = re.search("查|核对|看看|保存|记录|保留", text)
-    return bool(subject and (MARKER.search(text) or check and field)
-                or field and check and MARKER.search(text))
+    # An unsupported condition on a private field may use a different verb
+    # (e.g. asking to disclose the value). Keep it out of ordinary chat too.
+    private = any("我的"+f in text or f+"偏好" in text for f in FIELDS)
+    condition = MARKER.search(text)
+    return bool(subject and (condition or check and field)
+                or condition and (private or field and check))
 
 
 _POLITE = r"(?:麻烦你[,，]?|请(?:帮我)?)?"

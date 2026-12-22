@@ -174,6 +174,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                      "如果电池电量不低于9就别核对音乐", "若温度高于30就查颜色",
                      "如果固件构建通过且桌面构建失败再检查饮品", "若湿度不大就不要核对称呼",
                      "若电量小于3.5%才查称呼", "若电量低于三十就检查我的颜色和饮品",
+                     "如果室温低于二十就告诉我饮品偏好", "若今天晴天就读出我的称呼",
                      "若音量超过五且电量低于十一则检查音乐并记住我的颜色是绿"):
             for channel in ("stream", "gateway"):
                 reply, private = await loop.submit(channel, goal)
