@@ -8,6 +8,7 @@ from addressee_detector import direct_stop, command, SILENCE, spoken_cue, QUOTED
 from bian_media import Codec
 from bian_keyword import Window
 from bian_phase import origin
+from bian_decoder import lease
 
 
 class Playback:
@@ -137,7 +138,7 @@ class Monitor:
         self.playback = playback
         self.model = voice.g.providers.recognizer
         self.guard = voice.g.providers.guard
-        self.stream = self.model.online.create_stream()
+        self.stream = None
         self.frames = asyncio.Queue(maxsize=302)
         self.size = 0
         self.time = 0.
@@ -205,6 +206,14 @@ class Monitor:
         return self.job
 
     def partial(self, frame):
+        if self.decided or self.brake:
+            return False
+        with self.model.online_lock.hold("partial",self.voice.trace,self.first):
+            if self.stream is None:
+                self.stream = self.model.online.create_stream()
+            return self._partial(frame)
+
+    def _partial(self, frame):
         import numpy as np
         if self.decided or self.brake:
             return False
@@ -256,7 +265,7 @@ class Monitor:
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
         decoder = self.model.stop_decoder or self.model
         self.mark("natural_wait")
-        with decoder.lock:
+        with lease(decoder.lock,"natural",self.voice.trace,self.first,urgent=True):
             self.mark("natural_enter")
             cues = []
             for pad in (0, 1280):
@@ -286,24 +295,22 @@ class Monitor:
         # The button may stay held after a rejected pinyin stream. One independent,
         # full-buffer pass, never a substring and never a conversation or grant.
         import numpy as np
-        if not self.model.lock.acquire(blocking=False):
-            return False
-        try:
+        with lease(self.model.lock,"pause",self.voice.trace,self.first,urgent=True,blocking=False) as ok:
+            if not ok:
+                return False
             x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
             return any(self.cue(self.model.decode(x, 1., pad)) == "stop" for pad in (0, 1280))
-        finally:
-            self.model.lock.release()
 
     def faint(self, pcm):
         x = lift(pcm, self.voice.segment.threshold)
-        if x is None or not self.model.lock.acquire(blocking=False):
+        if x is None:
             return False
-        try:
+        with lease(self.model.lock,"weak",self.voice.trace,self.first,urgent=True,blocking=False) as ok:
+            if not ok:
+                return False
             # Require agreement across raw tempo and the existing primary decoder.
             # No keyword fragments, text substitution or delivery to the agent.
             return direct_stop(self.model.decode(x, 1., 0)) and direct_stop(self.model.decode(x))
-        finally:
-            self.model.lock.release()
 
     async def run(self):
         result = await self.scan()

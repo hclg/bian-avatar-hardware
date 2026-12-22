@@ -30,7 +30,7 @@ class Clock(phase.Observer):
             # used by ordinary utterance processing before it can run.
             finish = Buffered.finish
             def busy(normal):
-                with normal.model.lock:
+                with normal.model.lock.hold("pressure",normal.trace,normal.first):
                     time.sleep(2.25)
                 return finish(normal)
             stack.enter_context(patch.object(Buffered,"finish",busy))
@@ -45,7 +45,9 @@ class Clock(phase.Observer):
         snap = self.peer.trace.report()
         rx = [round((self.peer.trace.start*1e-9-start)*1000+us/1000-frame*60,3)
               for us,stage,_,frame in snap["events"] if stage=="rx"]
-        return dict(loop=snap["loop"],queue=snap["max_pending"],control=self.control,
+        if snap["lock_dropped"]:
+            raise ValueError("truncated lock audit")
+        return dict(locks=snap["locks"],loop=snap["loop"],queue=snap["max_pending"],control=self.control,
                     compute=snap["compute"],rx_offset=rx,active=len(self.peer.scans))
 
     def finish(self,rows,start):

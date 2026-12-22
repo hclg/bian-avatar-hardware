@@ -98,14 +98,31 @@ class Gateway:
         self.active = None
         self.seen = {}
         self.stop_workers = None
+        self.stop_slots = asyncio.BoundedSemaphore(2)
 
     async def stop_work(self, fn, *args):
         # A saturated ordinary inference pool must not queue the independent
         # detector. One pair per gateway, shared across reconnects, lazy startup.
         if self.stop_workers is None:
             self.stop_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stop")
-        return await asyncio.get_running_loop().run_in_executor(
-            self.stop_workers, copy_context().run, fn, *args)
+        # ThreadPoolExecutor queues are unbounded and cancelling an asyncio
+        # waiter cannot interrupt native work. Reserve before submitting and
+        # return the slot only when the worker really finishes.
+        await self.stop_slots.acquire()
+        try:
+            job = asyncio.get_running_loop().run_in_executor(
+                self.stop_workers, copy_context().run, fn, *args)
+        except BaseException:
+            self.stop_slots.release()
+            raise
+
+        def finished(result):
+            self.stop_slots.release()
+            if not result.cancelled():
+                result.exception()
+
+        job.add_done_callback(finished)
+        return await asyncio.shield(job)
 
     async def close_stop_workers(self, app):
         if self.stop_workers:
@@ -654,7 +671,8 @@ class Voice:
                     model = self.g.providers.recognizer
                     if model and self.segment.voice_ms:
                         if self.recognition is None:
-                            self.recognition = PendingSpeech(model)
+                            self.recognition = PendingSpeech(
+                                model,self.trace,self.segment.first_voiced_frame)
                             pcm = bytes(self.segment.audio)
                         self.recognition.feed(pcm)
                     if done and not self.manual:

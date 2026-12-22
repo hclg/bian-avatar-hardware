@@ -10,7 +10,9 @@ from pathlib import Path
 class PendingSpeech:
     """One bounded Segment, decoded in order without stalling the WS control reader."""
 
-    def __init__(self, model):
+    def __init__(self, model, trace=None, first=0):
+        self.trace, self.first = trace, first
+        self.native_cancel = None
         # At most 15 seconds with the shortest supported frame, and a final sentinel.
         self.greeting = self.brake = False
         self.readback = ""
@@ -23,6 +25,10 @@ class PendingSpeech:
 
     async def _decode(self, model):
         stream = await asyncio.to_thread(model.stream)
+        from bian_spot import Buffered
+        if isinstance(stream,Buffered):
+            self.native_cancel = stream.cancelled
+            stream.trace,stream.first = self.trace,self.first
         while (pcm := await self.frames.get()) is not None:
             await asyncio.to_thread(stream.feed, pcm)
         text = await asyncio.to_thread(stream.finish)
@@ -36,6 +42,8 @@ class PendingSpeech:
         return await self.worker
 
     def cancel(self):
+        if self.native_cancel is not None:
+            self.native_cancel.set()
         self.worker.cancel()
 
 

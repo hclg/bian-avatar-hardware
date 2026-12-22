@@ -10,6 +10,7 @@ import subprocess
 import threading
 
 from bian_media import mono24
+from bian_decoder import Gate, lease
 from addressee_detector import NAME, command, BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED, direct_stop
 
 
@@ -40,8 +41,8 @@ def checked(folder, hashes):
 
 class LocalDecoder:
     """A single native session and mutex. Never enter one session concurrently."""
-    def __init__(self,so,model):
-        self.lock = threading.Lock()
+    def __init__(self,so,model,kind="shared"):
+        self.lock = Gate(kind)
         self.engine = so.OfflineRecognizer.from_paraformer(
             paraformer=str(model / "model_int8.onnx"), tokens=str(model / "vocab.txt"), num_threads=1)
 
@@ -122,7 +123,9 @@ class Paraformer(LocalDecoder):
         if type(isolated) is not bool or isolated and self.online is None:
             raise ValueError("isolated_stop requires acoustic_v2 and a boolean")
         super().__init__(so,model)
-        self.stop_decoder = LocalDecoder(so,model) if isolated else None
+        self.stop_decoder = LocalDecoder(so,model,"isolated") if isolated else None
+        self.wake_lock = Gate("wake")
+        self.online_lock = Gate("online")
         self.kws = None
         if wake:
             words = Path(__file__).resolve().parents[1] / "runtime/wake.txt"
@@ -136,7 +139,7 @@ class Paraformer(LocalDecoder):
     def stream(self):
         return Buffered(self)
 
-    def greeting(self, x):
+    def greeting(self, x, turn):
         import numpy as np
         # Only an initial name, a pause and an independently decoded exact salutation.
         if not self.kws or len(x) > 48000:
@@ -148,14 +151,20 @@ class Paraformer(LocalDecoder):
             size = len(list(group))
             if not voiced and size >= 4 and 10 <= offset < 50 and loud[offset+size:].sum() >= 6:
                 split = (offset + size//2)*320
-                stream = self.kws.create_stream()
-                stream.accept_waveform(16000, np.pad(x[:split], (0, 9600)))
-                stream.input_finished()
-                while self.kws.is_ready(stream):
-                    self.kws.decode_stream(stream)
-                    if self.kws.get_result(stream) == "彼岸":
-                        return self.decode(x[split:]) in ("你好", "在吗", "你在吗")
-                return False
+                # The keyword engine is separate. Never hold two sessions at once.
+                with self.wake_lock.hold("wake",turn.trace,turn.first):
+                    if turn.cancelled.is_set():
+                        return False
+                    stream = self.kws.create_stream()
+                    stream.accept_waveform(16000, np.pad(x[:split], (0, 9600)))
+                    stream.input_finished()
+                    while self.kws.is_ready(stream):
+                        self.kws.decode_stream(stream)
+                        if self.kws.get_result(stream) == "彼岸":
+                            break
+                    else:
+                        return False
+                return turn.view("greeting",x[split:]) in ("你好", "在吗", "你在吗")
             offset += size
         return False
 
@@ -164,6 +173,8 @@ class Buffered:
     def __init__(self, model):
         self.model = model
         self.audio = bytearray()
+        self.trace, self.first = None, 0
+        self.cancelled = threading.Event()
         self.greeting = self.brake = False
         self.readback = ""
 
@@ -172,33 +183,38 @@ class Buffered:
             raise ValueError("local ASR over 15 seconds")
         self.audio.extend(pcm)
 
+    def view(self,stage,*args):
+        if self.cancelled.is_set():
+            return ""
+        with lease(self.model.lock,stage,self.trace,self.first):
+            if self.cancelled.is_set():
+                return ""
+            return self.model.decode(*args)
+
     def finish(self):
         import numpy as np
         x = np.frombuffer(self.audio, dtype=np.int16).astype(np.float32)/32768
-        with self.model.lock:
-            text = self.model.decode(x)
-            if self.model.online and direct_stop(text):
-                return text
-            if not (CONTROL.search(text) or NEGATIVE.search(text) or QUOTED.search(text)):
-                self.greeting = self.model.greeting(x)
-                # A second open-vocabulary decode may recover an exact local query.
-                # Keep both the raw transcript and addressing decision authoritative for effects.
-                allowed = {"你好", "在吗", "你在吗", "系统状态", "机器人状态", "硬件状态"}
-                if text and text not in allowed and not self.greeting and len(x) <= 48000:
-                    variants = [self.model.decode(x, 1., pad) for pad in (0, 1280)]
-                    if (self.model.named_brake and NAME.match(text) and not direct_stop(text)
-                            and command(text) not in SILENCE and 2 <= len(command(text)) <= 5):
-                        # Require the same explicit initial address at both existing alignments.
-                        # A final full-utterance native-speed pass can only request a brake.
-                        name = NAME.match(text)[0]
-                        if all(v.startswith(name) and command(v) not in SILENCE for v in variants):
-                            final = self.model.decode(x, 1., 3200)
-                            self.brake = (final.startswith(name) and len(command(final)) >= 2
-                                          and direct_stop(final))
-                    answers = set(variants) & allowed
-                    if len(answers) == 1:
-                        self.readback = answers.pop()
+        text = self.view("primary",x)
+        if self.cancelled.is_set() or self.model.online and direct_stop(text):
             return text
+        if not (CONTROL.search(text) or NEGATIVE.search(text) or QUOTED.search(text)):
+            self.greeting = self.model.greeting(x,self)
+            # Each view is a complete independent native stream. Stop waiters
+            # need not sit through the whole sequence of ordinary alternates.
+            allowed = {"你好", "在吗", "你在吗", "系统状态", "机器人状态", "硬件状态"}
+            if text and text not in allowed and not self.greeting and len(x) <= 48000:
+                variants = [self.view("alternate",x,1.,pad) for pad in (0,1280)]
+                if (self.model.named_brake and NAME.match(text) and not direct_stop(text)
+                        and command(text) not in SILENCE and 2 <= len(command(text)) <= 5):
+                    name = NAME.match(text)[0]
+                    if all(v.startswith(name) and command(v) not in SILENCE for v in variants):
+                        final = self.view("named",x,1.,3200)
+                        self.brake = (final.startswith(name) and len(command(final)) >= 2
+                                      and direct_stop(final))
+                answers = set(variants) & allowed
+                if len(answers) == 1:
+                    self.readback = answers.pop()
+        return text
 
 
 def features(pcm, robust=False):

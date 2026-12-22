@@ -6,6 +6,12 @@ from collections import deque
 from contextvars import ContextVar
 import time
 
+if __name__=="__main__" and __package__ is None:
+    import sys
+    from pathlib import Path
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+from bian_decoder import KINDS, PASSES
+
 origin = ContextVar("first_voiced_frame", default=0)
 STAGES = frozenset("""
 listen abort rx decoded onset overlap edge queued stream finish
@@ -79,6 +85,8 @@ class Timeline:
         self.loop = LoopProbe()
         self.depth = 0
         self.compute = deque(maxlen=512)
+        self.locks = deque(maxlen=2048)
+        self.lock_count = 0
 
     def add(self, stage, frame=0, turn=None):
         turn = origin.get() if turn is None else turn
@@ -90,6 +98,16 @@ class Timeline:
             self.total += 1
             self.events.append(((self.clock()-self.start)//1000,stage,turn,frame))
 
+    def decoder(self, sample):
+        # No text, persistent ids or native thread handles. Only internal passes.
+        if (len(sample)!=12 or sample[0] not in KINDS or sample[1] not in PASSES
+                or sample[3] not in PASSES|{"free"}
+                or any(type(n) is not int or n<0 for i,n in enumerate(sample) if i not in (0,1,3))):
+            return
+        with self.lock:
+            self.lock_count += 1
+            self.locks.append(sample)
+
     def cpu(self, first, us):
         if type(first) is int and type(us) is int and first>0 and us>=0:
             with self.lock:
@@ -100,9 +118,12 @@ class Timeline:
             events = list(self.events)
             total = self.total
             compute = list(self.compute)
+            locks = list(self.locks)
+            lost = self.lock_count-len(locks)
         return dict(columns=["us","stage","first_voiced_frame","frame"],
                     dropped=max(0,total-len(events)),events=events,
-                    loop=self.loop.report(),max_pending=self.depth,compute=compute)
+                    loop=self.loop.report(),max_pending=self.depth,compute=compute,
+                    locks=locks,lock_dropped=lost)
 
 
 def count(value):
@@ -132,6 +153,24 @@ def hub_report(data):
         raise ValueError("not a Hub diagnostic")
     return dict(ms={k:summary(data[k]) for k in ("loop","dispatch","control")},
                 max_pending=count(data["max_pending"]),physical_stop_verified=False)
+
+
+def decoder_summary(report):
+    data = report.get("locks",[])
+    if (report.get("lock_dropped",0)!=0 or not isinstance(data,list) or len(data)>2048):
+        raise ValueError("truncated decoder window")
+    holds = {}
+    for kind,stage,first,owner,other,depth,wait,overlap,wall,cpu,inspect,offset in data:
+        if (kind not in KINDS or stage not in PASSES or owner not in PASSES|{"free"}
+                or any(type(n) is not int or not 0<=n<2**63
+                       for n in (first,other,depth,wait,overlap,wall,cpu,inspect,offset))
+                or overlap>wait or (owner=="free" and (overlap or other))):
+            raise ValueError("bad decoder sample")
+        group = holds.setdefault(f"{kind}/{stage}/{owner}",{})
+        for key,value in (("wait",wait),("initial_holder",overlap),("hold",wall),
+                          ("thread_cpu",cpu),("inspect",inspect)):
+            group.setdefault(key,[]).append(value/1000)
+    return {label:{k:distribution(v) for k,v in metrics.items()} for label,metrics in holds.items()}
 
 
 def aggregate(report):
@@ -186,6 +225,7 @@ def aggregate(report):
         samples.append(count(us)/1000)
     intervals["natural_cpu"] = distribution(samples)
     return dict(counts=dict(observed),ms=intervals,max_pending=count(report.get("max_pending",0)),
+                decoder_ms=decoder_summary(report),
                 unconfirmed=observed["stop_request"]-observed["ack_ok"],
                 physical_stop_verified=False)
 
