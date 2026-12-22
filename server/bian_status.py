@@ -130,10 +130,20 @@ def render(kind, state):
 
 
 async def query(voice, kind, turn):
+    return await _query(voice, kind, turn, None)
+
+
+async def probe(voice, kind, epoch, turn):
+    if kind not in ("paired", "battery", "volume") or not isinstance(epoch, str) or not epoch:
+        return None
+    return await _query(voice, kind, turn, epoch)
+
+
+async def _query(voice, kind, turn, required_epoch):
     """Read over the authenticated WS and check the same pairing before and after."""
     gateway = voice.g
     bridge = gateway.link.socket
-    unavailable = "没有核实到当前设备的状态。", "unavailable"
+    unavailable = None if required_epoch else ("没有核实到当前设备的状态。", "unavailable")
     start = time.monotonic()
 
     def current():
@@ -158,18 +168,30 @@ async def query(voice, kind, turn):
         async with asyncio.timeout(MAX_AGE):
             if voice.discovery:
                 await asyncio.shield(voice.discovery)
-            if TOOL not in voice.tools:
+            if kind != "paired" and TOOL not in voice.tools:
                 return unavailable
             epoch = await paired()
-            if not epoch or not current():
+            if not epoch or not current() or required_epoch and epoch != required_epoch:
                 return unavailable
+            if kind == "paired" and required_epoch:
+                return {}
             count = 1
             result = await voice.rpc("tools/call", name=TOOL, arguments={})
             # Reject future samples on arrival, and stale ones after the second pairing check.
             readings(result, voice)
             if not current() or await paired() != epoch or not current():
                 return unavailable
-            return render(kind, readings(result, voice))
+            state = readings(result, voice)
+            if required_epoch:
+                # Conditions need positive evidence of sampling time, beyond an RPC round trip.
+                doc = json.loads(result["content"][0]["text"], object_pairs_hook=_unique)
+                section, key_name = ("battery", "level") if kind == "battery" else ("audio_speaker", "volume")
+                stamps = [d[k] for d in (doc, doc[section])
+                          for k in ("sampled_at", "observed_at", "timestamp") if k in d]
+                if not stamps:
+                    return None
+                return dict(value=state[key_name], age=time.time()-min(stamps))
+            return render(kind, state)
     except (TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             RecursionError, OverflowError, OSError, RuntimeError):
         return unavailable

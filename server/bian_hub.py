@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 import bian_apps
 import bian_agent
 import bian_plan
+import bian_condition
 from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
@@ -48,6 +49,8 @@ class Hub:
 
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
+        self.receipts = bian_condition.Receipts(self)
+        self.probe = bian_condition.Probe(self)
         self.connected = False
         self.control = DesktopControl(self, config.get("manual_sim") is True)
         self.launch = launch
@@ -123,6 +126,9 @@ class Hub:
                             if msg.type != WSMsgType.TEXT:
                                 break
                             data = msg.json()
+                            if "probe_result" in data:
+                                self.probe.receive(data)
+                                continue
                             if "manual_result" in data:
                                 self.control.receive(data)
                                 continue
@@ -136,6 +142,7 @@ class Hub:
                     pass
                 finally:
                     self.connected = False
+                    self.probe.disconnect()
                     self.control.socket = None
                     self.control.invalidate()
                     if self.agent:
@@ -254,7 +261,7 @@ class Hub:
             if name == "claim":
                 return web.json_response((self.agent and self.agent.claim()) or self.session.claim("pc"))
             if name == "build":
-                return web.json_response(self.session.build(data))
+                return web.json_response(self.receipts.build(data))
             if name in ("chat", "stream"):
                 reply = await self.desktop(data["message"])
                 return web.json_response(dict(ok=True, reply=reply, private=bian_agent.matches(clean(data["message"]))))

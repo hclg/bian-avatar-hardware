@@ -25,6 +25,9 @@ def check(config):
         raise ValueError("profiles, tasks and memory belong on the Windows Hub")
     if role == "hub" and {"bridge", "registry", "advertise", "libopus"}.intersection(config):
         raise ValueError("device and speech settings belong on the gateway")
+    if "condition_reads" in config and (role != "gateway" or type(config["condition_reads"]) is not bool
+            or config["condition_reads"] and config.get("bridge") is not True):
+        raise ValueError("condition reads need a paired gateway bridge")
     if "agent" in config and type(config["agent"]) is not bool:
         raise ValueError("agent must be boolean")
     if role == "hub" and "hindsight" in config and config.get("agent") is not True:

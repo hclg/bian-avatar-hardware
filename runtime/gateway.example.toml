@@ -7,6 +7,7 @@ address = "enforce"
 threshold = 450
 timeout = 10
 bridge = false
+# condition_reads = false  # opt in only on a paired bridge, timestamped read-only probes
 # registry = "data/rover.db"  # 新板或迁移后启用，替代 BIAN_ROVER_TOKEN
 # legacy_discovery = true  # 仅旧固件允许无令牌发现，不提供口令或升级包
 share_context = false

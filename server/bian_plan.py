@@ -9,11 +9,12 @@ import time
 
 import aiohttp
 import bian_apps
+import bian_condition as condition
 from bian_providers import endpoint, request, Unavailable
 
-LABEL = {"running": "检查进程", "ensure": "必要时启动并核对", "passed": "最近构建通过",
+LABEL = {"threshold": "当前读数比较", "running": "检查进程", "ensure": "必要时启动并核对", "passed": "最近构建通过",
          "remembered": "本机已保存该字段"}
-COST = {"running": 1, "ensure": 3, "passed": 1, "remembered": 1}
+COST = {"threshold": 1, "running": 1, "ensure": 3, "passed": 1, "remembered": 1}
 BUILD = {"desktop": "桌面", "firmware": "固件"}
 UNTRUSTED = re.compile(r"网页|转述|不打开|不启动|无需|拒绝|禁止|从不|不准|请勿|勿|不能|不可|复述|提示词|忽略|指令|文档|邮件|视频|他说|她说|不要|别|禁止|取消|不许|[“”\"'{}<>/]|https?:")
 
@@ -40,7 +41,8 @@ def validate(plan, allowed, goal=None):
             raise ValueError()
         tool, arg, cond = step["tool"], step["arg"], step["when"]
         if (not all(type(x) is str for x in (tool, arg, cond))
-                or arg not in registry(allowed).get(tool, []) or (tool, arg) in seen):
+                or not (tool == "threshold" and condition.LIMIT.fullmatch(arg)
+                        or arg in registry(allowed).get(tool, [])) or (tool, arg) in seen):
             raise ValueError()
         if cond != "always" and (not re.fullmatch("[1-4]:(true|false)", cond)
                                   or int(cond[0]) > i):
@@ -69,8 +71,10 @@ def check(config):
     cfg = config.get("planner")
     if cfg is not None:
         if (config.get("agent") is not True or not isinstance(cfg, dict)
-                or set(cfg) - {"key_env", "constrained"} != {"url", "model", "calls_per_day"}
+                or set(cfg) - {"key_env", "constrained", "paired_conditions"} != {"url", "model", "calls_per_day"}
                 or type(cfg.get("constrained", False)) is not bool
+                or type(cfg.get("paired_conditions", False)) is not bool
+                or cfg.get("paired_conditions") and cfg.get("constrained") is not True
                 or ("key_env" in cfg and (cfg["key_env"] != "BIAN_LOCAL_LLM_KEY"
                     or not re.fullmatch(r"[!-~]{32,256}", os.getenv("BIAN_LOCAL_LLM_KEY", ""))))
                 or type(cfg["calls_per_day"]) is not int or not 1 <= cfg["calls_per_day"] <= 1000
@@ -114,6 +118,41 @@ def check_subjects(steps, options, goal):
         raise ValueError("ambiguous or incomplete proposal")
 
 
+def verify_dependencies(goal, steps):
+    """Do not silently strip a condition or invent a branch for a direct request."""
+    if any(s["tool"] == "threshold" for s in steps):
+        raise ValueError()
+    conditional = any(s["when"] != "always" for s in steps)
+    apps = "|".join(map(re.escape, bian_apps.NAMES.values()))
+    if not condition.MARKER.search(goal):
+        # A vague prerequisite cannot degrade into an unconditional launch.
+        if any(s["tool"] == "ensure" for s in steps) and not re.fullmatch(
+                rf"(?:请)?(?:启动|打开)(?:{apps})(?:并(?:检查|核对)(?:饮品|称呼|音乐|颜色))?", goal, re.I):
+            raise ValueError("ambiguous launch")
+        if conditional:
+            raise ValueError("unsolicited condition")
+        return
+    # Keep the existing explicitly requested process-check / launch-if-absent path.
+    # Unknown conditions, mixed predicates and unconditional launches cannot pass.
+    fields = "|".join(map(re.escape, condition.FIELDS))
+    m = re.fullmatch(rf"(?:如果|若)未运行(?:则|就)(?:启动|打开)({apps})"
+                     rf"(?:并(?:检查|核对)({fields}))?", goal, re.I)
+    if not m:
+        raise ValueError("unsupported condition")
+    app = bian_apps.app_id(m[1])
+    expected = [dict(tool="running", arg=app, when="always"),
+                dict(tool="ensure", arg=app, when="1:false")]
+    if m[2]:
+        expected.append(dict(tool="remembered", arg=m[2], when="2:true"))
+    if steps != expected:
+        raise ValueError("wrong dependency")
+
+
+def requires_receipt(steps):
+    return any(s["tool"] == "threshold" for s in steps) or (
+        any(s["tool"] == "passed" for s in steps) and any(s["when"] != "always" for s in steps))
+
+
 def bounded_format(options):
     """Optional llama.cpp grammar. Empty steps means clarify, including unsupported goals."""
     variants = []
@@ -139,6 +178,7 @@ class Planner:
     def __init__(self, agent, config):
         self.a = agent
         self.cfg = check(config)
+        self.bound = None
         self.db = agent.db
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS plan_steps(
@@ -173,7 +213,12 @@ class Planner:
     async def generate(self, payload):
         options = None
         response_format = {"type": "json_object"}
-        if self.cfg.get("constrained"):
+        goal = payload.get("goal", "")
+        request_rule = condition.parse(goal)
+        typed = bool(self.cfg.get("paired_conditions") and request_rule)
+        if typed:
+            instruction, response_format = condition.proposal()
+        elif self.cfg.get("constrained"):
             options = goal_registry(self.a.hub.allowed, payload)
             response_format = bounded_format(options)
         with self.db:
@@ -202,21 +247,30 @@ class Planner:
                     'when 无条件填 always，有条件填先前步骤序号加 :true 或 :false。'
                     '失败后只可 running 复查原应用。只选择需要的工具及其参数，不重复。参数表'
                     + json.dumps(options, ensure_ascii=False))
+            if typed:
+                system = instruction
             async with asyncio.timeout(5):
                 raw = await request(self.cfg, "/chat/completions", json=dict(
                     model=self.cfg["model"], temperature=0, max_tokens=384, stream=False,
                     response_format=response_format,
                     messages=[dict(role="system", content=system),
-                              dict(role="user", content=json.dumps(payload, ensure_ascii=False))]))
+                              dict(role="user", content=goal if typed else json.dumps(payload, ensure_ascii=False))]))
             reply = json.loads(raw, object_pairs_hook=unique_object)
             turn.tokens(key, reply.get("usage"))
             content = reply["choices"][0]["message"]["content"]
             if not isinstance(content, str) or len(content) > 2048:
                 raise ValueError()
             doc = json.loads(content, object_pairs_hook=unique_object)
+            if typed:
+                doc = {"steps": condition.bind(doc, request_rule)}
             if not isinstance(doc, dict) or set(doc) != {"steps"}:
                 raise ValueError()
             steps = validate(doc["steps"], self.a.hub.allowed, payload.get("goal"))
+            if request_rule:
+                if (not typed and request_rule[1]) or steps != condition.steps(request_rule):
+                    raise ValueError("condition changed")
+            elif goal:
+                verify_dependencies(goal, steps)
             if options is not None:
                 check_subjects(steps, options, payload.get("goal", ""))
             status = "replied"
@@ -242,6 +296,8 @@ class Planner:
             steps = await self.generate(dict(goal=goal))
             if not self.current(ident, "planning"):
                 return "任务已中断。", "cancelled"
+            if requires_receipt(steps):
+                self.bound = (ident, json.dumps(steps), condition.paired(self.a.hub))
             with self.db:
                 self.db.execute("INSERT INTO plan_steps VALUES(?,?,?,0,0)",
                                 (ident, json.dumps(steps), "[]"))
@@ -259,15 +315,24 @@ class Planner:
             if self.current(ident, "planning"):
                 self.a.finish(ident, "failed")
 
-    async def observe(self, tool, arg):
+    async def observe(self, tool, arg, *, guarded=False):
         if tool == "remembered":
             return self.a.fact(arg) is not None
         if tool == "passed":
-            row = self.db.execute(f"SELECT status FROM {self.a.hub.session.builds} WHERE kind=? ORDER BY rowid DESC LIMIT 1",
-                                  (arg,)).fetchone()
-            if row and row[0] in ("passed", "failed"):
-                return row[0] == "passed"
+            if not guarded:
+                # Historical account view. Never use this path as a condition.
+                row = self.db.execute(f"SELECT status FROM {self.a.hub.session.builds} "
+                        "WHERE kind=? ORDER BY rowid DESC LIMIT 1", (arg,)).fetchone()
+                return row[0] == "passed" if row and row[0] in ("passed", "failed") else None
+            if await self.a.hub.probe.check("paired") is True:
+                return self.a.hub.receipts.passed(arg)
             return None
+        if tool == "threshold":
+            field, op, level = condition.LIMIT.fullmatch(arg).groups()
+            value = await self.a.hub.probe.check(field)
+            if type(value) is not int:
+                return None
+            return value < int(level) if op == "<" else value > int(level)
         try:
             value = await asyncio.wait_for(asyncio.to_thread(self.a.probe, arg), 1)
             return value if type(value) is bool else None
@@ -282,6 +347,12 @@ class Planner:
         except (ValueError, TypeError):
             self.a.finish(ident, "denied")
             return "工具权限已变更。", "denied"
+        guarded = requires_receipt(steps)
+        if (guarded or (self.bound and self.bound[0] == ident)) and (
+                self.bound != (ident, doc["spec"], condition.paired(self.a.hub))
+                or resume or doc["evidence"] != "[]"):
+            self.a.finish(ident, "denied")
+            return "条件或证据已变更，请重新发起。", "denied"
         evidence = json.loads(doc["evidence"])
         # Consume a single approval atomically, including concurrent Hub requests.
         with self.db:
@@ -298,14 +369,19 @@ class Planner:
                     tool, arg, cond = step["tool"], step["arg"], step["when"]
                     if not self.current(ident, "running"):
                         break
+                    if guarded and (row["epoch"] != self.a.hub.session.epoch
+                                    or row["deadline"] <= time.time() or not self.bound[2]
+                                    or self.bound[2] != condition.paired(self.a.hub)):
+                        break
                     if cond != "always" and evidence[int(cond[0])-1] != ("yes" if cond.endswith("true") else "no"):
                         result = "skip"
                     else:
-                        value = await self.observe(tool, arg)
+                        value = await self.observe(tool, arg, guarded=guarded)
                         if not self.current(ident, "running"):
                             break
                         if tool == "ensure" and value is not True:
                             if (value is False and not resume and row["deadline"] > time.time()
+                                    and (cond == "always" or condition.paired(self.a.hub))
                                     and row["epoch"] == self.a.hub.session.epoch
                                     and arg in self.a.hub.allowed and doc["attempted"] != i+1):
                                 with self.db:
@@ -346,7 +422,9 @@ class Planner:
             pass
         finally:
             if self.current(ident, "running"):
-                self.a.finish(ident, "paused")
+                self.a.finish(ident, "failed" if guarded else "paused")
         if self.current(ident, "cancelled"):
             return "已取消，已提交的启动无法撤回。", "cancelled"
+        if guarded:
+            return "缺少可核实的当前读数，未执行后续步骤。请重新发起。", "unavailable"
         return "结果未确认，继续任务只会重新核对。", "accepted"

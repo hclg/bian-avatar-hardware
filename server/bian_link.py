@@ -8,6 +8,8 @@ import uuid
 
 from aiohttp import WSMsgType, web
 
+import bian_condition
+
 
 def secret(name):
     value = os.environ.get(name, "")
@@ -41,6 +43,15 @@ class Broker:
         self.socket = ws
         jobs = set()
 
+        async def probe(control, data):
+            try:
+                reply = await bian_condition.answer(control, ws, data)
+                await ws.send_json(dict(id=data["id"], probe_result=reply))
+            except (TypeError, KeyError, ValueError, OSError, RuntimeError):
+                await ws.close()
+
+        sensor = None
+
         async def manual(control, data):
             try:
                 result = await control.handle(ws, data) if control else {}
@@ -54,6 +65,10 @@ class Broker:
                 if msg.type != WSMsgType.TEXT:
                     break
                 data = msg.json()
+                if "probe" in data:
+                    if sensor is None or sensor.done():
+                        sensor = asyncio.create_task(probe(self.control, data))
+                    continue
                 if data.get("manual") is True:
                     if len(jobs) >= 8:
                         break
@@ -71,6 +86,8 @@ class Broker:
             control = self.control
             if control:
                 control.invalidate()
+            if sensor is not None:
+                jobs.add(sensor)
             for job in jobs:
                 job.cancel()
             for future in self.pending.values():
