@@ -1,6 +1,7 @@
 """Worker failures are never counted as speech recognition successes."""
 import asyncio
 import json
+import os
 import struct
 import time
 import unittest
@@ -120,6 +121,19 @@ class Workers(unittest.IsolatedAsyncioTestCase):
         await until(lambda:w.state=="ready")
         self.assertEqual((w.error,w.requests,w.reaped),("exit",1,1))
         self.assertIsNotNone(original.returncode)
+
+    @unittest.skipUnless(os.name=="posix","Linux gateway process groups")
+    async def test_shutdown_during_synthetic_enrollment(self):
+        import psutil
+        lane = worker.Lane({},2,guard=True)
+        self.addAsyncCleanup(lane.close)
+        with patch.object(worker,"command",return_value=fixture("enroll")):
+            lane.start()
+            await until(lambda:lane.proc and psutil.Process(lane.proc.pid).children(),1)
+            child, = psutil.Process(lane.proc.pid).children()
+            await lane.close()
+            await until(lambda:not child.is_running() or child.status()==psutil.STATUS_ZOMBIE,.5)
+            self.assertEqual((lane.starts,lane.reaped),(1,1))
 
     async def test_close_while_native_busy_has_no_orphan(self):
         w = await self.lane("hang")
@@ -262,6 +276,21 @@ class GatewayRecovery(unittest.IsolatedAsyncioTestCase):
             await until(lambda:w.starts==2 and w.state=="ready")
         self.assertEqual((w.requests,voice.brake_requests,voice.brake_acks),(1,1,0))
         self.assertFalse(self.tts)
+
+    async def test_abort_releases_hung_guard_without_waiting_for_inference(self):
+        guard = await self.install("hang",guard=True)
+        first = await self.connect()
+        voice = self.g.active
+        # Only the completed segment detector is stalled. The reading loop is live.
+        pending = voice.scan(bytes(1920))
+        await until(lambda:guard.state=="busy")
+        with patch.object(worker,"command",return_value=fixture("ok")):
+            await first.send_json(dict(type="abort"))
+            await until(lambda:guard.starts==2 and guard.state=="ready",1)
+        self.assertTrue(pending.cancelled())
+        self.assertEqual((guard.reaped,guard.discarded,guard.error),(1,1,"cancel"))
+        self.assertFalse(voice.brake_requests or self.launches or voice.playing)
+        self.assertEqual(await guard.infer([bytes(1920)]),"stop")
 
     async def test_old_output_is_not_an_event_on_replacement_connection(self):
         w = await self.install("delay")

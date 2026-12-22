@@ -81,6 +81,7 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         voice = bian_gateway.Voice.__new__(bian_gateway.Voice)
         stop = asyncio.create_task(asyncio.sleep(0,result=True))
         voice.stops = {stop}
+        voice.g = Mock()
         worker = Window(Mock())
         voice.pending_keyword = worker.job
         voice.retire_keyword()

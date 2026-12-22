@@ -241,6 +241,7 @@ class Gateway:
             self.link.control = peer.control
             if previous:
                 previous.control.invalidate()
+                previous.retire_keyword()
                 previous.cancel()
                 await previous.ws.close()
             await peer.read()
@@ -559,6 +560,12 @@ class Voice:
         # A monitor handed to process() is no longer self.monitor. Explicit
         # session boundaries must also retire its unfinished keyword work.
         # Already issued stop requests are separate, shielded tasks.
+        if isinstance(self.g.providers.guard,Lane):
+            # Abort, replacement or close invalidates the old capture. Wake a
+            # stuck isolated detector now, never cancel an issued brake task.
+            for scan in self.scans:
+                if scan is not asyncio.current_task() and not scan.done():
+                    scan.cancel()
         job, self.pending_keyword = self.pending_keyword, None
         if job and not job.done():
             job.cancel()

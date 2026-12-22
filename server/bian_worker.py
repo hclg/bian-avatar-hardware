@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 
@@ -51,6 +52,8 @@ class Lane:
         self.settings = settings
         self.streaming = settings.get("engine")=="vosk" and not guard
         self.guard = guard
+        # Only the POSIX guard launches a transient synthesis helper at enrollment.
+        self.own_session = guard and os.name=="posix"
         self.timeout = min(timeout,2.)
         self.fault = lambda: None
         self.state = "off"
@@ -180,7 +183,8 @@ class Lane:
         async with asyncio.timeout(self.startup):
             self.proc = p = await asyncio.create_subprocess_exec(
                 *command(),stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,limit=16384,env=environment())
+                stderr=asyncio.subprocess.DEVNULL,limit=16384,env=environment(),
+                start_new_session=self.own_session)
             p.stdin.write(json.dumps([self.guard,self.settings]).encode()+b"\n")
             await p.stdin.drain()
             if await p.stdout.readline()!=b"ready\n":
@@ -206,7 +210,12 @@ class Lane:
             return True
         if p.returncode is None:
             try:
-                p.kill()
+                # No external PID input. Kill the enrollment helper only in
+                # this live guard's private session, never the gateway group.
+                if self.own_session and os.getpgid(p.pid)==p.pid:
+                    os.killpg(p.pid,signal.SIGKILL)
+                else:
+                    p.kill()
             except ProcessLookupError:
                 pass
         p.stdin.close()

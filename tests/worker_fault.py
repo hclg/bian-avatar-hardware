@@ -13,6 +13,14 @@ def main():
         sys.exit(20)
     if mode=="fail":
         sys.exit(21)
+    if mode=="enroll":
+        # Stand in for eSpeak inside the guard. Self-expires even on the broken path.
+        import subprocess
+        with subprocess.Popen([sys.executable,"-I","-B","-c","import time; time.sleep(2)"],
+                              stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL) as child:
+            child.wait()
+        sys.exit(24)
     if mode=="no_ready":
         time.sleep(60)
     print("ready",flush=True)
