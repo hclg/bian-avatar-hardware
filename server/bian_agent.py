@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import bian_apps
-from bian_condition import read_request
+import bian_condition
 import bian_plan
 from bian_meter import current
 
@@ -37,6 +37,13 @@ COMMANDS = {
     "清除对照副本",
     "记忆对照结果",
 }
+
+
+def read_request(cmd):
+    # A marker embedded in a name, such as 小若, is part of the value of an
+    # explicit memory edit. Mixed instructions inside that value still fail.
+    write = WRITE.fullmatch(cmd)
+    return bian_condition.read_request(write[2] if write else cmd)
 
 
 def matches(cmd):

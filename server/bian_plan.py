@@ -344,9 +344,8 @@ class Planner:
         if local and (not self.rules or not predicate):
             return "本机规则未开启或条件不明确。请核对条件和要检查的字段。", "clarify"
         pairing = condition.paired(self.a.hub)
-        numeric = bool(pair or (predicate and predicate[1]))
-        sensor = self.a.hub.sensor_session if numeric else None
-        if (numeric or local or force_model) and (not pairing or not self.a.hub.sensor_session):
+        sensor = self.a.hub.sensor_session if predicate else None
+        if predicate and (not pairing or not sensor):
             return "未确认当前配对及设备读取能力，未生成计划。", "clarify"
         if (not local and not self.cfg) or not 2 <= len(goal) <= 200 or UNTRUSTED.search(goal):
             return "请开启本机规划并直接说明目标、应用和条件。", "clarify"
@@ -363,7 +362,7 @@ class Planner:
                 return "任务已中断。", "cancelled"
             if requires_receipt(steps):
                 if (pairing != condition.paired(self.a.hub)
-                        or numeric and sensor != self.a.hub.sensor_session):
+                        or not sensor or sensor != self.a.hub.sensor_session):
                     raise ValueError("pairing changed")
                 self.bound = (ident, json.dumps(steps), pairing, sensor)
             with self.db:
@@ -392,7 +391,7 @@ class Planner:
                 row = self.db.execute(f"SELECT status FROM {self.a.hub.session.builds} "
                         "WHERE kind=? ORDER BY rowid DESC LIMIT 1", (arg,)).fetchone()
                 return row[0] == "passed" if row and row[0] in ("passed", "failed") else None
-            if await self.a.hub.probe.check("paired") is True:
+            if await self.a.hub.probe.check("paired", session=self.bound[3]) is True:
                 return self.a.hub.receipts.passed(arg)
             return None
         if tool == "threshold":
@@ -448,8 +447,7 @@ class Planner:
             return "工具权限已变更。", "denied"
         guarded = requires_receipt(steps)
         pair = steps[-1]["when"] in ("all", "any")
-        numeric = any(step["tool"] == "threshold" for step in steps)
-        sensor = self.a.hub.sensor_session if numeric else None
+        sensor = self.a.hub.sensor_session if guarded else None
         if (guarded or (self.bound and self.bound[0] == ident)) and (
                 self.bound != (ident, doc["spec"], condition.paired(self.a.hub), sensor)
                 or resume or doc["evidence"] != "[]"):
@@ -478,7 +476,7 @@ class Planner:
                     if guarded and (row["epoch"] != self.a.hub.session.epoch
                                     or row["deadline"] <= time.time() or not self.bound[2]
                                     or self.bound[2] != condition.paired(self.a.hub)
-                                    or numeric and self.bound[3] != self.a.hub.sensor_session):
+                                    or self.bound[3] != self.a.hub.sensor_session):
                         break
                     if cond != "always" and evidence[int(cond[0])-1] != ("yes" if cond.endswith("true") else "no"):
                         result = "skip"

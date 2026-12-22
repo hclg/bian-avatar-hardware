@@ -1031,7 +1031,8 @@ class Voice:
             follow = (read_window and not NAME.match(compact(text))
                       and (text.strip() in ("在吗", "你在吗", "你好") or status_question(text)
                            or (gate and bian_status.greeting(text))))
-            conditional = bian_agent.read_request(command(text)) or bian_agent.read_request(text)
+            literal = NAME.sub("", text.strip()).lstrip("，, ")
+            conditional = bian_agent.read_request(command(text)) or bian_agent.read_request(literal)
             choice = route(
                 text,
                 condition_request=bool(conditional and not audio and self.g.cfg.get("agent") is True),
@@ -1243,11 +1244,11 @@ class Voice:
         # The transport envelope and task trace both change after restart.
         # Preserve only a digest of the stable input ID for Hub-side admission.
         delivery = {"delivery": hashlib.sha256(event.encode()).hexdigest()} if event else {}
-        if (bian_agent.read_request(cmd) or bian_agent.read_request(text)
+        literal = NAME.sub("", text.strip()).lstrip("，, ")
+        if (bian_agent.read_request(cmd) or bian_agent.read_request(literal)
                 or cmd.startswith("规划") and re.search("电量|音量|电池", cmd)):
             # The addressing normalizer removes punctuation. It must never turn
             # a malformed or split threshold into a different valid integer.
-            literal = NAME.sub("", text.strip()).lstrip("，, ")
             if cmd.startswith("规划"):
                 literal = re.sub(r"^(?:请|帮我|给我|麻烦你|马上|赶紧)+", "", literal)
                 if not literal.startswith("规划"):

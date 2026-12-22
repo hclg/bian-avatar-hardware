@@ -156,8 +156,19 @@ def span_issue(value, span, goal):
         return "missing"
     if value in span:
         return "incomplete"
-    if span in value and value in goal:
-        return "surrounding"
+    if span in value:
+        return "surrounding" if value in goal else "added"
+    # Diagnostic only. Never accept a normalized, shortened or reordered value.
+    pair = bian_plan.condition.parse_pair(goal)
+    if pair:
+        expected = bian_plan.condition.source_spans(goal)
+        left, right = expected[0], expected[2]
+        if left in value and right in value:
+            return "join_or_order"
+        if left in value:
+            return "right_changed_or_missing"
+        if right in value:
+            return "left_changed_or_missing"
     return "changed"
 
 

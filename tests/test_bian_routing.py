@@ -60,6 +60,15 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 cond.source_spans(text)
 
+    def test_diagnostics_do_not_convert_partial_choices_to_success(self):
+        from compound_offline import span_issue
+        goal, span, *_ = CASES[0]
+        first, _, second, _ = cond.source_spans(goal)
+        for choice, label in ((first, "incomplete"), (second, "incomplete"), (None, "missing"),
+                              (goal, "surrounding"), (span+"!", "added"), (first+second, "join_or_order"),
+                              (first+"或其他", "right_changed_or_missing")):
+            self.assertEqual(span_issue(choice, span, goal), label)
+
     def test_invalid_or_misplaced_switches(self):
         from bian_runtime import check
         with self.assertRaises(ValueError):
@@ -174,6 +183,29 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(loop.agent.recent())
         loop.read.assert_not_called()
         self.assertFalse(loop.gateway.active.history)
+
+    async def test_reconnect_between_build_offer_and_confirmation(self):
+        loop = await self.start()
+        ident = secrets.token_hex(16)
+        for op in ("begin", "end"):
+            fields = dict(kind="desktop") if op == "begin" else dict(code=0)
+            r = await loop.pc.post("/api/v4/build", headers=loop.auth(), json=dict(id=ident, op=op, **fields))
+            r.raise_for_status()
+        goal = "检查最近一次桌面构建，若通过再查颜色"
+        self.assertIn("待确认", await loop.desktop(goal))
+        key = "确认任务"+loop.agent.recent()["code"]
+        await loop.ws.close()
+        await loop.connect()
+        self.assertIn("重新发起", await loop.desktop(key))
+        loop.read.assert_not_called()
+        self.propose.assert_not_awaited()
+
+    async def test_marker_inside_preference_is_not_a_condition(self):
+        loop = await self.start()
+        self.assertIn("确认", await loop.desktop("记住我的称呼是小若并核对"))
+        self.assertEqual(loop.agent.recent()["field"], "称呼")
+        self.assertIn("已取消", await loop.desktop("取消任务"))
+        self.propose.assert_not_awaited()
 
     async def test_disabled_or_changed_capability_during_inference(self):
         loop = await self.start()

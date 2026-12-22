@@ -243,10 +243,7 @@ class Receipts:
 async def answer(control, ws, data):
     """Gateway side. No text, operator, action, threshold or arbitrary RPC from the bridge."""
     ident, field = data["id"], data["probe"]
-    fields = {"id", "probe", "device", "epoch", "expires"}
-    numeric = field in ("levels", "battery", "volume")
-    if numeric:
-        fields.add("session")
+    fields = {"id", "probe", "device", "epoch", "expires", "session"}
     if (not control or field not in ("battery", "volume", "paired", "levels")
             or set(data) != fields
             or not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{32}", ident)
@@ -254,7 +251,7 @@ async def answer(control, ws, data):
             or not time.time() < data["expires"] <= time.time()+3):
         return {}
     peer = control.voice
-    if (numeric and peer.session != data["session"]
+    if (peer.session != data["session"]
             or peer.g.cfg.get("condition_reads") is not True or peer.g.link.socket is not ws
             or peer.g.alias != data["device"] or peer.g.active is not peer):
         return {}
@@ -264,8 +261,7 @@ async def answer(control, ws, data):
         result = await bian_status.probe(peer, field, data["epoch"], turn)
         if result is not None and peer.g.active is peer and time.time() < data["expires"]:
             status = "verified"
-            if numeric:
-                result["session"] = peer.session
+            result["session"] = peer.session
             return dict(ok=True, device=data["device"], epoch=data["epoch"], probe=field, **result)
         return {}
     finally:
@@ -292,30 +288,26 @@ class Probe:
         if not binding:
             return None
         device, epoch, ws = binding
-        extra = {}
-        if source in ("levels", "battery", "volume"):
-            if not session or session != self.hub.sensor_session:
-                return None
-            extra["session"] = session
+        if not session or session != self.hub.sensor_session:
+            return None
         key = secrets.token_hex(16)
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         start = time.monotonic()
         try:
             async with asyncio.timeout(2):
                 await ws.send_json(dict(id=key, probe=source, device=device,
-                                        epoch=epoch, expires=time.time()+2, **extra))
+                                        epoch=epoch, expires=time.time()+2, session=session))
                 result = await future
                 if (paired(self.hub) != binding or time.monotonic()-start >= 2
                         or not isinstance(result, dict) or result.get("ok") is not True
                         or result.get("device") != device or result.get("epoch") != epoch
-                        or result.get("probe") != source):
+                        or result.get("probe") != source
+                        or not session == self.hub.sensor_session == result.get("session")):
                     return None
-                fields = {"ok", "device", "probe", "epoch"}
+                fields = {"ok", "device", "probe", "epoch", "session"}
                 if source == "paired":
                     return True if set(result) == fields else None
-                if set(result) != fields | {"value", "age"} | set(extra):
-                    return None
-                if not session == self.hub.sensor_session == result["session"]:
+                if set(result) != fields | {"value", "age"}:
                     return None
                 level, age = result["value"], result["age"]
                 if type(age) not in (float,int) or not 0 <= age < 2-(time.monotonic()-start):

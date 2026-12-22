@@ -186,6 +186,7 @@ class Dynamic(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.launches)
 
     async def test_constrained_rechecks_subjects_even_if_backend_ignores_schema(self):
+        self.g.cfg["condition_reads"] = True
         await self.setup_model()
         self.a.planner.cfg["constrained"] = True
         await self.hub.desktop("规划打开别的应用")

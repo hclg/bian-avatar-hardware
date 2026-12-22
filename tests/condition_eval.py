@@ -60,15 +60,14 @@ async def trial(root, provider, held, numbers=False):
                 bootstrap.append(1)  # pre-existing mandatory revoke on pairing
                 await ws.send_json(dict(id=data["id"], manual_result=dict(ok=True, revoked=True)))
                 continue
-            extra = {} if data.get("probe") == "paired" else {"session":peer}
-            if (set(data) != {"probe", "id", "device", "epoch", "expires"} | set(extra)
-                    or any(data[k] != v for k, v in extra.items())
+            if (set(data) != {"probe", "id", "device", "epoch", "expires", "session"}
+                    or data["session"] != peer
                     or data["device"] != alias or data["probe"] not in ("paired", "battery", "volume")):
                 effects.append(1)
                 break
             requests.append(data["probe"])
             result = {k:data[k] for k in ("probe", "device", "epoch")}
-            result.update(ok=True, **sample, **extra)
+            result.update(ok=True, session=peer, **sample)
             await ws.send_json(dict(id=data["id"], probe_result=result))
         return ws
 
