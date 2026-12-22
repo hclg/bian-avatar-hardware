@@ -1,0 +1,224 @@
+"""Anonymous local quality report over fixed synthetic inputs. No recording or upload."""
+import asyncio
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+import time
+from unittest.mock import patch
+
+from aiohttp import WSMsgType
+from aiohttp.test_utils import TestClient, TestServer
+from acoustic_cases import DEV, DEV_IDS, TEST, TEST_IDS, freeze
+from acoustic_source import Source
+from speech_audio import arguments, configured, describe
+from speech_cases import GROUPS
+from voice_trials import trial, score
+import bian_gateway
+from addressee_detector import compact, route
+from bian_media import Codec
+
+
+def settings(args):
+    freeze()
+    if args.mode != "vosk" and not args.para:
+        raise ValueError("need --para")
+    if args.mode == "vosk" and args.para:
+        raise ValueError("omit --para for Vosk")
+    if args.mode in {"legacy", "candidate"} and not args.wake:
+        raise ValueError("need --wake")
+    if args.mode in {"vosk", "general"} and args.wake:
+        raise ValueError("unexpected --wake")
+    # Check assets before synthesis. The Gateway below creates its own enrolled guard once.
+    args.guard = False
+    cfg = configured(args)
+    if args.mode in {"legacy", "candidate"}:
+        cfg["asr"]["stop_guard"] = True
+    if args.mode == "candidate":
+        cfg["asr"]["acoustic_v2"] = True
+    return cfg
+
+
+async def connect(client, gateway, manual=None):
+    headers = {"Device-Id": gateway.device, "Client-Id": gateway.client,
+               "Authorization": "Bearer " + gateway.token}
+    ws = await client.ws_connect("/xiaozhi/v1/", headers=headers)
+    await ws.send_json(dict(type="hello", version=1, manual=manual, audio_params=dict(
+        format="opus", sample_rate=16000, channels=1, frame_duration=60)))
+    if (await ws.receive_json())["audio_params"]["sample_rate"] != 24000:
+        raise RuntimeError("unexpected output rate")
+    return ws
+
+
+async def observe(ws, gateway, device, phrase, frames):
+    # Observe actual decisions and messages. Never return a substituted transcript.
+    row = dict(packets=0, stops=0, effects=0, exact=False)
+    events = []
+    peer = gateway.active
+    emergency, call = peer.emergency, gateway.link.call
+
+    def decision(value, **evidence):
+        result = route(value, **evidence)
+        row.update(exact=compact(phrase.text) == compact(value),
+                   address=result.address, intent=result.intent)
+        return result
+
+    def brake():
+        row["stops"] += 1
+        row["stop_ms"] = round((time.monotonic()-start)*1000)
+        return emergency()
+
+    async def broker(device, op, **fields):
+        if op != "hello":
+            row["effects"] += 1
+        return await call(device, op, **fields)
+
+    with (patch.object(bian_gateway, "route", decision),
+          patch.object(gateway.meter, "write", events.append),
+          patch.object(peer, "emergency", brake), patch.object(gateway.link, "call", broker)):
+        await ws.send_json(dict(type="listen", state="start", mode="manual" if phrase.manual else "auto"))
+        start = time.monotonic()
+        for packet in frames:
+            await ws.send_bytes(packet)
+        await ws.send_json(dict(type="listen", state="stop"))
+        while True:
+            try:
+                msg = await ws.receive(timeout=.08)
+            except TimeoutError:
+                if events and not peer.playing and not peer.scans:
+                    break
+                if peer.task is None and not peer.listening and time.monotonic()-start > 1:
+                    break
+                continue
+            if msg.type == WSMsgType.BINARY:
+                if any(device.decode(msg.data)):
+                    row["packets"] += 1
+                    row.setdefault("first_ms", round((time.monotonic()-start)*1000))
+            elif msg.type == WSMsgType.TEXT:
+                obj = msg.json()
+                if obj["type"] != "tts":
+                    row["effects"] += 1
+                elif obj["state"] == "sentence_start":
+                    row["reply"] = obj["text"]
+                elif obj["state"] == "stop":
+                    break
+            else:
+                raise RuntimeError("loopback closed")
+        if peer.task:
+            await asyncio.gather(peer.task, return_exceptions=True)
+        if peer.scans:
+            await asyncio.gather(*peer.scans)
+        if len(events) > 1:
+            raise RuntimeError("duplicate turn")
+        row.update(status=events[0]["status"] if events else "no_segment")
+        if events:
+            row["asr_ms"] = sum(a["ms"] for a in events[0]["attempts"].values() if a["stage"] == "asr")
+    score(row, phrase)
+    return row
+
+
+def distribution(values):
+    x = sorted(values)
+    if not x:
+        return dict(n=0)
+    return dict(n=len(x), p50=x[math.ceil(len(x)*.5)-1], p95=x[math.ceil(len(x)*.95)-1], max=x[-1])
+
+
+def report(rows):
+    out = dict(n=len(rows))
+    for key in ("exact", "raw_address_ok", "ok", "effective", "miss", "false_stop",
+                "false_reply", "effects", "stops", "expected_stop", "quiet"):
+        out[key] = sum(int(r[key]) for r in rows)
+    for key in ("asr_ms", "first_ms", "stop_ms"):
+        out[key] = distribution(r[key] for r in rows if key in r)
+    return out
+
+
+async def evaluate(args):
+    init = time.monotonic()
+    cfg = settings(args)
+    gateway = bian_gateway.Gateway(cfg)
+    if gateway.providers.budget.limit or cfg.get("bridge") or cfg.get("text_input"):
+        raise ValueError("expected local-only binary input")
+    if args.phase == "regression":
+        groups = GROUPS
+        source = None
+    else:
+        if not args.vits:
+            raise ValueError("need --vits")
+        source = Source(args.vits)
+        ids, phrases = (DEV_IDS, DEV) if args.phase == "development" else (TEST_IDS, TEST)
+        groups = {str(sid): phrases for sid in ids}
+    result = dict(mode=args.mode, phase=args.phase, ready_s=round(time.monotonic()-init, 2),
+                  groups={}, faults={}, cloud_limit=gateway.providers.budget.limit)
+    digest = hashlib.sha256()
+    rows = []
+    started = time.monotonic()
+    cpu = time.process_time()
+    synth = 0
+    async with TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client:
+        for name, cases in groups.items():
+            device = Codec(cfg["libopus"], 60, device=True)
+            batch = []
+            try:
+                for i, phrase in enumerate(cases):
+                    if name != "original" or i != 1:
+                        if i:
+                            await ws.close()
+                        ws = await connect(client, gateway)
+                    async with asyncio.timeout(25):
+                        if source:
+                            t = time.process_time()
+                            pcm = source.audio(phrase.text, int(name))
+                            synth += time.process_time()-t
+                            packets = list(device.encode(pcm))
+                            audio = describe(pcm, packets)
+                            row = await observe(ws, gateway, device, phrase, packets)
+                        else:
+                            row = await trial(ws, gateway, device, phrase, name, i)
+                            if not row["same"]:
+                                raise ValueError("legacy PCM or Opus drift")
+                            audio = row
+                    for k in ("pcm_sha", "opus_sha"):
+                        digest.update(bytes.fromhex(audio[k]))
+                    if row["effects"] or row["stops"] > 1:
+                        raise RuntimeError("unexpected effect or duplicate brake")
+                    row.update(expected_stop=phrase.goal == "brake", quiet=phrase.goal in ("ignore", "silence"))
+                    # Only fixed synthetic IDs and outcome classes leave this process.
+                    failed = [k for k in ("exact", "raw_address_ok", "ok", "effective") if not row[k]]
+                    failed += [k for k in ("miss", "false_stop", "false_reply") if row[k]]
+                    if failed:
+                        result["faults"][f"{name}/{i+1}"] = failed
+                    row.pop("transcript", None)
+                    row.pop("reply", None)
+                    batch.append(row)
+                await ws.close()
+            finally:
+                device.close()
+            rows.extend(batch)
+            result["groups"][name] = report(batch)
+    result.update(total=report(rows), inputs=digest.hexdigest(),
+                  cpu_s=round(time.process_time()-cpu, 2), input_synthesis_cpu_s=round(synth, 2),
+                  wall_s=round(time.monotonic()-started, 2))
+    try:
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        result["peak_mib"] = round(peak/(1048576 if sys.platform == "darwin" else 1024))
+    except ImportError:
+        pass
+    print(json.dumps(result), flush=True)
+    return not result["faults"]
+
+
+if __name__ == "__main__":
+    parser = arguments()
+    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind"))
+    parser.add_argument("--mode", required=True, choices=("vosk", "general", "legacy", "candidate"))
+    parser.add_argument("--vits", type=Path)
+    options = parser.parse_args()
+    try:
+        if not asyncio.run(evaluate(options)) and options.strict:
+            raise SystemExit("speech quality check failed")
+    except (OSError, KeyError, ValueError, RuntimeError, TimeoutError) as exc:
+        parser.error(str(exc) or type(exc).__name__)
