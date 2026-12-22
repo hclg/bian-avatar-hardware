@@ -24,7 +24,10 @@ async def call(lane):
     return await lane.infer([pcm],option="listen" if lane.kind=="natural" else None)
 
 
-async def exercise(kind,mode,healthy):
+async def exercise(kind,mode,healthy,failure=None):
+    standalone = failure is None
+    if standalone:
+        failure = {}
     lane = Decoder(kind,{},.14 if mode=="late" else 1 if mode=="memory" else .34)
     lane.backoff = .03
     if mode=="memory":
@@ -39,12 +42,14 @@ async def exercise(kind,mode,healthy):
     target = None
     with patch.object(worker,"command",command):
         start = time.monotonic()
-        lane.start()
         try:
+            lane.start()
             await asyncio.wait_for(lane.started.wait(),5)
+            info["startup_ms"] = elapsed(start)
             if mode=="fail":
                 assert lane.state=="disabled" and lane.starts==lane.failures==3
                 info.update(disabled_ms=elapsed(start))
+                stage = "competition"
                 assert await call(healthy)=="stop"
             else:
                 assert lane.available
@@ -84,43 +89,81 @@ async def exercise(kind,mode,healthy):
                 fresh = await call(lane)
                 assert lane.requests==2 and fresh!="stop" and lane.state=="ready"
                 assert lane.discarded==int(mode=="abort")
+            stage = "target_verify"
+            assert events
         except Exception:
             # Fixed fixture enums and counters only. Keep the first failed
             # assertion visible in a packaged run, never retry or extend a limit.
             if kind in KINDS and mode in MODES:
-                print(json.dumps(dict(lane=kind,mode=mode,stage=stage,elapsed_ms=elapsed(start),
-                                      target=lane.report(),peer=healthy.report())),file=sys.stderr,flush=True)
+                failure.update(lane=kind,mode=mode,stage=stage,elapsed_ms=elapsed(start),
+                               target=lane.report(),peer=healthy.report())
             raise
         finally:
             if target and not target.done():
                 target.cancel()
-            await lane.close()
-            if target:
-                await asyncio.gather(target,return_exceptions=True)
-    assert lane.proc is None and lane.starts==lane.reaped
+            try:
+                await lane.close()
+                if target:
+                    await asyncio.gather(target,return_exceptions=True)
+                assert lane.proc is None and lane.starts==lane.reaped
+            except Exception:
+                if not failure:
+                    failure.update(lane=kind,mode=mode,stage="target_reap",elapsed_ms=elapsed(start),
+                                   target=lane.report(),peer=healthy.report())
+                raise
+            finally:
+                if failure:
+                    failure["cleanup"] = lane.report()
+                    if standalone:
+                        print(json.dumps(failure),file=sys.stderr,flush=True)
     return dict(**info,detected_ms=events[0],**lane.report())
 
 
-async def probe():
+async def probe(*, inject_peer_startup=False):
     from bian_phase import distribution
     for mode in MODES:
         rows = []
         healthy = Decoder("natural",{},1)
-        with patch.object(worker,"command",return_value=fixture("stop")):
-            healthy.start()
+        failure = {}
+        stage = "peer_startup"
+        start = time.monotonic()
+        with patch.object(worker,"command",return_value=fixture("fail" if inject_peer_startup else "stop")):
             try:
+                healthy.start()
                 await asyncio.wait_for(healthy.started.wait(),3)
+                # started is also set on terminal failure, before any target is launched.
+                if not healthy.available:
+                    raise RuntimeError("peer unavailable")
+                ready_ms = elapsed(start)
+                stage = "target"
                 for kind in KINDS:
-                    rows.append(await exercise(kind,mode,healthy))
+                    rows.append(await exercise(kind,mode,healthy,failure))
+                stage = "peer_verify"
                 assert healthy.requests==len(KINDS) and healthy.starts==1
+            except Exception:
+                if not failure:
+                    failure.update(lane="peer",mode=mode,stage=stage,elapsed_ms=elapsed(start),
+                                   peer=healthy.report())
+                raise
             finally:
-                await healthy.close()
-        assert healthy.reaped==1 and healthy.proc is None
-        info = dict(mode=mode,n=len(rows),peers=healthy.requests,
+                try:
+                    await healthy.close()
+                    assert healthy.starts==healthy.reaped and healthy.proc is None
+                except Exception:
+                    if not failure:
+                        failure.update(lane="peer",mode=mode,stage="peer_reap",elapsed_ms=elapsed(start),
+                                       peer=healthy.report())
+                    raise
+                finally:
+                    if failure:
+                        failure["peer_cleanup"] = healthy.report()
+                        print(json.dumps(failure),file=sys.stderr,flush=True)
+        info = dict(mode=mode,n=len(rows),peers=healthy.requests,peer_ready_ms=ready_ms,
+                    peer_starts=healthy.starts,peer_reaped=healthy.reaped,
                     peak_mib=max(row["peak_mib"] for row in rows))
         for key in ("starts","reaped","requests","rejected","discarded"):
             info[key] = sum(row[key] for row in rows)
-        for key in ("detected_ms","recovered_ms","disabled_ms","healthy_ms"):
+        for key in ("startup_ms","detected_ms","recovered_ms","disabled_ms","healthy_ms"):
             info[key] = distribution(row[key] for row in rows if key in row)
         print(json.dumps(info),flush=True)
 
@@ -128,7 +171,12 @@ async def probe():
 if __name__=="__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--faults",required=True,action="store_true")
-    parser.parse_args()
+    parser.add_argument("--inject-peer-startup",action="store_true",
+                        help="force the healthy fixture to exit before readiness (expected failure)")
+    args = parser.parse_args()
     if not __debug__:
         raise SystemExit("assertions required")
-    asyncio.run(probe())
+    try:
+        asyncio.run(probe(inject_peer_startup=args.inject_peer_startup))
+    except Exception:
+        raise SystemExit(1) from None

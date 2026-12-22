@@ -56,6 +56,20 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises((ValueError,KeyError)):
                 Providers(dict(asr=asr|extra,tts=dict(engine="espeak-ng")))
 
+    async def test_disabled_healthy_is_reported_before_a_target(self):
+        import io
+        import multi_probe
+        from contextlib import redirect_stderr
+        output = io.StringIO()
+        with patch.object(multi_probe, "fixture", side_effect=lambda m: fixture("fail" if m=="stop" else m)), \
+                redirect_stderr(output), self.assertRaises((AssertionError, SpeechUnavailable, RuntimeError)):
+            await multi_probe.probe()
+        row = json.loads(output.getvalue())
+        self.assertEqual((row["stage"], row["lane"]), ("peer_startup", "peer"))
+        self.assertEqual(row["peer"]["state"], "disabled")
+        self.assertEqual((row["peer_cleanup"]["starts"], row["peer_cleanup"]["reaped"]), (3, 3))
+        self.assertNotIn("target", row)
+
     async def test_failed_probe_exposes_stage_without_private_inputs_or_retry(self):
         import io
         from contextlib import redirect_stderr
@@ -66,6 +80,8 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         row = json.loads(output.getvalue())
         self.assertEqual((row["lane"],row["mode"],row["stage"]),("stream","hang","competition"))
         self.assertEqual((row["target"]["starts"],row["peer"]["rejected"]),(1,1))
+        self.assertEqual(row["cleanup"]["starts"],row["cleanup"]["reaped"])
+        self.assertEqual(row["cleanup"]["state"],"closed")
         self.assertNotIn("private",output.getvalue())
 
     async def test_worker_exit_and_saturation_keep_independent_lane_alive(self):
