@@ -126,6 +126,20 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.pulse(await self.prepare()))
         self.assertEqual(self.count, 1)
 
+    async def test_inflight_loss_drops_delayed_arm(self):
+        await self.setup_car()
+        self.delay.clear()
+        pending = asyncio.create_task(self.pulse(await self.prepare()))
+        await asyncio.wait_for(self.armed.wait(), 1)
+        await self.g.link.socket.close()
+        self.assertFalse(await asyncio.wait_for(pending, 1))
+        self.delay.set()
+        async with asyncio.timeout(1):
+            while self.ops[-1] != "stop":
+                await asyncio.sleep(.01)
+        self.assertNotIn("pulse", self.ops)
+        self.assertEqual(self.count, 0)
+
     async def test_missing_ack_and_legacy_deny(self):
         await self.setup_car()
         self.delay.clear()

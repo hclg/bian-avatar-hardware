@@ -21,9 +21,20 @@ int main(int argc, char**) {
                 case 3: m.tick(3, false); break;
                 case 4: m.connect("next", i + 100); break;
             }
-            assert(!m.request("session", token, 3, "pulse", "forward", 300003, true));
+            // Exercise stop/fault/session fencing before natural timeout as well.
+            const auto now = i % 5 == 2 ? 300003 : 4;
+            assert(!m.request("session", token, 3, "pulse", "forward", now, true));
             assert(m.output.pulses == count && !m.output.left && !m.output.right);
         }
+        m.connect("s", 7);
+        assert(m.request("s", 0, 1, "prepare", "", 1, true));
+        assert(!m.request("s", 8, 2, "arm", "forward", 3000001, true));
+        assert(m.request("s", 0, 3, "prepare", "", 3000010, true));
+        auto fence = m.fence();
+        assert(m.request("s", fence, 4, "arm", "forward", 3000011, true));
+        assert(!m.request("s", fence, 5, "pulse", "turn_right", 3000012, true));
+        assert(!m.request("s", fence, 6, "pulse", "forward", 3000013, true));
+        assert(!m.output.pulses);
         m.connect("s", 1);
         assert(m.request("s", 0, 1, "prepare", "", 0, true));
         assert(m.request("s", 2, 2, "arm", "forward", 1, true));
