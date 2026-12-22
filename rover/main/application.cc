@@ -1,4 +1,5 @@
 #include "boot_policy.h"
+#include "voice_path.h"
 #include "application.h"
 #include "assets.h"
 #include "assets/lang_config.h"
@@ -62,7 +63,12 @@ Application::~Application() {
     vEventGroupDelete(event_group_);
 }
 
-bool Application::SetDeviceState(DeviceState state) { return state_machine_.TransitionTo(state); }
+bool Application::SetDeviceState(DeviceState state) {
+    if (!state_machine_.TransitionTo(state)) return false;
+    if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) bian::voice_path().pause();
+    else if (state != kDeviceStateListening && state != kDeviceStateConnecting) bian::voice_path().revoke();
+    return true;
+}
 
 void Application::Initialize() {
     auto& board = Board::GetInstance();
@@ -264,13 +270,13 @@ void Application::Run() {
 
         if (bits & MAIN_EVENT_SEND_AUDIO) {
             while (auto packet = audio_service_.PopPacketFromSendQueue()) {
-                if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
+                if (!protocol_ || !protocol_->SendAudio(std::move(packet))) {
                     // Drop the remaining packets. Leaving them in the queue would
                     // stall the Opus codec task (it waits for queue space), which in
                     // turn deadlocks the whole audio input pipeline, as no new
                     // MAIN_EVENT_SEND_AUDIO event would ever be triggered again.
-                    while (audio_service_.PopPacketFromSendQueue())
-                        ;
+                    while (audio_service_.PopPacketFromSendQueue()) ++bian::voice_path().dropped;
+                    StopVoiceLocally();
                     break;
                 }
             }
@@ -297,6 +303,7 @@ void Application::Run() {
         }
 
         if (bits & MAIN_EVENT_CLOCK_TICK) {
+            if (bian::voice_path().expired(bian::audio_ms())) StopVoiceLocally();
             clock_ticks_++;
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
@@ -529,6 +536,7 @@ void Application::InitializeProtocol() {
     protocol_->OnConnected([this]() { DismissAlert(); });
 
     protocol_->OnNetworkError([this](const std::string& message) {
+        bian::voice_path().revoke();
         last_error_message_ = message;
         xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
     });
@@ -575,6 +583,7 @@ void Application::InitializeProtocol() {
                 return;
             }
             if (strcmp(state->valuestring, "start") == 0) {
+                bian::voice_path().pause(); // before scheduling the UI transition
                 Schedule([this]() {
                     aborted_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
@@ -710,6 +719,19 @@ void Application::DismissAlert() {
         display->SetEmotion("neutral");
         display->SetChatMessage("system", "");
     }
+}
+
+void Application::StopVoiceLocally() {
+    bian::voice_path().revoke();
+    Schedule([this]() {
+        pending_listening_start_ = false;
+        audio_service_.EnableVoiceProcessing(false);
+        auto state = GetDeviceState();
+        if (state == kDeviceStateSpeaking) AbortSpeaking(kAbortReasonNone);
+        if (protocol_) protocol_->CloseAudioChannel();
+        if (state == kDeviceStateListening || state == kDeviceStateSpeaking ||
+            state == kDeviceStateConnecting) SetDeviceState(kDeviceStateIdle);
+    });
 }
 
 void Application::ToggleChatState() { xEventGroupSetBits(event_group_, MAIN_EVENT_TOGGLE_CHAT); }
@@ -970,7 +992,7 @@ void Application::HandleStateChangedEvent() {
             display->SetEmotion("neutral");
 
             // Make sure the audio processor is running
-            if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
+            if (!bian::voice_path().epoch(bian::audio_ms()) || play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
                 // For auto mode, wait for the playback queue to drain before enabling
                 // voice processing. This prevents audio truncation when STOP arrives
                 // late due to network jitter. Instead of blocking the main loop here,
@@ -987,11 +1009,9 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateSpeaking:
             display->SetStatus(Lang::Strings::SPEAKING);
 
-            if (listening_mode_ != kListeningModeRealtime) {
-                audio_service_.EnableVoiceProcessing(false);
-                // Only AFE wake word can be detected in speaking mode
-                audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
-            }
+            // The formal board has no verified microphone playback reference.
+            audio_service_.EnableVoiceProcessing(false);
+            audio_service_.EnableWakeWordDetection(false);
             audio_service_.ResetDecoder();
             break;
         case kDeviceStateNotifying:
@@ -1084,9 +1104,19 @@ void Application::StartListeningAudio() {
         return;
     }
 
-    // Send the start listening command
-    protocol_->SendStartListening(listening_mode_);
+    auto& path = bian::voice_path();
+    const auto permit = path.permit(bian::audio_ms());
+    if (!permit || !protocol_ || !protocol_->IsAudioChannelOpened() ||
+        !protocol_->SendStartListening(listening_mode_) ||
+        !path.listen(permit, bian::audio_ms(), true, audio_service_.IsPlaybackIdle())) {
+        StopVoiceLocally();
+        return;
+    }
     audio_service_.EnableVoiceProcessing(true);
+    if (!audio_service_.IsAudioProcessorRunning()) {
+        StopVoiceLocally();
+        return;
+    }
 
     ConfigureWakeWordForListening();
 

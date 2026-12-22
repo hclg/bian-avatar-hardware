@@ -37,7 +37,7 @@ public:
     bool RestoreWakeWordResources();
 
     void OnWakeWordDetected(std::function<void(const std::string& wake_word)> callback) override;
-    void OnOutput(std::function<void(std::vector<int16_t>&& data)> callback) override;
+    void OnOutput(std::function<void(std::vector<int16_t>&& data, uint32_t epoch)> callback) override;
     void OnVadStateChange(std::function<void(bool speaking)> callback) override;
 
     void EncodeWakeWordData() override;
@@ -57,7 +57,7 @@ private:
     mutable std::mutex wake_word_mutex_;
 
     std::function<void(const std::string&)> wake_word_detected_callback_;
-    std::function<void(std::vector<int16_t>&&)> output_callback_;
+    std::function<void(std::vector<int16_t>&&, uint32_t)> output_callback_;
     std::function<void(bool)> vad_state_change_callback_;
     std::string empty_wake_word_;
 

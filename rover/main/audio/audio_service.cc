@@ -1,4 +1,5 @@
 #include "audio_service.h"
+#include "voice_path.h"
 #include <esp_log.h>
 #include <cstring>
 
@@ -84,8 +85,8 @@ void AudioService::Initialize(AudioCodec* codec) {
 #else
     audio_engine_ = std::make_unique<LiteAudioEngine>();
 #endif
-    audio_engine_->OnOutput([this](std::vector<int16_t>&& data) {
-        PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data));
+    audio_engine_->OnOutput([this](std::vector<int16_t>&& data, uint32_t epoch) {
+        PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data), epoch);
     });
     audio_engine_->OnVadStateChange([this](bool speaking) {
         voice_detected_ = speaking;
@@ -115,6 +116,7 @@ void AudioService::Initialize(AudioCodec* codec) {
 }
 
 void AudioService::Start() {
+    bian::voice_path().mute(false);
     service_stopped_.store(false);
     xEventGroupClearBits(event_group_, AS_EVENT_AUDIO_TESTING_RUNNING | AS_EVENT_WAKE_WORD_RUNNING |
                                            AS_EVENT_AUDIO_PROCESSOR_RUNNING |
@@ -171,6 +173,7 @@ void AudioService::Start() {
 }
 
 void AudioService::Stop() {
+    bian::voice_path().mute(true);
     esp_timer_stop(audio_power_timer_);
     service_stopped_.store(true);
     xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_TESTING_RUNNING | AS_EVENT_WAKE_WORD_RUNNING |
@@ -181,6 +184,7 @@ void AudioService::Stop() {
         std::lock_guard<std::mutex> lock(audio_queue_mutex_);
         ++playback_generation_;
         audio_encode_queue_.clear();
+        audio_send_queue_.clear();
         audio_decode_queue_.clear();
         audio_playback_queue_.clear();
         audio_testing_queue_.clear();
@@ -310,7 +314,14 @@ void AudioService::AudioInputTask() {
         if (bits & (AS_EVENT_WAKE_WORD_RUNNING | AS_EVENT_AUDIO_PROCESSOR_RUNNING)) {
             int samples = 160;  // 10ms
             std::vector<int16_t> data;
-            if (ReadAudioData(data, 16000, samples)) {
+            auto& path = bian::voice_path();
+            const auto epoch = path.epoch(bian::audio_ms());
+            if (!epoch) {
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
+            }
+            const bool ok = ReadAudioData(data, 16000, samples);
+            if (path.capture(epoch, bian::audio_ms(), ok)) {
                 audio_engine_->Feed(std::move(data));
                 continue;
             }
@@ -473,6 +484,7 @@ void AudioService::OpusCodecTask() {
             packet->frame_duration = OPUS_FRAME_DURATION_MS;
             packet->sample_rate = 16000;
             packet->timestamp = task.timestamp;
+            packet->uplink_epoch = task.uplink_epoch;
 
             if (opus_encoder_ != nullptr && task.pcm.size() == encoder_frame_size_) {
                 packet->payload.resize(encoder_outbuf_size_);
@@ -492,9 +504,16 @@ void AudioService::OpusCodecTask() {
                     if (task.type == kAudioTaskTypeEncodeToSendQueue) {
                         {
                             std::lock_guard<std::mutex> lock2(audio_queue_mutex_);
+                            auto& path = bian::voice_path();
+                            ++path.encoded;
+                            if (!path.accept(packet->uplink_epoch, bian::audio_ms())) {
+                                ++path.dropped;
+                                continue;
+                            }
                             /* Never let a full send queue stall encoding: stale realtime
                              * audio is useless to the server, so drop the oldest packet. */
                             if (audio_send_queue_.size() >= MAX_SEND_PACKETS_IN_QUEUE) {
+                                ++path.dropped;
                                 audio_send_queue_.pop_front();
                             }
                             audio_send_queue_.push_back(std::move(packet));
@@ -566,8 +585,13 @@ void AudioService::SetDecodeSampleRate(int sample_rate, int frame_duration) {
     }
 }
 
-void AudioService::PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t>&& pcm) {
+void AudioService::PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t>&& pcm, uint32_t epoch) {
     AudioTask task;
+    task.uplink_epoch = epoch;
+    if (type == kAudioTaskTypeEncodeToSendQueue && !bian::voice_path().accept(epoch, bian::audio_ms())) {
+        ++bian::voice_path().dropped;
+        return;
+    }
     task.type = type;
     task.pcm = std::move(pcm);
 
@@ -588,6 +612,7 @@ void AudioService::PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t
          * congestion or a failed UDP send). */
         if (audio_encode_queue_.size() >= MAX_ENCODE_TASKS_IN_QUEUE) {
             audio_encode_queue_.pop_front();
+            ++bian::voice_path().dropped;
             dropped_total = ++debug_statistics_.encode_drop_count;
         }
         audio_encode_queue_.push_back(std::move(task));
@@ -728,6 +753,7 @@ void AudioService::EnableVoiceProcessing(bool enable) {
         audio_engine_->EnableVoiceProcessing(true);
         xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_PROCESSOR_RUNNING);
     } else {
+        bian::voice_path().pause();
         if (audio_engine_initialized_) {
             audio_engine_->EnableVoiceProcessing(false);
         }

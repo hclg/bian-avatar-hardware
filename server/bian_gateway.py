@@ -192,6 +192,8 @@ class Gateway:
                     ok=True,
                     ready=ready,
                     voice_configured=voice,
+                    uplink=self.active.uplink if self.active else "disconnected",
+                    voice_stop_protection=False,
                     bridge=bridge,
                     device=self.active is not None,
                     motion=False,
@@ -216,6 +218,8 @@ class Voice:
     def __init__(self, gateway, ws, version):
         self.g, self.ws, self.version = gateway, ws, version
         self.session = uuid.uuid4().hex
+        self.uplink = "unknown"
+        self.rx_frames = self.decoded_frames = self.playback_frames = 0
         self.control = BoardControl(self)
         self.stops = set()
         self.scans = set()
@@ -255,6 +259,8 @@ class Voice:
             or params["channels"] != 1
         ):
             raise ValueError("unsupported client")
+        if data.get("uplink") == "button-half-v1":
+            self.uplink = "button-half-v1"
         self.codec = Codec(self.g.cfg.get("libopus"), params["frame_duration"])
         if self.g.cfg.get("asr", {}).get("acoustic_v2") is True:
             self.reference = Playback(self.g.cfg.get("libopus"), self.codec.duration)
@@ -460,6 +466,7 @@ class Voice:
 
     def receive_audio(self, payload, segment, playback=None):
         pcm = self.codec.decode(unframe(self.version, payload))
+        self.decoded_frames += 1
         raw = pcm
         if self.reference:
             pcm = self.reference.clean(pcm)
@@ -486,6 +493,9 @@ class Voice:
             if not self.valid():
                 return
             if msg.type == WSMsgType.BINARY:
+                self.rx_frames += 1
+                if self.playing:
+                    self.playback_frames += 1
                 if (self.playing or self.barge.voice_ms) and self.g.providers.guard:
                     _, done = self.receive_audio(msg.data, self.barge, self.task)
                     if done:
@@ -700,6 +710,8 @@ class Voice:
             turn.finish(status)
 
     def voice_status(self):
+        if self.uplink == "button-half-v1":
+            return "按键短会话，播报时不收音。请用现场急停。"
         return "语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。")
 
     async def respond(self, text, choice, turn, brake=None):

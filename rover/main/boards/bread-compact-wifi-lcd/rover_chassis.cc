@@ -1,4 +1,5 @@
 #include "rover_chassis.h"
+#include "voice_path.h"
 #include "config.h"
 #include "fixture.h"
 #include "settings.h"
@@ -405,6 +406,17 @@ std::string RoverChassis::GetStatusJson() const {
     RoverStatus st = GetStatus();
     cJSON* root = cJSON_CreateObject();
     cJSON_AddBoolToObject(root, "motion_enabled", false);
+    // Volatile aggregate counters only on explicit status query. Never upload audio here.
+    const auto& voice = bian::voice_path();
+    cJSON_AddStringToObject(root, "uplink", voice.capability);
+    cJSON_AddBoolToObject(root, "voice_stop_protection", false);
+    cJSON_AddBoolToObject(root, "uplink_open", voice.epoch(bian::audio_ms()) != 0);
+    cJSON_AddNumberToObject(root, "mic_chunks", voice.captured.load());
+    cJSON_AddNumberToObject(root, "mic_errors", voice.read_failed.load());
+    cJSON_AddNumberToObject(root, "opus_encoded", voice.encoded.load());
+    cJSON_AddNumberToObject(root, "voice_drops", voice.dropped.load());
+    cJSON_AddNumberToObject(root, "ws_sent", voice.sent.load());
+    cJSON_AddNumberToObject(root, "button_stops", voice.local.load());
     cJSON_AddNumberToObject(root, "guard_faults", st.faults);
     if (st.sample.forward.valid)
         cJSON_AddNumberToObject(root, "last_front_mm", st.sample.forward.mm);

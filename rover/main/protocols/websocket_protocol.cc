@@ -1,4 +1,5 @@
 #include "opus_frame.h"
+#include "voice_path.h"
 #include "boards/bread-compact-wifi-lcd/rover_chassis.h"
 #include "boot_policy.h"
 #include "websocket_protocol.h"
@@ -25,35 +26,12 @@ bool WebsocketProtocol::Start() {
 }
 
 bool WebsocketProtocol::SendAudio(std::unique_ptr<AudioStreamPacket> packet) {
-    if (websocket_ == nullptr || !websocket_->IsConnected()) {
-        return false;
-    }
-
-    if (version_ == 2) {
-        std::string serialized;
-        serialized.resize(sizeof(BinaryProtocol2) + packet->payload.size());
-        auto bp2 = (BinaryProtocol2*)serialized.data();
-        bp2->version = htons(version_);
-        bp2->type = 0;
-        bp2->reserved = 0;
-        bp2->timestamp = htonl(packet->timestamp);
-        bp2->payload_size = htonl(packet->payload.size());
-        memcpy(bp2->payload, packet->payload.data(), packet->payload.size());
-
-        return websocket_->Send(serialized.data(), serialized.size(), true);
-    } else if (version_ == 3) {
-        std::string serialized;
-        serialized.resize(sizeof(BinaryProtocol3) + packet->payload.size());
-        auto bp3 = (BinaryProtocol3*)serialized.data();
-        bp3->type = 0;
-        bp3->reserved = 0;
-        bp3->payload_size = htons(packet->payload.size());
-        memcpy(bp3->payload, packet->payload.data(), packet->payload.size());
-
-        return websocket_->Send(serialized.data(), serialized.size(), true);
-    } else {
-        return websocket_->Send(packet->payload.data(), packet->payload.size(), true);
-    }
+    auto frame = bian::upstream(version_, packet->payload.data(), packet->payload.size(),
+                                packet->timestamp);
+    return bian::voice_path().transmit(packet->uplink_epoch, bian::audio_ms(),
+        IsAudioChannelOpened(), [&]() {
+            return !frame.empty() && websocket_->Send(frame.data(), frame.size(), true);
+        });
 }
 
 bool WebsocketProtocol::SendText(const std::string& text) {
@@ -76,6 +54,7 @@ bool WebsocketProtocol::IsAudioChannelOpened() const {
 
 void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
+    bian::voice_path().revoke();
     RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
 }
@@ -93,6 +72,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
         version_ = version;
     }
 
+    bian::voice_path().revoke();
     RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
     xEventGroupClearBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
@@ -184,6 +164,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
     });
 
     websocket_->OnDisconnected([this]() {
+        bian::voice_path().revoke();
         RoverChassis::GetInstance().ManualSession("");
         ESP_LOGI(TAG, "Websocket disconnected");
         if (on_audio_channel_closed_ != nullptr) {
@@ -230,6 +211,7 @@ std::string WebsocketProtocol::GetHelloMessage() {
     cJSON_AddStringToObject(root, "type", "hello");
     cJSON_AddNumberToObject(root, "version", version_);
     AddClientCapabilities(root);
+    cJSON_AddStringToObject(root, "uplink", bian::VoicePath::capability);
 #ifdef CONFIG_BIAN_SIM_MANUAL
     cJSON_AddStringToObject(root, "manual", "sim-v1");
 #else

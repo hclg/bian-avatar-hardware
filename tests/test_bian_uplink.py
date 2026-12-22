@@ -22,3 +22,11 @@ class Holdout(unittest.TestCase):
         self.assertTrue(new.isdisjoint(old))
         self.assertTrue(set(SPEAKERS).isdisjoint((*DEV_IDS, *TEST_IDS)))
         self.assertEqual(len(set(SPEAKERS)), 3)
+
+    def test_default_board_gate_and_ram_revocation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder)/"voice"
+            subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I", ROOT/"rover/main", ROOT/"tests/rover_voice.cc", "-o", binary],
+                           check=True)
+            subprocess.run([binary], check=True)

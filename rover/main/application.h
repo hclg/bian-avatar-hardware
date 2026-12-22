@@ -97,6 +97,7 @@ public:
      * Sends MAIN_EVENT_TOGGLE_CHAT to be handled in Run()
      */
     void ToggleChatState();
+    void StopVoiceLocally();
 
     /**
      * Start listening (event-based, thread-safe)
