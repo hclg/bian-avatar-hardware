@@ -53,6 +53,9 @@ def exercise(args, temp):
         media = temp / role
         install = temp / (role + "-installed")
         extra = ("--nuget", args.feed.resolve()) if role == "hub" else ()
+        with_speech = role == "gateway" and args.speech_wheels
+        if with_speech:
+            extra = ("--speech-wheels", args.speech_wheels.resolve())
         run(*kit, "prepare", media, "--role", role, "--target", "host", "--wheels",
             args.wheels.resolve(), *extra)
         digest = hashlib.sha256((media / "manifest.json").read_bytes()).hexdigest()
@@ -64,7 +67,23 @@ def exercise(args, temp):
         if install.exists():
             raise ValueError("missing module was staged")
         module.write_bytes(saved)
-        run(*kit, "install", media, install, "--digest", digest)
+        speech = ("--with-speech",)
+        if with_speech:
+            wheel = next((media / "speech-wheels").glob("*.whl"))
+            saved = wheel.read_bytes()
+            wheel.write_bytes(saved[:-1])
+            run(*kit, "install", media, install, "--digest", digest, *speech, expected=1)
+            if install.exists():
+                raise ValueError("damaged speech media was staged")
+            wheel.write_bytes(saved)
+        else:
+            run(*kit, "install", media, install, "--digest", digest, *speech, expected=1)
+        run(*kit, "install", media, install, "--digest", digest, *(speech if with_speech else ()))
+        if with_speech:
+            python = install / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            subprocess.run([python, "-I", "-c", "import numpy,sherpa_onnx"], env=env, check=True)
+            subprocess.run([python, "-B", "tests/acoustic_eval.py", "--help"],
+                           cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
     suite("test_bian_process.py")
     print("PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations")
@@ -74,6 +93,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for name in ("wheels", "feed", "opus"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--speech-wheels", type=Path)
     options = parser.parse_args()
     if sys.version_info[:2] != (3,12) or not shutil.which("dotnet"):
         parser.error("need Python 3.12 with locked runtime packages and a pinned dotnet SDK")

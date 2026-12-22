@@ -112,6 +112,64 @@ def copy_approved(spec, out):
     return meta
 
 
+def wheel_inventory(folder, lock, platform_tag):
+    licenses = {}
+    for whl in folder.iterdir():
+        if (
+            whl.is_symlink()
+            or not whl.is_file()
+            or whl.suffix != ".whl"
+            or digest(whl) not in lock.read_text()
+        ):
+            raise ValueError("unlocked wheel")
+        with zipfile.ZipFile(whl) as z:
+            data = BytesParser().parsebytes(
+                z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA")))
+            )
+            licenses[whl.name] = dict(
+                name=data["Name"],
+                version=data["Version"],
+                license=data.get("License-Expression")
+                or data.get("License")
+                or "inspect embedded metadata",
+            )
+    expected = dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==([^\s]+)",
+                              lock.read_text()))
+    normalize = lambda name: re.sub("[-_.]+", "-", name.lower())
+    required = {normalize(k): v for k, v in expected.items()}
+    found = {normalize(entry["name"]): entry["version"] for entry in licenses.values()}
+    if not required or found != required or len(found) != len(licenses):
+        raise ValueError("incomplete or duplicate wheelhouse")
+    if platform_tag:
+        for name in licenses:
+            platforms = name[:-4].rsplit("-", 1)[1].split(".")
+            if "any" not in platforms and platform_tag not in platforms:
+                raise ValueError("wheel targets another platform")
+    return licenses
+
+
+def stage_speech(folder, out, target):
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("supply a directory of locked speech wheels")
+    dest = out / "speech-wheels"
+    lock = ROOT / "runtime/requirements-speech.lock"
+    tag = "manylinux2014_x86_64" if target == "linux" else None
+    # Never recurse into arbitrary assets or accept a second copy of a dependency.
+    inventory = wheel_inventory(folder, lock, tag)
+    dest.mkdir()
+    for name in inventory:
+        shutil.copyfile(folder / name, dest / name)
+    wheel_inventory(dest, lock, tag)
+    command = [sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
+               "install", "--dry-run", "--ignore-installed", "--no-index", "--no-cache-dir",
+               "--only-binary=:all:", "--require-hashes", "--find-links", str(dest), "-r", str(lock)]
+    if tag:
+        command += ["--platform", tag, "--implementation", "cp", "--abi", "cp312",
+                    "--python-version", "3.12"]
+    subprocess.run(command, check=True)
+    return inventory
+
+
 def build(args):
     out = args.folder.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -181,37 +239,11 @@ def build(args):
         shutil.copytree(args.wheels, out / "wheels", symlinks=True)
     else:
         wheels(out / "wheels", args.target)
-    licenses = {}
-    for whl in (out / "wheels").iterdir():
-        if (
-            whl.is_symlink()
-            or whl.suffix != ".whl"
-            or digest(whl) not in (ROOT / "runtime/requirements.lock").read_text()
-        ):
-            raise ValueError("unlocked wheel")
-        with zipfile.ZipFile(whl) as z:
-            data = BytesParser().parsebytes(
-                z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA")))
-            )
-            licenses[whl.name] = dict(
-                name=data["Name"],
-                version=data["Version"],
-                license=data.get("License-Expression")
-                or data.get("License")
-                or "inspect embedded metadata",
-            )
-    expected = dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==([^\s]+)",
-                              (ROOT / "runtime/requirements.lock").read_text()))
-    normalize = lambda name: re.sub("[-_.]+", "-", name.lower())
-    required = {normalize(k): v for k, v in expected.items()}
-    found = {normalize(entry["name"]): entry["version"] for entry in licenses.values()}
-    if not required or found != required or len(found) != len(licenses):
-        raise ValueError("incomplete or duplicate wheelhouse")
-    if TARGETS[args.target]:
-        for name in licenses:
-            platforms = name[:-4].rsplit("-", 1)[1].split(".")
-            if "any" not in platforms and TARGETS[args.target] not in platforms:
-                raise ValueError("wheel targets another platform")
+    licenses = wheel_inventory(out / "wheels", ROOT / "runtime/requirements.lock", TARGETS[args.target])
+    if getattr(args, "speech_wheels", None):
+        if role != "gateway" or args.target not in ("linux", "host"):
+            raise ValueError("speech wheels require Linux or host gateway media")
+        licenses.update(stage_speech(args.speech_wheels, out, args.target))
     manifest = out / "manifest.json"
     manifest.write_text(
         json.dumps(
@@ -243,6 +275,12 @@ def install(args):
         or sys.maxsize <= 2**32
     ):
         raise ValueError("install on the matching x86-64 target")
+    extra = []
+    if getattr(args, "with_speech", False):
+        if (record["role"] != "gateway" or record["target"] not in ("host", "linux")
+                or not any(k.startswith("speech-wheels/") for k in record["files"])):
+            raise ValueError("need gateway media prepared with --speech-wheels")
+        extra = ["--find-links", "speech-wheels", "-r", "runtime/requirements-speech.lock"]
     dest = args.destination.resolve()
     if dest.exists() or dest.is_relative_to(args.folder.resolve()):
         raise ValueError("choose a new external version directory")
@@ -267,6 +305,7 @@ def install(args):
             "--require-hashes",
             "-r",
             "runtime/requirements.lock",
+            *extra,
         ],
         cwd=dest,
         check=True,
@@ -292,13 +331,15 @@ if __name__ == "__main__":
         if cmd == "prepare":
             p.add_argument("--role", required=True, choices=("gateway", "hub"))
             p.add_argument("--target", choices=TARGETS, required=True)
-            for flag in ("assets", "nuget", "wheels"):
+            for flag in ("assets", "nuget", "wheels", "speech-wheels"):
                 p.add_argument("--" + flag, type=Path)
             p.add_argument("--full", action="store_true")
         else:
             p.add_argument("--digest", required=True)
         if cmd in ("install", "voice"):
             p.add_argument("destination", type=Path)
+        if cmd == "install":
+            p.add_argument("--with-speech", action="store_true")
         if cmd == "voice":
             p.add_argument("--inference", action="store_true")
     args = parser.parse_args()

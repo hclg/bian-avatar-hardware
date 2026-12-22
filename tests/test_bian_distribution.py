@@ -77,6 +77,17 @@ class Bundle(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bian_kit.verify(d, "bogus")
 
+    def test_optional_speech_rejects_partial_or_unknown_dependencies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "wheels"
+            source.mkdir()
+            for item, error in ((None, "incomplete"), ("unknown.whl", "unlocked")):
+                if item:
+                    (source / item).write_bytes(b"not a locked wheel")
+                with self.assertRaisesRegex(ValueError, error):
+                    bian_kit.stage_speech(source, Path(folder), "linux")
+                self.assertFalse((Path(folder) / "speech-wheels").exists())
+
     def test_wrong_install_target_fails_before_writing(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as folder:
