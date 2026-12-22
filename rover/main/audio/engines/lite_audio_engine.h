@@ -18,7 +18,7 @@ public:
     ~LiteAudioEngine() override;
 
     bool Initialize(AudioCodec* codec, int frame_duration_ms, srmodel_list_t* models_list) override;
-    void Feed(std::vector<int16_t>&& data) override;
+    void Feed(std::vector<int16_t>&& data, uint32_t epoch) override;
 
     void EnableWakeWordDetection(bool enable) override;
     void EnableVoiceProcessing(bool enable) override;
@@ -62,7 +62,7 @@ private:
     std::string empty_wake_word_;
 
     bool CreateWakeWordLocked();
-    void OutputRawAudio(const std::vector<int16_t>& data);
+    void OutputRawAudio(const std::vector<int16_t>& data, uint32_t epoch);
 };
 
 #endif

@@ -10,6 +10,13 @@
 #endif
 
 static void transitions() {
+    bian::AudioBoundary boundary;
+    int cycles = 0;
+    auto reset = [&] { ++cycles; return true; };
+    assert(boundary.bind(5, reset) && boundary.bind(5, reset) && cycles == 1);
+    assert(!boundary.bind(9, [] { return false; }));
+    assert(boundary.bind(9, reset) && cycles == 2);
+    assert(boundary.bind(0, reset) && cycles == 3); // local test never shares voice state
     bian::VoicePath p;
     bian::Manual m;
     m.connect("ram", 100);

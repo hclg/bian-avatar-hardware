@@ -244,6 +244,11 @@ bool AudioService::ReadAudioData(std::vector<int16_t>& data, int sample_rate, in
 }
 
 void AudioService::AudioInputTask() {
+    bian::AudioBoundary input;
+    auto stop_input = [this]() {
+        if (codec_->input_enabled()) codec_->EnableInput(false);
+        return true;
+    };
     constexpr EventBits_t kAudioInputActiveBits = AS_EVENT_AUDIO_TESTING_RUNNING |
                                                   AS_EVENT_WAKE_WORD_RUNNING |
                                                   AS_EVENT_AUDIO_PROCESSOR_RUNNING;
@@ -278,6 +283,7 @@ void AudioService::AudioInputTask() {
         }
 
         if (audio_input_need_warmup_.exchange(false)) {
+            stop_input();
             vTaskDelay(pdMS_TO_TICKS(120));
             continue;
         }
@@ -317,12 +323,16 @@ void AudioService::AudioInputTask() {
             auto& path = bian::voice_path();
             const auto epoch = path.epoch(bian::audio_ms());
             if (!epoch) {
+                stop_input();
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
             }
+            // A rapid disable/re-enable may coalesce the input task's stop event.
+            // Cycle RX here too so the IDF driver's buffered DMA cannot cross turns.
+            input.bind(epoch, stop_input);
             const bool ok = ReadAudioData(data, 16000, samples);
             if (path.capture(epoch, bian::audio_ms(), ok)) {
-                audio_engine_->Feed(std::move(data));
+                audio_engine_->Feed(std::move(data), epoch);
                 continue;
             }
         }
@@ -390,6 +400,7 @@ void AudioService::AudioOutputTask() {
 }
 
 void AudioService::OpusCodecTask() {
+    bian::AudioBoundary encoder;
     while (true) {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
         audio_queue_cv_.wait(lock, [this]() {
@@ -487,6 +498,15 @@ void AudioService::OpusCodecTask() {
             packet->uplink_epoch = task.uplink_epoch;
 
             if (opus_encoder_ != nullptr && task.pcm.size() == encoder_frame_size_) {
+                auto& path = bian::voice_path();
+                if ((task.type == kAudioTaskTypeEncodeToSendQueue &&
+                     !path.accept(task.uplink_epoch, bian::audio_ms())) ||
+                    !encoder.bind(task.uplink_epoch, [this]() {
+                        return esp_opus_enc_reset(opus_encoder_) == ESP_AUDIO_ERR_OK;
+                    })) {
+                    ++path.dropped;
+                    continue;
+                }
                 packet->payload.resize(encoder_outbuf_size_);
                 esp_audio_enc_in_frame_t in = {
                     .buffer = (uint8_t*)(task.pcm.data()),
@@ -504,7 +524,6 @@ void AudioService::OpusCodecTask() {
                     if (task.type == kAudioTaskTypeEncodeToSendQueue) {
                         {
                             std::lock_guard<std::mutex> lock2(audio_queue_mutex_);
-                            auto& path = bian::voice_path();
                             ++path.encoded;
                             if (!path.accept(packet->uplink_epoch, bian::audio_ms())) {
                                 ++path.dropped;
@@ -758,6 +777,7 @@ void AudioService::EnableVoiceProcessing(bool enable) {
             audio_engine_->EnableVoiceProcessing(false);
         }
         xEventGroupClearBits(event_group_, AS_EVENT_AUDIO_PROCESSOR_RUNNING);
+        xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_INPUT_STOP_REQUEST);
     }
 }
 
@@ -767,6 +787,7 @@ void AudioService::EnableAudioTesting(bool enable) {
         xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_TESTING_RUNNING);
     } else {
         xEventGroupClearBits(event_group_, AS_EVENT_AUDIO_TESTING_RUNNING);
+        xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_INPUT_STOP_REQUEST);
         /* Copy audio_testing_queue_ to audio_decode_queue_ */
         std::lock_guard<std::mutex> lock(audio_queue_mutex_);
         audio_decode_queue_.clear();

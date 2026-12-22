@@ -26,7 +26,7 @@ public:
     ~AfeAudioEngine() override;
 
     bool Initialize(AudioCodec* codec, int frame_duration_ms, srmodel_list_t* models_list) override;
-    void Feed(std::vector<int16_t>&& data) override;
+    void Feed(std::vector<int16_t>&& data, uint32_t epoch) override;
 
     void EnableWakeWordDetection(bool enable) override;
     void EnableVoiceProcessing(bool enable) override;
@@ -106,7 +106,7 @@ private:
     void UpdateAecState();
     void ApplyAfeControls();
     void ApplyPendingReset();
-    void OutputRawAudio(const std::vector<int16_t>& data);
+    void OutputRawAudio(const std::vector<int16_t>& data, uint32_t epoch);
     void HandleWakeWordResult(const afe_fetch_result_t* result);
     void HandleVoiceResult(const afe_fetch_result_t* result, uint32_t epoch);
 };

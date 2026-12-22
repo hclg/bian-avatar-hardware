@@ -6,6 +6,20 @@
 // Shared by the S3 board and the host wire fixture. No speech classifier,
 // motion grant, clock, hardware driver, packet content or device ID here.
 namespace bian {
+// One per owning task. Reset DMA / predictor state before the first frame of
+// a different turn. A failed reset never marks that turn as ready.
+class AudioBoundary {
+    uint32_t epoch_ = 0;
+public:
+    template<class Reset>
+    bool bind(uint32_t epoch, Reset reset) {
+        if (epoch == epoch_) return true;
+        if (!reset()) return false;
+        epoch_ = epoch;
+        return true;
+    }
+};
+
 class VoicePath {
     // Bit 0 permits an explicit button session. Bit 1 permits a listening turn.
     // Every closure changes the epoch, including when a send is already queued.

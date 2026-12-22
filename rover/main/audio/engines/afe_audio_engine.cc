@@ -257,17 +257,18 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
     return true;
 }
 
-void AfeAudioEngine::Feed(std::vector<int16_t>&& data) {
+void AfeAudioEngine::Feed(std::vector<int16_t>&& data, uint32_t epoch) {
     EventBits_t bits = xEventGroupGetBits(event_group_);
     if ((bits & kVoiceProcessingEnabled) && !kUseAfeForVoiceProcessing) {
-        OutputRawAudio(data);
+        OutputRawAudio(data, epoch);
     }
     if (afe_data_ == nullptr || (bits & kAfeActive) == 0) {
         return;
     }
 
     std::lock_guard<std::mutex> lock(input_buffer_mutex_);
-    if ((xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
+    if (!bian::voice_path().accept(epoch, bian::audio_ms()) ||
+        (xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
         return;
     }
     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
@@ -515,8 +516,8 @@ void AfeAudioEngine::HandleVoiceResult(const afe_fetch_result_t* result, uint32_
     }
 }
 
-void AfeAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
-    const auto epoch = bian::voice_path().epoch(bian::audio_ms());
+void AfeAudioEngine::OutputRawAudio(const std::vector<int16_t>& data, uint32_t epoch) {
+    if (!bian::voice_path().accept(epoch, bian::audio_ms())) return;
     if (!output_callback_ || codec_ == nullptr) {
         return;
     }

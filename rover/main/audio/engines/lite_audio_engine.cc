@@ -34,7 +34,7 @@ bool LiteAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms, srmod
     return true;
 }
 
-void LiteAudioEngine::Feed(std::vector<int16_t>&& data) {
+void LiteAudioEngine::Feed(std::vector<int16_t>&& data, uint32_t epoch) {
     {
         std::lock_guard<std::mutex> lock(wake_word_mutex_);
         if (wake_word_enabled_ && wake_word_) {
@@ -42,7 +42,7 @@ void LiteAudioEngine::Feed(std::vector<int16_t>&& data) {
         }
     }
     if (voice_processing_enabled_) {
-        OutputRawAudio(data);
+        OutputRawAudio(data, epoch);
     }
 }
 
@@ -167,8 +167,8 @@ bool LiteAudioEngine::CreateWakeWordLocked() {
     return true;
 }
 
-void LiteAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
-    const auto epoch = bian::voice_path().epoch(bian::audio_ms());
+void LiteAudioEngine::OutputRawAudio(const std::vector<int16_t>& data, uint32_t epoch) {
+    if (!bian::voice_path().accept(epoch, bian::audio_ms())) return;
     if (!output_callback_ || codec_ == nullptr) {
         return;
     }
