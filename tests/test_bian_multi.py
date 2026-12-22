@@ -55,6 +55,29 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(evidence["reaped"],evidence["starts"])
         self.assertEqual(healthy.starts,1)
 
+    async def test_confirmed_composed_stop_skips_all_ordinary_passes(self):
+        from bian_spot import Buffered
+        from addressee_detector import spoken_cue,direct_stop
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("optional speech wheels")
+        text = "劳驾把底盘停稳吧"
+        self.assertFalse(direct_stop(text))
+        self.assertEqual(spoken_cue(text),"stop")
+        model = Mock(online=True,composed=True)
+        buffered = Buffered(model)
+        buffered.feed(bytes(1920))
+        buffered.view = Mock(return_value=text)
+        self.assertEqual(buffered.finish(),text)
+        model.greeting.assert_not_called()
+        buffered.view.assert_called_once()
+        with patch("bian_multi.Paraformer.validate",return_value=("test","test")), \
+                patch.object(base.worker.Lane,"infer",return_value=(text,False,False,"")) as call:
+            parent = Multi(dict(composed_cues=True),dict(engine="espeak-ng",binary="test",data="test"),1)
+            self.assertEqual((await parent.infer([bytes(1920)]))[0],text)
+            call.assert_awaited_once()
+
     async def test_complete_keyword_required(self):
         lane = Decoder("keyword",{},1)
         with patch.object(worker,"command",return_value=fixture("early")):
@@ -131,6 +154,26 @@ class Simulated(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.count or self.launches or self.tts)
         await until(lambda:self.pool["asr"].starts==2 and self.pool["asr"].state=="ready")
         self.assertEqual((voice.brake_requests,voice.brake_acks,self.count),(1,0,0))
+
+    async def test_confirmed_brake_during_fault_reuses_pending_revocation(self):
+        await self.start()
+        await self.setup_car()
+        voice = self.g.active
+        await self.prepare()
+        pending = []
+        before = len(self.ops)
+        with patch.object(voice.control,"receive",side_effect=pending.append):
+            self.g.speech_fault()
+            await until(lambda:len(pending)==1)
+            self.assertIsNone(voice.control.ticket)
+            result = await voice.emergency()
+        self.assertEqual(self.ops[before:],["stop"])
+        self.assertEqual(result[1],"failed")
+        self.assertEqual(voice.brake_acks,0)
+        voice.control.receive(pending[0])
+        self.assertEqual(voice.brake_acks,0)
+        self.assertEqual((await voice.emergency())[1],"accepted")
+        self.assertEqual(self.ops[before:],["stop","stop"])
 
     async def test_unavailable_competitor_cannot_silently_validate_a_greeting(self):
         await self.start(ctc_stream="exit")

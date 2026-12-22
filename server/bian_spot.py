@@ -11,7 +11,7 @@ import threading
 
 from bian_media import mono24
 from bian_decoder import Gate, lease
-from addressee_detector import NAME, command, BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED, direct_stop
+from addressee_detector import NAME, command, BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED, direct_stop, spoken_cue
 
 
 PARA = {
@@ -192,7 +192,8 @@ class Buffered:
         import numpy as np
         x = np.frombuffer(self.audio, dtype=np.int16).astype(np.float32)/32768
         text = self.view("primary",x)
-        if self.cancelled.is_set() or self.model.online and direct_stop(text):
+        if (self.cancelled.is_set() or self.model.online and (direct_stop(text)
+                or getattr(self.model,"composed",False) is True and spoken_cue(text)=="stop")):
             return text
         if not (CONTROL.search(text) or NEGATIVE.search(text) or QUOTED.search(text)):
             self.greeting = self.model.greeting(x,self)

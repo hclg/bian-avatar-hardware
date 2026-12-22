@@ -113,6 +113,7 @@ class Gateway:
                 and not control.stopping and not voice.stops):
             control.invalidate()
             job = asyncio.create_task(control.stop(requested=control.clock()))
+            voice.fault_stop = voice.capture_id, job
             voice.stops.add(job)
             job.add_done_callback(voice.stops.discard)
 
@@ -323,6 +324,7 @@ class Voice:
         self.segments = self.brake_requests = self.brake_acks = 0
         self.control = BoardControl(self)
         self.stops = set()
+        self.fault_stop = None
         self.scans = set()
         self.reference = self.monitor = None
         self.last_brake_source = None
@@ -462,18 +464,27 @@ class Voice:
         if self.trace:
             self.trace.add("stop_request", self.rx_frames)
         # A following abort/listen can cancel narration, never the brake itself.
-        self.control.invalidate()
         self.read_until = 0
-        job = asyncio.create_task(self.brake(self.control.clock()))
+        # The fault path already invalidated this lease and began a stop.
+        # Do not invalidate its in-flight ACK or send the same revocation twice.
+        prior = self.fault_stop
+        if prior and prior[0]==self.capture_id and not prior[1].done():
+            job = asyncio.create_task(self.brake(pending=prior[1]))
+            self.fault_stop = None
+        else:
+            self.control.invalidate()
+            job = asyncio.create_task(self.brake(self.control.clock()))
         self.stops.add(job)
         job.add_done_callback(self.stops.discard)
         return job
 
-    async def brake(self, requested=None):
+    async def brake(self, requested=None, *, pending=None):
         # Never accept a direction from the caller. The V1.5 board has no
         # device-side fencing for already issued commands or delayed packets.
         if self.control.mode:
-            if (await self.control.stop(requested=requested))["ok"]:
+            outcome = (await asyncio.shield(pending) if pending is not None
+                       else await self.control.stop(requested=requested))
+            if outcome["ok"]:
                 self.brake_acks += 1
                 return "新板已受理撤权，未确认物理静止，请现场检查。", "accepted"
             return "新板撤权未确认，请立即现场停机。", "failed"

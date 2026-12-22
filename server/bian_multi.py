@@ -1,7 +1,7 @@
 """Supervised, local-only acoustic_v2 decoders. No voice grants or device API here."""
 import json
 
-from addressee_detector import CONTROL, NEGATIVE, QUOTED, direct_stop
+from addressee_detector import CONTROL, NEGATIVE, QUOTED, direct_stop, spoken_cue
 from bian_worker import Lane, SpeechUnavailable, payload, answer
 from bian_spot import CTC_FILES, OPEN_ZH, PARA, KWS, Paraformer, checked, transducer
 
@@ -50,7 +50,8 @@ class Multi(Decoder):
     """One native process per decision. No decoder loads into the WS process."""
     def __init__(self,cfg,tts,timeout,*,bank=None):
         model,wake = Paraformer.validate(cfg)
-        super().__init__("asr",dict(model=str(model),named_brake=cfg.get("named_brake",False)),timeout)
+        super().__init__("asr",dict(model=str(model),named_brake=cfg.get("named_brake",False),
+                                     composed=cfg.get("composed_cues",False)),timeout)
         self.composed = cfg.get("composed_cues",False)
         self.barge_primary = cfg.get("barge_primary",False)
         self.manual_pause = cfg.get("manual_pause",False)
@@ -81,7 +82,8 @@ class Multi(Decoder):
         text,_,brake,readback = await super().infer(frames)
         # Never wait for wake evidence after a complete brake decision.
         greeting = False
-        if (not brake and not direct_stop(text) and sum(map(len,frames))<=96000
+        if (not brake and not direct_stop(text) and not (self.composed and spoken_cue(text)=="stop")
+                and sum(map(len,frames))<=96000
                 and not any(rule.search(text) for rule in (CONTROL,NEGATIVE,QUOTED))):
             greeting = await self.peers["wake"].infer(frames)
         return text,greeting,brake,"" if greeting else readback
@@ -115,6 +117,7 @@ def build(kind,cfg):
             # Retain Buffered's immediate direct-stop branch without loading
             # another transducer or computing a wake in the primary process.
             model.online = True
+            model.composed = cfg["composed"]
             model.named_brake = cfg["named_brake"]
         return model
     from bian_spot import native_runtime
