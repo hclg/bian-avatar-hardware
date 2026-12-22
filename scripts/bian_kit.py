@@ -263,7 +263,7 @@ def build(args):
         "scripts/local_llm.py",
         "tests/inference_offline.py", "tests/condition_eval.py", "tests/factor_cases.py",
         "tests/acoustic_cases.py", "tests/detection_cases.py", "docs/DETECTION.md", "docs/FACTORS.md", "docs/factor-summary.csv", "docs/factor-trace.csv",
-        "docs/SHORT.md",
+        "docs/SHORT.md", "docs/STREAM.md",
         "docs/short-scores.csv",
         "docs/short-faults.csv",
         "docs/NAMES.md",
@@ -278,7 +278,7 @@ def build(args):
     if role == "gateway":
         files.extend(["runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md",
-                      "docs/ACOUSTIC.md", "docs/UPLINK.md", "docs/STREAM.md"])
+                      "docs/ACOUSTIC.md", "docs/UPLINK.md"])
         files.extend("tests/" + name for name in (
             "voice_offline.py", "speech_audio.py", "speech_cases.py", "voice_trials.py",
             "voice_probes.py", "voice_fingerprints.json", "factor_eval.py", "factor_playback.py",

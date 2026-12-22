@@ -80,7 +80,12 @@ WPF 沿用目标框架 net8.0-windows 和回环端口 BIAN_HUB_PORT（默认 801
 - 也可分别配置本机已启动的兼容服务。`url` 为回环 HTTP 的 API 根地址，例如 `http://127.0.0.1:8080/v1`。选择网络方式时删除同节 `binary`。ASR 使用 `/audio/transcriptions` 表单 model/file，读 JSON text；TTS 用 `/audio/speech` 的 model/voice/input/response_format=wav。LLM 请求 `/chat/completions`，无需工具接口。`[fallback]` 仅用于文本模型失败后的一次显式备选，工具不重试。
 - 任一提供方要访问外部服务都需显式 `cloud=true` 和 HTTPS，使用专用环境变量名 `key_env`。启用云 ASR 会发送候选语音，云文本会发送问题与选取的历史，云 TTS 会发送回答。使用自有服务替换下面的占位值，禁用时删除整节。不要把家庭数据发给未授权服务。
 
+在配置顶层指定本角色每天 UTC 的外部请求次数和持久文件。下例仅展示语法，次数由负责人决定，默认 0。每次对外尝试先占一次，失败不退，备用提供方另算。ASR、TTS 与聊天共用同一端额度。Hub 和网关不会共享文件，总上限需分配到两端。进程不能用内存数据库、符号链接或同日回退的计数器重新获得额度。重装或恢复备份时保留最新的独立额度文件，跨进程重启后不能识别已被删除的历史。规划器另有本地 calls_per_day 限制。
+
 ```toml
+cloud_calls_per_day = 10
+budget_database = "data/gateway-budget.sqlite"
+
 [llm]
 url = "https://provider.invalid/v1"
 model = "choose-model"

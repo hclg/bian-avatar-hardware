@@ -41,7 +41,8 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
     rows = [dict(index=i,goal=item.goal,family=item.family,sid=sid,flow=flow,events=0,packets=0,
                  stops=0,effects=0,reads=0,exact=False,named=bool(NAME.match(compact(item.text)))
                  and item.goal!="ignore",named_hit=False,status="no_segment",
-                 quiet=item.goal in ("ignore","silence"),expected_stop=item.goal=="brake")
+                 quiet=item.goal in ("ignore","silence"),expected_stop=item.goal=="brake",
+                 listening_frames=0,barge_frames=0,playback_frames=0,max_late_ms=0)
             for i,item in enumerate(items)]
     finish,route,emergency = peer.finish_segment,audit.bian_gateway.route,peer.emergency
     reply,call,send = ws.device.reply,gateway.link.call,peer.send
@@ -64,6 +65,17 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
             await finish()
         finally:
             owner.reset(mark)
+
+    receive = peer.receive_audio
+
+    def observed_audio(payload, segment, playback=None):
+        # Measure actual ingress independently of the sender's intended pacing.
+        row = rows[index()]
+        row["barge_frames" if segment is peer.barge else "listening_frames"] += 1
+        row["playback_frames"] += int(peer.playing)
+        late = round(1000*(time.monotonic()-start)-60*peer.rx_frames)
+        row["max_late_ms"] = max(row["max_late_ms"],late)
+        return receive(payload,segment,playback)
 
     def decided(text, **kwargs):
         result = route(text,**kwargs)
@@ -127,6 +139,7 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
     try:
         with ExitStack() as stack:
             for obj,name,fn in ((peer,"finish_segment",flush),(peer,"send",observe),
+                                (peer,"receive_audio",observed_audio),
                                 (audit.bian_gateway,"route",decided),(peer,"emergency",halt),
                                 (ws.device,"reply",telemetry),(gateway.link,"call",bridge),
                                 (gateway.meter,"write",record)):
@@ -157,6 +170,9 @@ async def measure(client, gateway, cfg, pcm, bounds, items, sid, flow):
     finally:
         device.close()
         await ws.close()
+    if (sum(r["barge_frames"]+r["listening_frames"] for r in rows)!=peer.decoded_frames
+            or sum(r["playback_frames"] for r in rows)!=peer.playback_frames):
+        raise ValueError("incomplete receive trace")
     confirmed = peer.brake_acks == len(ws.seen) == sum(r["stops"] for r in rows)
     for row,item in zip(rows,items):
         score(row,item)
