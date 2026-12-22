@@ -64,6 +64,8 @@ public static class DesktopClient
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
     }
+    public static Task<JsonObject> CloseMirror()=>
+        Post("chat",new {message="关闭记忆对照",event_id=Guid.NewGuid().ToString("N")});
     public static Task<JsonObject> CancelTask()=>
         Post("chat",new {message="取消任务",event_id=Guid.NewGuid().ToString("N")});
     public static bool IsStop(string text)

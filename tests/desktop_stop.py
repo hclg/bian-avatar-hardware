@@ -21,8 +21,9 @@ class DesktopStop(runtime.Offline):
                                   BIAN_HUB_PORT=port)
         self.assertIn("已取消", result)
         ids = [call.args[0] for call in self.hub.delivery.admit.await_args_list]
-        self.assertEqual(len(ids), 2)
-        self.assertNotEqual(*ids)
+        self.assertIn("未配置本机对照服务", result)
+        self.assertEqual(len(ids), 3)
+        self.assertEqual(len(set(ids)), 3)
         for event in ids:
             self.assertRegex(event, r"^[0-9a-f]{32}$")
         self.assertIn("待确认", await self.hub.desktop("若电量小于19就检查饮品"))

@@ -189,6 +189,27 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.g.meter.drain()
         self.assertNotIn("茉莉茶",self.journal.read_text())
 
+    async def test_reconnect_without_condition_sensor_revokes_memory_grant(self):
+        self.g.cfg["agent"] = True
+        await self.add_hub(agent=True, profile="offline", hindsight="http://127.0.0.1:9")
+        sock = await self.connect()
+        await self.pair()
+        await self.post("chat", message="开启记忆对照")
+        await self.text(sock, "彼岸记住我的饮品是果汁并核对")
+        self.assertIn("待确认", await self.answer(sock))
+        detail = (await self.post("stream", message="查看任务"))["reply"]
+        code = "确认任务" + detail.split("确认任务")[1][:6]
+        await sock.close()
+        async with asyncio.timeout(2):
+            while self.g.active:
+                await asyncio.sleep(.01)
+        await self.connect()
+        await self.g.active.discovery
+        self.assertFalse(self.hub.agent.setting()["enabled"])
+        self.assertIsNone(self.hub.sensor_session)
+        self.assertIn("有效", (await self.post("chat", message=code))["reply"])
+        self.assertIsNone(self.hub.agent.fact("饮品"))
+
     async def test_pairing_app_dedupe_reconnect_and_forget(self):
         await self.add_hub()
         sock = await self.connect()

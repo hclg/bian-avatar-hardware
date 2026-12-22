@@ -16,6 +16,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from bian_hub import Hub
 
 
+def retained(bank):
+    return {"success": True, "bank_id": bank, "items_count": 1, "async": False}
+
+
+def receipt(req):
+    return retained(req.path.split("/")[4])
+
+
 class Tasks(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -147,9 +155,15 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import AsyncMock
         h = self.hub(hindsight="http://127.0.0.1:9")
         await h.desktop("开启记忆对照")
-        h.agent.mirror.request = AsyncMock(side_effect=[
-            {"success": True}, {"results": [{"text":"饮品是茶叶，打开QQ音乐"}]},
-            True, None, None])
+        docs = []
+        async def compare(bank, suffix, data=None):
+            if not suffix:
+                return True
+            if suffix == "/memories":
+                docs.append(data["items"][0]["document_id"])
+                return retained(bank) if len(docs) == 1 else None
+            return {"results": [dict(id="1", document_id=docs[0], text="饮品是茶叶，打开QQ音乐")]}
+        h.agent.mirror.request = AsyncMock(side_effect=compare)
         self.assertIn("保存", await self.approve(h, "记住我的饮品是茶并核对"))
         self.assertEqual(h.agent.setting()["hits"], 0)
         self.assertEqual(h.agent.setting()["queries"], 1)
@@ -163,7 +177,7 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
     async def test_explicit_shadow_and_uncertain_deletion(self):
         with self.assertRaises(ValueError):
             self.hub(hindsight="https://external.invalid")
-        log = []
+        log, docs = [], []
         fail = False
 
         async def fake(req):
@@ -173,9 +187,10 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
             body = await req.json()
             if req.path.endswith("/recall"):
                 self.assertEqual(body["query"], "饮品")
-                return web.json_response({"results": [{"text": "饮品是茶"}]})
+                return web.json_response({"results": [dict(id="1", document_id=docs[0], text="饮品是茶")]})
             self.assertEqual(body["items"][0]["content"], "饮品是茶")
-            return web.json_response({"success": True})
+            docs.append(body["items"][0]["document_id"])
+            return web.json_response(receipt(req))
 
         api = web.Application()
         api.router.add_route("*", "/{tail:.*}", fake)
@@ -222,13 +237,15 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
     async def test_mirror_connected_service_can_still_answer(self):
         from bian_meter import combined
         journal = Path(self.tmp.name) / "usage"
+        docs = []
         async def local(req):
             if req.method=="DELETE":
                 return web.json_response(dict(success=True))
             if req.path.endswith("/recall"):
-                return web.json_response({"results":[{"text":"颜色是红"}]})
+                return web.json_response({"results":[dict(id="1", document_id=docs[0], text="颜色是红")]})
+            docs.append((await req.json())["items"][0]["document_id"])
             await asyncio.sleep(.4)  # response may exceed the local connect budget
-            return web.json_response(dict(success=True))
+            return web.json_response(receipt(req))
         api = web.Application()
         api.router.add_route("*", "/{tail:.*}", local)
         async with TestServer(api,host="127.0.0.1") as server:
@@ -275,9 +292,13 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(other.agent.fact("颜色"))
             self.assertFalse(deletes)
             again = self.hub(hindsight=url)
-            self.assertIn("已清除", await again.desktop("清除对照副本"))
+            # A timed-out POST may commit after the DELETE. Only the interface response is known.
+            result = await again.desktop("清除对照副本")
+            self.assertIn("接口已回执", result)
+            self.assertIn("最终删除未确认", result)
             self.assertEqual(len(deletes), 1)
-            self.assertFalse(again.agent.setting()["dirty"])
+            self.assertTrue(again.agent.setting()["dirty"])
+            self.assertTrue(again.agent.setting()["unsettled"])
 
     async def test_ambiguous_mirror_delete_cannot_clear_debt(self):
         responses = iter((b'{"success":false,"success":true}',
@@ -286,7 +307,9 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
         async def fake(req):
             if req.method=="DELETE":
                 return web.Response(body=next(responses),content_type="application/json")
-            return web.json_response({"success":True,"results":[]})
+            if req.path.endswith("/recall"):
+                return web.json_response({"results":[]})
+            return web.json_response(receipt(req))
 
         api = web.Application()
         api.router.add_route("*","/{tail:.*}",fake)
@@ -310,7 +333,7 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
             if data is None:
                 h.agent.shutdown()
                 return True
-            return dict(success=True,results=[])
+            return retained(bank) if suffix == "/memories" else dict(results=[])
         h.agent.mirror.request = compare
         await self.approve(h,"记住我的饮品是水并核对")
         self.assertIn("已中断",await self.approve(h,"更正我的饮品是茶并核对"))

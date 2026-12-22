@@ -177,6 +177,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row["failures"],[])
             self.assertEqual((row["reads"],row["launches"],row["metered"]),(3,1,3))
             self.assertEqual(row["simulated_cost"],.000066)
-            self.assertEqual((row["unpriced"],row["mirror_requests"]),(2,2))
+            # A failed retain revokes comparison. The next correction is SQLite only.
+            self.assertEqual((row["unpriced"],row["mirror_requests"]),(1,1))
         for field in ("turns","calls","units"):
             self.assertEqual(report["control"][field],report["replay"][field])

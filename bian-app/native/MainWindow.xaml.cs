@@ -237,6 +237,12 @@ public partial class MainWindow : Window
     async void Submit(object sender,RoutedEventArgs e){
         var text=Input.Text.Trim();
         if(IsStop(text)){Input.Clear();Interrupt();Toast(await Brake());return;}
+        if(text=="关闭记忆对照" && hub){
+            Input.Clear();
+            try{Toast((await DesktopClient.CloseMirror())["reply"]!.ToString());}
+            catch{Toast("未确认关闭，请在本机核对记忆对照结果。");}
+            return;
+        }
         if(text=="取消任务" && hub){
             Input.Clear();
             try{Toast((await DesktopClient.CancelTask())["reply"]!.ToString());}

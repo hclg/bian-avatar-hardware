@@ -1,7 +1,6 @@
 """Small audited plans. A voice turn may propose a plan, never approve one."""
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -63,6 +62,42 @@ def matches(cmd):
 class Mirror:
     """Explicit loopback-only Hindsight comparison. Never use a recall to perform an action."""
 
+    NOT_SENT = object()
+
+    @staticmethod
+    def retained(reply, bank):
+        return (isinstance(reply, dict) and reply.get("success") is True
+                and reply.get("bank_id") == bank and reply.get("async") is False
+                and type(reply.get("items_count")) is int and reply["items_count"] == 1
+                and reply.get("operation_id") is None and reply.get("operation_ids") in (None, [])
+                and reply.keys() <= {"success", "bank_id", "items_count", "async", "operation_id",
+                                    "operation_ids", "usage"})
+
+    @staticmethod
+    def deleted(reply, bank):
+        count = reply.get("deleted_count")
+        return (reply.get("success") is True and reply.keys() <= {"success", "message", "deleted_count"}
+                and (count is None or type(count) is int and count >= 0)
+                and reply.get("message") in (
+                    None, f"Bank '{bank}' and all associated data deleted successfully"))
+
+    @staticmethod
+    def recalled(reply, doc, text):
+        """A result without provenance can never earn a hit or enter local memory."""
+        rows = reply.get("results") if isinstance(reply, dict) else None
+        if not isinstance(rows, list):
+            return None
+        seen = set()
+        hit = False
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                    or not row["id"] or row["id"] in seen or not isinstance(row.get("text"), str)
+                    or row.get("document_id") != doc):
+                return None
+            seen.add(row["id"])
+            hit |= row["text"] == text
+        return hit
+
     def __init__(self, config):
         self.url = config.get("hindsight")
         self.headers = {}
@@ -84,23 +119,39 @@ class Mirror:
                 self.headers["Authorization"] = "Bearer " + token
 
     async def request(self, bank, suffix, data=None):
-        if not self.url:
+        if not self.url or not re.fullmatch("bian-[0-9a-f]{32}", bank):
             return None
         turn = current.get()
         key = turn.attempt("tool", "mirror") if turn else None
+        usage = None
         try:
-            return await self._request(bank, suffix, data)
+            reply = await self._request(bank, suffix, data)
+            if suffix == "/memories" and self.retained(reply, bank):
+                usage = reply.get("usage")
+            return reply
         finally:
             # A loopback request does not tell us what an optional service
             # used upstream. Keep its calls visible and its cost unknown.
             if turn:
-                turn.record(key, "missing", calls=1)
+                turn.mirror(key, usage)
 
     async def _request(self, bank, suffix, data):
         endpoint = f"{self.url}/v1/default/banks/{bank}{suffix}"
+        # aiohttp can retry a disconnected DELETE, even on a fresh connection.
+        # One metered attempt may transmit at most one request.
+        sent = False
+
+        async def once(request, handler):
+            nonlocal sent
+            if sent:
+                raise aiohttp.ClientConnectionError("mirror retry blocked")
+            sent = True
+            return await handler(request)
+
         try:
             async with aiohttp.ClientSession(
                 trust_env=False,
+                middlewares=(once,),
                 headers=self.headers,
                 timeout=aiohttp.ClientTimeout(total=1.5, connect=.25),
             ) as http:
@@ -121,9 +172,10 @@ class Mirror:
                     if not isinstance(reply, dict) or reply.get("error") is not None:
                         return None
                     if data is None:
-                        return isinstance(reply, dict) and reply.get("success") is True
-                    if isinstance(reply, dict):
-                        return reply
+                        return self.deleted(reply, bank)
+                    return reply
+        except (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError):
+            return self.NOT_SENT if suffix == "/memories" else None
         except (aiohttp.ClientError, OSError, TimeoutError, ValueError, RecursionError):
             pass
         return None
@@ -151,6 +203,15 @@ class Agent:
             CREATE TABLE IF NOT EXISTS audit(
                 id TEXT, phase TEXT, at INTEGER);
         """)
+        columns = {row[1] for row in self.db.execute("PRAGMA table_info(mirror_state)")}
+        if "unsettled" not in columns:
+            # Old dirty rows have no proof that the last retain finished.
+            self.db.execute("ALTER TABLE mirror_state ADD COLUMN unsettled INTEGER DEFAULT 0")
+            self.db.execute("UPDATE mirror_state SET unsettled=dirty")
+        if "grant_id" not in columns:
+            self.db.execute("ALTER TABLE mirror_state ADD COLUMN grant_id TEXT")
+        self.mirroring = False
+        self.grant_id = self.grant_epoch = None
         self.db.execute(
             "INSERT OR IGNORE INTO mirror_state(who,namespace) VALUES(?,?)",
             (self.scope, "bian-" + secrets.token_hex(16)),
@@ -160,7 +221,7 @@ class Agent:
             (self.scope,),
         )
         # Consent does not survive a process restart or target change.
-        self.db.execute("UPDATE mirror_state SET enabled=0 WHERE who=?", (self.scope,))
+        self.db.execute("UPDATE mirror_state SET enabled=0,grant_id=NULL WHERE who=?", (self.scope,))
         self.planner = bian_plan.Planner(self, config)
         self.expire(all_pending=True)
         self.db.commit()
@@ -168,12 +229,28 @@ class Agent:
     def shutdown(self):
         # Never contact a remote bank on exit or restart. Preserve unconfirmed deletion debt.
         self.expire(all_pending=True)
+
+    def revoke_mirror(self):
+        grant, self.grant_id, self.grant_epoch = self.grant_id, None, None
+        if grant:
+            with self.db:
+                self.db.execute(
+                    "UPDATE mirror_state SET enabled=0,grant_id=NULL WHERE who=? AND grant_id=?",
+                    (self.scope, grant),
+                )
+
+    def disconnect_mirror(self):
+        self.revoke_mirror()
         with self.db:
-            self.db.execute("UPDATE mirror_state SET enabled=0 WHERE who=?", (self.scope,))
+            self.db.execute(
+                "UPDATE plans SET state='expired',code='',value='' "
+                "WHERE who=? AND source!='pc' AND tool='memory' AND state='pending'", (self.scope,)
+            )
 
     def expire(self, all_pending=False, voice_only=False):
         sql = "UPDATE plans SET state='expired',code='',value='' WHERE who=? AND state='pending'"
         if all_pending:
+            self.revoke_mirror()
             self.planner.disconnect(voice_only)
         if voice_only:
             sql += " AND source!='pc'"
@@ -235,62 +312,149 @@ class Agent:
         ).fetchone()
         return item[0] if item else None
 
+    def during_mirror(self, cmd):
+        # No general busy bypass. Only an already-authenticated desktop can
+        # approve a pending forget. handle() still checks the one-time code.
+        if cmd in ("关闭记忆对照", "清除对照副本", "记忆对照结果"):
+            return True
+        if not self.mirroring:
+            return False
+        if READ.fullmatch(cmd) or REMOVE.fullmatch(cmd) or cmd == "查看任务":
+            return True
+        row = self.recent() if CONFIRM.fullmatch(cmd) else None
+        return bool(row and row["state"] == "pending" and row["tool"] == "memory" and not row["value"])
+
+    def authorized(self, grant):
+        state = self.setting()
+        return (grant and grant == self.grant_id == state["grant_id"] and state["enabled"]
+                and self.grant_epoch == self.hub.session.epoch)
+
     async def purge(self):
         state = self.setting()
         if not state["dirty"]:
             return True
         if self.mirror.url != state["origin"]:
             return False
-        ok = await self.mirror.request(self.bank(), "")
+        bank = state["namespace"]
+        ok = await self.mirror.request(bank, "") is True
+        # A DELETE may complete before a timed-out POST. Never clear that
+        # uncertainty on the strength of an unrelated HTTP response.
         with self.db:
+            if ok:
+                changed = self.db.execute(
+                    "UPDATE mirror_state SET dirty=0,namespace=?,origin=NULL "
+                    "WHERE who=? AND namespace=? AND unsettled=0",
+                    ("bian-" + secrets.token_hex(16), self.scope, bank),
+                )
+                return True if changed.rowcount == 1 else None
             self.db.execute(
-                "UPDATE mirror_state SET dirty=?,errors=errors+? WHERE who=?",
-                (int(not ok), int(not ok), self.scope),
+                "UPDATE mirror_state SET errors=errors+1 WHERE who=? AND namespace=?",
+                (self.scope, bank),
             )
-        return bool(ok)
+        return False
+
+    async def control_mirror(self, cmd):
+        enable = cmd == "开启记忆对照"
+        if not enable:
+            self.revoke_mirror()
+        state = self.setting()
+        if self.mirroring:
+            return "对照操作仍在途，删除未确认，请稍后核对。", "denied"
+        if state["dirty"] and self.mirror.url != state["origin"]:
+            return "对照副本未清除，请核对原服务配置后清除。", "denied"
+        if not self.mirror.url:
+            return "未配置本机对照服务。", "denied"
+        if enable:
+            if state["dirty"] and not self.authorized(self.grant_id):
+                return "旧副本未确认清除，不能开启对照。", "denied"
+            self.grant_id, self.grant_epoch = secrets.token_hex(16), self.hub.session.epoch
+            with self.db:
+                self.db.execute(
+                    "UPDATE mirror_state SET enabled=1,grant_id=? WHERE who=?",
+                    (self.grant_id, self.scope),
+                )
+            return "已开启，后续写入将交给本机对照服务。", "verified"
+        self.mirroring = True
+        try:
+            cleared = await self.purge()
+            if cleared:
+                return "对照已关闭，专用副本已清除。", "verified"
+            if cleared is None:
+                return "已关闭，接口已回执，迟到写入未排除，最终删除未确认。", "failed"
+            if state["unsettled"]:
+                return "已关闭，迟到写入未排除，最终删除未确认，请核对原服务。", "failed"
+            return "已关闭，远端删除未确认，请重试清除。", "failed"
+        finally:
+            self.mirroring = False
 
     async def sync(self, field, value):
-        if not self.setting()["enabled"]:
-            return "对照副本仍待清理。" if self.setting()["dirty"] else ""
-        # Drop this profile's dedicated bank before replacement. No stale recall after a correction.
+        grant = self.grant_id
+        if self.mirroring or not self.authorized(grant):
+            self.revoke_mirror()
+            return "对照副本仍待清理，清理未确认。" if self.setting()["dirty"] else ""
+        self.mirroring = True
+        try:
+            return await self._compare(grant, field, value)
+        except asyncio.CancelledError:
+            self.revoke_mirror()
+            raise
+        finally:
+            self.mirroring = False
+
+    async def _compare(self, grant, field, value):
         if not await self.purge():
-            return "对照副本清理未确认，请重试清除。"
+            self.revoke_mirror()
+            return "对照副本清理未确认，已关闭对照，请核对原服务。"
         if value is None:
             return ""
-        # An awaited DELETE can outlive the user's consent or this process.
-        # Do not submit a replacement (or recall) after shutdown.
-        if not self.setting()["enabled"] or self.fact(field) != value:
+        if not self.authorized(grant) or self.fact(field) != value:
             return "对照已中断，本机记忆仍可用。"
+        bank, doc = self.bank(), secrets.token_hex(16)
+        text = field + "是" + value
         with self.db:
-            self.db.execute(
-                "UPDATE mirror_state SET dirty=1,origin=? WHERE who=?",
-                (self.mirror.url, self.scope),
+            # Commit before the first byte can leave the Hub. A crash is
+            # indistinguishable from a lost receipt after remote acceptance.
+            changed = self.db.execute(
+                "UPDATE mirror_state SET dirty=1,unsettled=1,origin=? "
+                "WHERE who=? AND namespace=? AND grant_id=? AND dirty=0",
+                (self.mirror.url, self.scope, bank, grant),
             )
-        doc = hashlib.sha256(field.encode()).hexdigest()
+            if not changed.rowcount:
+                return "对照已中断，本机记忆仍可用。"
         ret = await self.mirror.request(
-            self.bank(),
-            "/memories",
-            {
-                "items": [{"content": field + "是" + value, "document_id": doc}],
-                "async": False,
-            },
+            bank, "/memories", {"items": [{"content": text, "document_id": doc}], "async": False},
         )
-        recall = None
-        if (ret and ret.get("success") is True and self.setting()["enabled"]
-                and self.fact(field) == value):
+        retained = self.mirror.retained(ret, bank)
+        if retained or ret is Mirror.NOT_SENT:
+            with self.db:
+                self.db.execute(
+                    "UPDATE mirror_state SET unsettled=0 WHERE who=? AND namespace=?",
+                    (self.scope, bank),
+                )
+
+        def active():
+            return self.authorized(grant) and self.bank() == bank and self.fact(field) == value
+
+        if not active():
+            return "对照已中断，本机记忆仍可用。"
+        hit = None
+        if retained:
             recall = await self.mirror.request(
-                self.bank(), "/memories/recall", {"query": field, "max_tokens": 128}
+                bank, "/memories/recall", {"query": field, "max_tokens": 128}
             )
-        items = (recall or {}).get("results")
-        hit = isinstance(items, list) and any(
-            isinstance(x, dict) and x.get("text") == field + "是" + value for x in items
-        )
+            if not active():
+                return "对照已中断，本机记忆仍可用。"
+            hit = self.mirror.recalled(recall, doc, text)
         with self.db:
             self.db.execute(
-                "UPDATE mirror_state SET queries=queries+1,hits=hits+?,errors=errors+? WHERE who=?",
-                (int(hit), int(not isinstance(items, list)), self.scope),
+                "UPDATE mirror_state SET queries=queries+1,hits=hits+?,errors=errors+? "
+                "WHERE who=? AND namespace=? AND grant_id=?",
+                (int(hit is True), int(hit is None), self.scope, bank, grant),
             )
-        return "对照服务未确认，本机记忆仍可用。" if not isinstance(items, list) else ""
+        if not retained:
+            self.revoke_mirror()
+            return "对照写入未确认，已关闭对照，本机记忆仍可用。"
+        return "对照召回未确认，本机记忆仍可用。" if hit is None else ""
 
     async def verify(self, row):
         # Only read-only checks may be retried. Never start an app again on timeout or restart.
@@ -460,26 +624,13 @@ class Agent:
                 m = self.setting()
                 return (
                     f"对照 {m['queries']} 次，命中 {m['hits']}，异常 {m['errors']}。"
-                    + ("有副本未确认清除。" if m["dirty"] else ""),
+                    + ("对照已开启。" if self.authorized(self.grant_id) else "对照已关闭。")
+                    + ("有副本未确认清除。" if m["dirty"] else "")
+                    + ("迟到写入未排除，请核对原服务。" if m["unsettled"] else ""),
                     "replied",
                 )
             if cmd in ("开启记忆对照", "关闭记忆对照", "清除对照副本"):
-                state = self.setting()
-                if state["dirty"] and self.mirror.url != state["origin"]:
-                    return "对照副本未清除，请核对原服务配置后清除。", "denied"
-                if not self.mirror.url:
-                    return "未配置本机对照服务。", "denied"
-                enabled = cmd == "开启记忆对照"
-                with self.db:
-                    self.db.execute(
-                        "UPDATE mirror_state SET enabled=? WHERE who=?",
-                        (int(enabled), self.scope),
-                    )
-                if enabled:
-                    return "已开启，后续写入将交给本机对照服务。", "verified"
-                if await self.purge():
-                    return "对照已关闭，专用副本已清除。", "verified"
-                return "已关闭，远端删除未确认，请重试清除。", "failed"
+                return await self.control_mirror(cmd)
             return self.fact(READ.fullmatch(cmd)[1]) or "未保存。", "verified"
         if row and row["state"] in ("planning", "running", "paused", "launch", "verify", "pending"):
             return "已有待处理任务，请在电脑查看任务或取消任务。", "clarify"

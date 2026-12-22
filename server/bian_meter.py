@@ -31,6 +31,19 @@ def quantity(value):
     return type(value) in (float, int) and 0 <= value <= 1e100 and math.isfinite(value)
 
 
+def mirror_usage(report):
+    """Optional service-reported counters, never a price or a client LLM call."""
+    if not isinstance(report, dict) or not report:
+        return False
+    allowed = {"input_tokens", "output_tokens", "total_tokens", "cached_tokens", "thoughts_tokens"}
+    if not report.keys() <= allowed or any(type(n) is not int or not 0 <= n < 2**63 for n in report.values()):
+        return False
+    if {"input_tokens", "output_tokens", "total_tokens"} <= report.keys():
+        if report["input_tokens"] + report["output_tokens"] != report["total_tokens"]:
+            return False
+    return report.get("cached_tokens", 0) <= report.get("input_tokens", 0)
+
+
 def valid_row(row):
     def duration(value):
         return type(value) is int and 0 <= value <= 2**63 - 1
@@ -49,6 +62,9 @@ def valid_row(row):
                 or not isinstance(item.get("units"), dict)
                 or not item["units"].keys() <= set(UNITS[item["stage"]])
                 or not all(quantity(v) for v in item["units"].values())
+                or ("mirror_usage" in item and (
+                    item["stage"] != "tool" or item["route"] != "mirror"
+                    or item["source"] != "missing" or not mirror_usage(item["mirror_usage"])))
                 or "cost" not in item or (item["cost"] is not None and not quantity(item["cost"]))
                 or (item["source"] == "missing" and item["cost"] is not None)
                 or (item["source"] == "local" and item["cost"] != 0)):
@@ -151,6 +167,11 @@ class Turn:
                     cost /= 1_000_000
         e.update(source=source, units=units, cost=cost, ms=self.elapsed() - e["start"])
 
+    def mirror(self, key, report):
+        self.record(key, "missing", calls=1)
+        if mirror_usage(report):
+            self.events[key]["mirror_usage"] = dict(report)
+
     def tokens(self, key, usage):
         if not isinstance(usage, dict):
             return
@@ -249,6 +270,10 @@ def summarize(lines):
                 totals["incomplete_usage"] += 1
             for name, value in e["units"].items():
                 group[name] += value
+            if "mirror_usage" in e:
+                group["usage_reports"] += 1
+                for name, value in e["mirror_usage"].items():
+                    group["reported_" + name] += value
             group["ms"] += e["ms"] or 0
             if e["cost"] is None:
                 group["unpriced"] += 1

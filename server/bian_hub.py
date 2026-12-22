@@ -54,6 +54,7 @@ class Hub:
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
         self.sensor_session = None
+        self.agent_session = None
         self.receipts = bian_condition.Receipts(self)
         self.probe = bian_condition.Probe(self)
         self.timing = None
@@ -90,6 +91,13 @@ class Hub:
         if op == "hello":
             result = session.bridge(dict(device=device, op=op))
             peer = data.get("sensor_session", "")
+            # Memory consent cannot rely on optional sensor reads being enabled.
+            agent_peer = data.get("agent_session", peer)
+            if not isinstance(agent_peer, str) or not re.fullmatch("[a-f0-9]{32}", agent_peer):
+                agent_peer = None
+            if self.agent and self.agent_session and agent_peer != self.agent_session:
+                self.agent.disconnect_mirror()
+            self.agent_session = agent_peer
             self.sensor_session = (peer if isinstance(peer, str) and re.fullmatch("[a-f0-9]{32}",peer)
                                    else None)
             return result
@@ -186,7 +194,7 @@ class Hub:
                         self.timing.loop.close()
                         self.timing = None
                     self.connected = False
-                    self.sensor_session = None
+                    self.sensor_session = self.agent_session = None
                     self.probe.disconnect()
                     self.control.socket = None
                     self.control.invalidate()
@@ -222,9 +230,11 @@ class Hub:
             return "请使用桌面直达刹车，当前未确认，请现场停机。"
         if self.agent and clean(text) == "取消任务":
             return (await self.agent.handle("取消任务", "0"*32))[0]
-        if self.busy:
-            return "上一句话还没结束。"
-        self.busy = True
+        parallel = self.agent and self.agent.during_mirror(clean(text))
+        if not parallel:
+            if self.busy:
+                return "上一句话还没结束。"
+            self.busy = True
         s = self.session
         epoch = s.epoch
         turn = self.meter.turn()
@@ -254,6 +264,8 @@ class Hub:
             if match or cmd == "忘掉我的称呼":
                 s.update(dict(op="alias", value=match[1] if match else ""))
                 s.update(dict(op="clear"))
+                if self.agent:
+                    self.agent.revoke_mirror()
                 status = "verified"
                 return "已在本机保存称呼。" if match else "已清除称呼和当前对话。"
             if cmd == "我叫什么":
@@ -283,7 +295,8 @@ class Hub:
             status = "cancelled"
             raise
         finally:
-            self.busy = False
+            if not parallel:
+                self.busy = False
             await turn.finish_async(status)
 
     async def api(self, request):

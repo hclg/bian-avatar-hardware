@@ -15,6 +15,7 @@ if (args.Length == 2 && args[1] == "routing") {
         Array.Empty<Turn>(), _ => {}, CancellationToken.None, () => sensitive = true);
     if (!sensitive || !offer.Contains("待确认")) throw new InvalidOperationException();
     Console.WriteLine((await DesktopClient.CancelTask())["reply"]!.ToString());
+    Console.WriteLine((await DesktopClient.CloseMirror())["reply"]!.ToString());
     return;
 }
 if (args.Length == 2 && args[1] == "simulation") {

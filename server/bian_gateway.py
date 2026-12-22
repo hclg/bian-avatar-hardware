@@ -556,6 +556,8 @@ class Voice:
 
     async def sync_hub(self):
         extra = {"sensor_session": self.session} if self.g.cfg.get("condition_reads") is True else {}
+        if self.g.cfg.get("agent") is True:
+            extra["agent_session"] = self.session
         return await self.g.link.call(self.g.alias, "hello", **extra)
 
     def uplink_summary(self):
