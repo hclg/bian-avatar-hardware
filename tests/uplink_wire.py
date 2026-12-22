@@ -110,6 +110,8 @@ async def one(tmp, client, gateway, mode, pcm):
             assert counters["voice_brakes"] == requests
             assert counters["board_acks"] == (mode == "live")
             assert not counters["voice_stop_protection"]
+            assert counters["button"] == "advertised" and counters["battery"] == "unknown"
+            assert counters["playback_uplink"] == "unavailable"
         row.update(counters, mode=mode, requests=requests, phases=phases)
         print(json.dumps(row), flush=True)
         assert row["sent"] == row["received"]

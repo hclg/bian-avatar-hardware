@@ -67,6 +67,22 @@ def _unique(pairs):
     return out
 
 
+def _fresh(data, voice, now):
+    if not isinstance(data, dict):
+        raise ValueError("invalid status section")
+    for key, expected in (("device_id", voice.g.device), ("client_id", voice.g.client),
+                          ("session_id", voice.session)):
+        if key in data and data[key] != expected:
+            raise ValueError("wrong peer")
+    # The S3 synchronous tool reads on demand. Never use cached replies.
+    for key in ("sampled_at", "observed_at", "timestamp"):
+        if key in data and (type(data[key]) not in (int, float) or not 0 <= now-data[key] <= MAX_AGE):
+            raise ValueError("stale reading")
+    if (data.get("online", True) is not True or data.get("stale", False) is not False
+            or data.get("cached", False) is not False):
+        raise ValueError("no live reading")
+
+
 def readings(result, voice):
     if not isinstance(result, dict) or result.get("isError", False) is not False:
         raise ValueError("device error")
@@ -75,24 +91,18 @@ def readings(result, voice):
             or not isinstance(content[0]["text"], str) or len(content[0]["text"]) > 8192):
         raise ValueError("invalid status shape")
     data = json.loads(content[0]["text"], object_pairs_hook=_unique)
-    if not isinstance(data, dict) or result.get("structuredContent", data) != data:
-        raise ValueError("ambiguous status")
-    for key, expected in (("device_id", voice.g.device), ("client_id", voice.g.client),
-                          ("session_id", voice.session)):
-        if key in data and data[key] != expected:
-            raise ValueError("wrong peer")
-    # The S3 synchronous tool reads on demand. Never use cached replies.
+    if "structuredContent" in result:
+        # Python equality treats True as 1. Require identical JSON types as well as values.
+        structured = json.dumps(result["structuredContent"], sort_keys=True, allow_nan=False)
+        if structured != json.dumps(data, sort_keys=True, allow_nan=False):
+            raise ValueError("ambiguous status")
     now = time.time()
-    for key in ("sampled_at", "observed_at", "timestamp"):
-        if key in data and (type(data[key]) not in (int, float) or not 0 <= now-data[key] <= MAX_AGE):
-            raise ValueError("stale reading")
-    if (data.get("online", True) is not True or data.get("stale", False) is not False
-            or data.get("cached", False) is not False):
-        raise ValueError("no live reading")
+    _fresh(data, voice, now)
     values = {}
     for group, key in (("battery", "level"), ("audio_speaker", "volume")):
         if group not in data:
             continue
+        _fresh(data[group], voice, now)
         value = data[group][key]
         if type(value) is not int or not 0 <= value <= 100:
             raise ValueError("invalid level")
@@ -155,10 +165,11 @@ async def query(voice, kind, turn):
                 return unavailable
             count = 1
             result = await voice.rpc("tools/call", name=TOOL, arguments={})
-            state = readings(result, voice)
+            # Reject future samples on arrival, and stale ones after the second pairing check.
+            readings(result, voice)
             if not current() or await paired() != epoch or not current():
                 return unavailable
-            return render(kind, state)
+            return render(kind, readings(result, voice))
     except (TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             RecursionError, OverflowError, OSError, RuntimeError):
         return unavailable

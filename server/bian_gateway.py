@@ -749,6 +749,12 @@ class Voice:
             if limited and self.block_shared and choice.intent == "chat":
                 status = "ignored"
                 return
+            if (choice.intent == "chat" and choice.address == "YES" and choice.reason == "direct"
+                    and not self.block_shared and NAME.match(compact(text))
+                    and command(text).rstrip("?？") in ("语音能力", "语音通道状态")):
+                await self.say(self.voice_status(), turn)
+                status = "unavailable"  # A declaration cannot verify a mic, button or brake.
+                return
             if (choice.intent == "chat" and choice.address == "YES"
                     and choice.reason == "direct" and status_question(text)):
                 reply, status = await bian_status.query(self, bian_status.question(text), turn)
@@ -812,8 +818,8 @@ class Voice:
 
     def voice_status(self):
         if self.uplink == "button-half-v1":
-            return "按键短会话，播报时不收音。请用现场急停。"
-        return "语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。")
+            return "设备声明按键短会话，播报时不收音。请用现场急停。"
+        return "按键和播报时的收音能力未确认。请用现场急停。"
 
     async def respond(self, text, choice, turn, brake=None):
         g = self.g

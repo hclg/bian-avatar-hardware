@@ -108,6 +108,49 @@ class Status(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertIn("没有提供电量", reply)
 
+    async def test_unadvertised_button_and_playback_are_not_assumed(self):
+        await self.start()
+        peer = self.g.active
+        status = peer.uplink_summary()
+        for key in ("button", "playback_uplink", "battery"):
+            self.assertEqual(status[key], "unknown")
+        self.assertFalse(status["voice_stop_protection"])
+        await self.text(self.sock, "彼岸语音通道状态")
+        self.assertIn("未确认", await self.result("unavailable"))
+        peer.uplink = "button-half-v1"
+        await self.text(self.sock, "彼岸语音能力")
+        self.assertIn("不收音", await self.result("unavailable"))
+        self.assertEqual(self.device.queries, 0)
+
+    async def test_recheck_freshness_after_pair_and_nested_metadata(self):
+        from unittest.mock import patch
+        await self.start()
+        for extra in (dict(cached=True), dict(sampled_at=time.time()-3),
+                      dict(timestamp=time.time()+3), dict(device_id="wrong")):
+            ack = await self.read("彼岸电量")
+            state = self.device.state()
+            state["battery"].update(extra)
+            ack["payload"]["result"]["content"][0]["text"] = json.dumps(state)
+            await self.sock.send_json(ack)
+            await self.result("unavailable")
+        ack = await self.read()
+        state = self.device.state()
+        state["battery"]["level"] = 1
+        result = ack["payload"]["result"]
+        result["content"][0]["text"] = json.dumps(state)
+        state["battery"]["level"] = True
+        result["structuredContent"] = state
+        await self.sock.send_json(ack)
+        await self.result("unavailable")
+        ack = await self.read()
+        state = dict(self.device.state(), sampled_at=1000)
+        ack["payload"]["result"]["content"][0]["text"] = json.dumps(state)
+        with patch("bian_status.time", wraps=time) as clock:
+            clock.time.side_effect = [1001, 1002.01]
+            await self.sock.send_json(ack)
+            await self.result("unavailable")
+            self.assertEqual(clock.time.call_count, 2)
+
     async def test_zero_is_not_missing_and_only_requested_data_leaves(self):
         await self.start()
         self.device.level = 0
