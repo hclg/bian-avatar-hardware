@@ -211,6 +211,9 @@ class Dynamic(unittest.IsolatedAsyncioTestCase):
                         constrained=True, key_env="BIAN_LOCAL_LLM_KEY")
         with patch.dict(os.environ, {"BIAN_LOCAL_LLM_KEY": "x"*32}):
             self.assertEqual(check(dict(agent=True, planner=settings)), settings)
+            for key in ("BIAN_DESKTOP_TOKEN", "BIAN_LINK_TOKEN", "BIAN_ROVER_TOKEN"):
+                with patch.dict(os.environ, {key:"x"*32}), self.assertRaisesRegex(ValueError, "separate"):
+                    check(dict(agent=True, planner=settings))
             for bad in (dict(key_env="BIAN_DESKTOP_TOKEN"), dict(constrained=1),
                         dict(cloud=True), dict(model=[])):
                 with self.assertRaises(ValueError):

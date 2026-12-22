@@ -77,6 +77,9 @@ def check(config):
                 or not isinstance(cfg["model"], str)
                 or not re.fullmatch(r"[\w./-]{1,100}", cfg["model"])):
             raise ValueError("invalid local planner")
+        if "key_env" in cfg and any(os.getenv(k) == os.environ["BIAN_LOCAL_LLM_KEY"]
+                for k in ("BIAN_DESKTOP_TOKEN", "BIAN_LINK_TOKEN", "BIAN_ROVER_TOKEN")):
+            raise ValueError("use a separate planner credential")
         endpoint(cfg)
     return cfg
 

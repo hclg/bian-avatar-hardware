@@ -14,6 +14,8 @@ apps = []
 # url = "http://127.0.0.1:8080/v1"
 # model = "bian-local"
 # calls_per_day = 12
+# constrained = true  # optional local llama.cpp proposal schema, still requires approval
+# key_env = "BIAN_LOCAL_LLM_KEY"  # optional, dedicated local inference credential only
 # [llm]
 # url = "http://127.0.0.1:8080/v1"
 # model = "bian-local"
