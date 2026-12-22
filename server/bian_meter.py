@@ -74,6 +74,9 @@ class Meter:
         # Do not keep a voice turn alive just for logging. The number of
         # detached events is bounded even if the disk is stalled.
         if not self.path:
+            # No disk. Existing in-memory observers need the originating
+            # task's context before another utterance can arrive.
+            self.write(event)
             return
         if len(self.pending)>=64:
             self.errors += 1
@@ -171,7 +174,11 @@ class Turn:
 
     async def finish_async(self, status):
         event = self._finish(status)
-        if event is not None and self.meter.path:
+        if event is None:
+            return
+        if not self.meter.path:
+            self.meter.write(event)
+        else:
             # Legacy synchronous callers and the standalone report need no runtime imports.
             from bian_limits import serialized
             await serialized(self.meter.writer,self.meter.write,event)

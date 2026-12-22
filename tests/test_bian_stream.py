@@ -199,3 +199,21 @@ class OfflinePriority(unittest.IsolatedAsyncioTestCase):
                 await meter.drain()
         self.assertEqual(len(set(written)),64)
         self.assertFalse(meter.pending)
+
+    async def test_volatile_observers_keep_turn_context_without_disk(self):
+        import asyncio
+        from contextvars import ContextVar
+        owner = ContextVar("owner",default=0)
+        seen = []
+        meter = Meter()
+        with patch.object(meter,"write",lambda event: seen.append((owner.get(),event["status"]))):
+            for i in [1,2]:
+                token = owner.set(i)
+                try:
+                    meter.turn().defer("ignored")
+                    await meter.turn().finish_async("accepted")
+                finally:
+                    owner.reset(token)
+            await asyncio.sleep(0)
+        self.assertEqual(seen,[(1,"ignored"),(1,"accepted"),(2,"ignored"),(2,"accepted")])
+        self.assertFalse(meter.pending)
