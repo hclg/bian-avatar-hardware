@@ -89,6 +89,8 @@ def exercise(args, temp):
         python = install / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         subprocess.run([python, "-I", "tests/inference_offline.py", "--help"],
                        cwd=install, env=env, check=True)
+        subprocess.run([python, "-I", "tests/condition_eval.py"],
+                       cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
         if with_speech:
             subprocess.run([python, "-I", "-c", "import numpy,sherpa_onnx"], env=env, check=True)
             subprocess.run([python, "-B", "-c",
@@ -99,7 +101,7 @@ def exercise(args, temp):
                             "assert len(VOICES)*sum(map(len,DIALOGS))==72 and len(DERIVED)==8;"
                             "from acoustic_pair import freeze_labels;freeze_labels()"],
                            cwd=install / "tests", env=env, check=True)
-            for tool in ("acoustic_eval", "short_probe"):
+            for tool in ("acoustic_eval", "short_probe", "factor_eval", "factor_playback", "factor_compare"):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)

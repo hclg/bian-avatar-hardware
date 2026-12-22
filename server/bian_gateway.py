@@ -672,6 +672,7 @@ class Voice:
             self.read_until = 0
             choice = route(
                 text,
+                composed=limited and getattr(self.g.providers.recognizer, "composed", False) is True,
                 wake=now < self.wake_until or follow,
                 manual=self.manual and (not gate or now < self.manual_until),
                 # In local read-only mode only one bounded follow-up can inherit a call.

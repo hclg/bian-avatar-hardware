@@ -12,7 +12,8 @@ from unittest.mock import patch
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT/"tests"), str(ROOT/"server")]
 import bian_plan
 from bian_hub import Hub
 from bian_meter import combined

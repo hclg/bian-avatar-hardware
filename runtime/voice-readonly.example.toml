@@ -21,6 +21,7 @@ stop_guard = true
 # Optional 10 ms speech analysis and independent full-vocabulary decoder.
 # Each requires acoustic_v2. Remove open_zh before startup to omit its files.
 # fine_frames = true
+# composed_cues = true  # experimental local only, requires named_queries
 # weak_stop = true  # experimental, requires fine_frames; stop-only, never conversation
 # open_zh = "/opt/bian/experimental/open-zh"
 # Optional independent full-utterance brake detector. Requires acoustic_v2.

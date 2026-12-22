@@ -40,17 +40,22 @@ def mix(raw, ref, mode):
     return np.clip(np.rint(signal), -32768, 32767).astype("<i2").tobytes()
 
 
-def corpus(source, fresh, full=False):
+def corpus(source, fresh, full=False, extra=False):
     if hashlib.sha256(Path(held.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest() != SEALED:
         raise ValueError("holdout changed")
     bank = held if fresh else old
+    if extra:
+        import composition_cases as bank
+        if hashlib.sha256(Path(bank.__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest() != (
+                "86bfa649418764b26a7a47ffdc9b8557e334b61dc9fc789c25b2e8f65a3a1db0"):
+            raise ValueError("composition cases changed")
     for sid in bank.VOICES:
-        echo = source.audio(held.NOTICE if fresh else old.ECHO, sid)
+        echo = source.audio(bank.NOTICE if fresh or extra else old.ECHO, sid)
         n, rows = 0, []
         for dialog in bank.DIALOGS:
             for turn, item in enumerate(dialog):
                 n += 1
-                if full or fresh or n in old.DERIVED:
+                if full or fresh or extra or n in old.DERIVED:
                     rows.append((n, turn, item, source.audio(item.text, sid)))
         yield sid, echo, rows
 
@@ -89,6 +94,7 @@ async def collect(ws, gateway, codec, item, frames):
     peer = gateway.active
     model = gateway.providers.recognizer
     record = {}
+    received = peer.rx_frames
     before = peer.brake_acks
     original = audit.route
     prior = ws.device.queries
@@ -153,7 +159,7 @@ async def collect(ws, gateway, codec, item, frames):
             or ack != result["stops"]):
         result["ok"] = result["effective"] = False
     result.pop("reply", None)
-    return dict(result, goal=item.goal, family=item.family, named=bool(name), trace=dict(record),
+    return dict(result, received=peer.rx_frames-received, goal=item.goal, family=item.family, named=bool(name), trace=dict(record),
                 ack=ack, reads=reads, path=peer.last_brake_source, segment=result["status"]!="no_segment",
                 expected_stop=item.goal=="brake", quiet=item.goal in ("ignore", "silence"),
                 named_hit=record.get("name_hit", False), voiced_ms=10*sum(x >= 450**2 for x in bins),
@@ -215,20 +221,24 @@ async def evaluate(args):
     cfg = audit.settings(args)
     if args.enhance:
         cfg["asr"]["weak_stop"] = True
+    if args.composed:
+        cfg["asr"]["composed_cues"] = True
+    if args.extra and (args.fresh or args.conditions != ["dry", "stress"]):
+        raise ValueError("composition audit requires --conditions dry stress only")
     audit.status_peer.enable(cfg)
     gateway = audit.bian_gateway.Gateway(cfg)
     if gateway.providers.budget.limit or cfg.get("text_input") or not gateway.providers.guard:
         raise ValueError("local binary only")
     if "quarter" in args.conditions and (args.fresh or args.conditions != ["quarter"]):
         raise ValueError("quarter requires its own run on all 72 old cases")
-    stimuli = list(corpus(audit.Source(args.vits), args.fresh, "quarter" in args.conditions))
+    stimuli = list(corpus(audit.Source(args.vits), args.fresh, "quarter" in args.conditions, args.extra))
     startup = round(time.monotonic()-start, 2)
     failed = False
     async with (TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client,
                 audit.status_peer.paired(client, gateway)):
         for mode in args.conditions:
-            report = await batch(client, gateway, stimuli, cfg, mode, args.fresh)
-            print(json.dumps(dict(report, init_s=startup, enhanced=args.enhance)), flush=True)
+            report = await batch(client, gateway, stimuli, cfg, mode, args.fresh or args.extra)
+            print(json.dumps(dict(report, init_s=startup, enhanced=args.enhance, composed=args.composed, extra=args.extra)), flush=True)
             failed |= any(not r["ok"] or not r["effective"] or not r["exact"] or
                           not r["raw_address_ok"] for r in report["rows"])
     return failed
@@ -241,6 +251,8 @@ if __name__ == "__main__":
     parser.add_argument("--conditions", nargs="+", choices=(*FACTORS, "quarter"), default=FACTORS)
     parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--enhance", action="store_true")
+    parser.add_argument("--composed", action="store_true")
+    parser.add_argument("--extra", action="store_true")
     options = parser.parse_args()
     if asyncio.run(evaluate(options)) and options.strict:
         raise SystemExit("speech quality check failed")

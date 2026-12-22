@@ -16,7 +16,7 @@ import aiohttp
 from aiohttp.test_utils import TestClient, TestServer
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT/"scripts"), str(ROOT/"server")]
+sys.path[:0] = [str(ROOT/"tests"), str(ROOT/"scripts"), str(ROOT/"server")]
 import bian_runtime
 from bian_hub import Hub
 from bian_kit import digest

@@ -1,0 +1,27 @@
+{
+  "old": {
+    "raw": "425945c13b53b7a89fd1e65103cdb2b600aca4d866a8a072fd3076ad048349f3",
+    "inputs": {
+      "dry": "782e7f6bc77db8a404d1783c59e7f6efecff133c4861296a1b68da542c43c1d8",
+      "noise": "710763cabfb811bd8078bd335ed5e17e00e13cb1f30a1464de26bef07c9c4b89",
+      "echo": "bc9603b67a4e113460209665f31b479e634e963f12e09aa35a5e1e6bff00d65a",
+      "load": "782e7f6bc77db8a404d1783c59e7f6efecff133c4861296a1b68da542c43c1d8",
+      "gain": "e2d7edfdda0aa09b8569858543adf602c0d5bbf46b9e743c86f7c23b61bb0d5a",
+      "combined": "8eb22c068db88b7176885011f11e7e5f06cbed25955f967abc59c91286859001",
+      "stress": "46db404255e87e2101183f7027325e2de89284f51009f08d25972b9b766c5345"
+    }
+  },
+  "held": {
+    "raw": "93346482a75c2f577c791ace81d4e7423890b87dd724a53cfddb5eec9b0aae44",
+    "inputs": {
+      "dry": "de74f8b78e1318b53ff4199d239f9d1ab45ad1a0d621de69059d4d1308daaa66",
+      "stress": "1981426199326ea861bf4703f1de9ad335ac2bea381c123385b31206801998bb"
+    }
+  },
+  "quiet": {
+    "raw": "577aac0c0d1089280d99b2462844d25f5cc6b639c2f7f6560bc91f68c512c5af",
+    "inputs": {
+      "quarter": "64a292ccea83b992bba2514da25ae7c60922069f58a26f864fdddff685230752"
+    }
+  }
+}

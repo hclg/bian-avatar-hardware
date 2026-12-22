@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from addressee_detector import NAME, CONTROL, NEGATIVE, QUOTED, SIDE, compact
+from addressee_detector import NAME, CONTROL, NEGATIVE, QUOTED, SIDE, compact, contact as greeting
 
 TOOL = "self.get_device_status"
 MAX_AGE = 2.0
@@ -19,11 +19,6 @@ def question(text):
     if re.fullmatch(r"(?:电池电量|电量|电池|音量)(?:是|有|还有|还剩|剩余|为)?(?:多少|几|多大)?", body):
         return "volume" if body.startswith("音量") else "battery"
     return ""
-
-
-def greeting(text):
-    body = NAME.sub("", compact(text)).rstrip("?？")
-    return bool(re.fullmatch(r"(?:你好|您好|你?在(?:吗|不在)|你?能听(?:到|见)(?:我说话|我)?吗)[啊呀吗]?", body))
 
 
 def candidate(text):

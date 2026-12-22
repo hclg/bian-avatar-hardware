@@ -4,7 +4,7 @@ import json
 import math
 import time
 
-from addressee_detector import direct_stop, command, SILENCE
+from addressee_detector import direct_stop, command, SILENCE, spoken_cue
 from bian_media import Codec
 
 
@@ -193,13 +193,22 @@ class Monitor:
         result = json.loads(engine.get_result_as_json_string(self.stream))
         return decisive(result, self.onset, self.end)
 
+    def cue(self, value):
+        if direct_stop(value):
+            return "stop"
+        if command(value) in SILENCE:
+            return "silence"
+        if getattr(self.model, "composed", False):
+            return spoken_cue(value)
+        return None
+
     def alternate(self, pcm):
         # Full, never partial, endpoint result. No cue may issue a positive command.
         engine = self.model.open_zh
         result = engine.decode(pcm)
         if engine.confident(result) and engine.covers(result, pcm):
             value = result["text"]
-            if direct_stop(value) and len(command(value)) > 1:
+            if self.cue(value) == "stop" and len(command(value)) > 1:
                 return "stop"
             self.secondary = value
         return None
@@ -212,9 +221,10 @@ class Monitor:
             cues = []
             for pad in (0, 1280):
                 value = self.model.decode(x, 1., pad)
-                if direct_stop(value):
+                cue = self.cue(value)
+                if cue == "stop":
                     return "stop"
-                if command(value) in SILENCE:
+                if cue == "silence":
                     cues.append("silence")
             return "silence" if len(cues) == 2 else None
 
@@ -226,7 +236,7 @@ class Monitor:
             return False
         try:
             x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
-            return any(direct_stop(self.model.decode(x, 1., pad)) for pad in (0, 1280))
+            return any(self.cue(self.model.decode(x, 1., pad)) == "stop" for pad in (0, 1280))
         finally:
             self.model.lock.release()
 
