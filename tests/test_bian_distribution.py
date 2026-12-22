@@ -77,6 +77,17 @@ class Bundle(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bian_kit.verify(d, "bogus")
 
+    def test_wrong_install_target_fails_before_writing(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "install"
+            args = SimpleNamespace(folder=Path(folder), digest="unused", destination=path)
+            with patch.object(bian_kit, "verify", return_value={"target": "linux"}), \
+                 patch.object(bian_kit.platform, "system", return_value="Windows"):
+                with self.assertRaisesRegex(ValueError, "target"):
+                    bian_kit.install(args)
+            self.assertFalse(path.exists())
+
     def test_config_fail_closed(self):
         with (
             tempfile.TemporaryDirectory() as folder,

@@ -66,6 +66,28 @@ class Assets(unittest.TestCase):
             stock.stage(self.assets, self.dest)
         self.assertFalse(self.dest.exists())
 
+    def test_cn_empty_config_is_required_and_tts_matches_role(self):
+        from bian_runtime import check
+
+        stock.stage(self.assets, self.dest)
+        cfg = self.dest / stock.CN / "ivector/online_cmvn.conf"
+        cfg.write_bytes(b"")
+        digest = stock.tree(self.dest)
+        cfg.unlink()
+        with self.assertRaisesRegex(ValueError, "online_cmvn"):
+            stock.tree(self.dest)
+        cfg.write_bytes(b"")
+        self.assertEqual(stock.tree(self.dest), digest)
+        tts = dict(engine="espeak-ng", binary=str(self.dest / "bin/espeak-ng"),
+                   data=str(self.dest / "share"))
+        with self.assertRaisesRegex(ValueError, "gateway"):
+            check(dict(role="hub", tts=tts))
+        (self.dest / stock.DATA / "cmn_dict").unlink()
+        with self.assertRaisesRegex(ValueError, "cmn_dict"):
+            check(dict(role="gateway", tts=tts))
+        with self.assertRaisesRegex(ValueError, "local eSpeak"):
+            check(dict(role="gateway", tts=dict(tts, url="http://127.0.0.1")))
+
     def test_reject_zip_traversal_and_inventory_escape(self):
         with zipfile.ZipFile(self.assets / "tts", "a") as archive:
             archive.writestr(stock.DATA + "/../../../bad", b"x")

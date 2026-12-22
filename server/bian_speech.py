@@ -1,9 +1,36 @@
 """Optional Vosk 0.3.45 native streaming recognizer, no network or shared voice state."""
 
+import asyncio
 import ctypes as c
 import json
 import os
 from pathlib import Path
+
+
+class PendingSpeech:
+    """One bounded Segment, decoded in order without stalling the WS control reader."""
+
+    def __init__(self, model):
+        # At most 15 seconds with the shortest supported frame, and a final sentinel.
+        self.frames = asyncio.Queue(maxsize=1501)
+        self.worker = asyncio.create_task(self._decode(model))
+        self.worker.add_done_callback(lambda job: None if job.cancelled() else job.exception())
+
+    def feed(self, pcm):
+        self.frames.put_nowait(pcm)
+
+    async def _decode(self, model):
+        stream = await asyncio.to_thread(model.stream)
+        while (pcm := await self.frames.get()) is not None:
+            await asyncio.to_thread(stream.feed, pcm)
+        return await asyncio.to_thread(stream.finish)
+
+    async def finish(self):
+        self.frames.put_nowait(None)
+        return await self.worker
+
+    def cancel(self):
+        self.worker.cancel()
 
 
 class Vosk:

@@ -360,6 +360,39 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(stats["outcomes"]["cancelled"], 3)
         self.assertEqual(stats["first_audio_samples"], 3)
 
+    async def test_abort_does_not_wait_for_native_decoder(self):
+        import threading
+        from unittest.mock import Mock
+
+        entered, unblock = threading.Event(), threading.Event()
+
+        def slow(pcm):
+            entered.set()
+            unblock.wait(5)
+
+        stream = Mock()
+        stream.feed.side_effect = slow
+        self.g.providers.recognizer = Mock()
+        self.g.providers.recognizer.stream.return_value = stream
+        sock = await self.connect()
+        codec = Codec(OPUS, 60, device=True)
+        try:
+            await sock.send_json(dict(type="listen", state="start", mode="manual"))
+            pcm = b"".join(struct.pack("<h", (n % 60 - 30) * 400) for n in range(4800))
+            for pkt in codec.encode(pcm):
+                await sock.send_bytes(pkt)
+            self.assertTrue(await asyncio.to_thread(entered.wait, 1))
+            await sock.send_json(dict(type="listen", state="stop"))
+            await sock.send_json(dict(type="abort"))
+            await self.text(sock, "彼岸你好")
+            async with asyncio.timeout(1):
+                self.assertIn("我在", await self.answer(sock))
+        finally:
+            unblock.set()
+            codec.close()
+        stream.finish.assert_not_called()
+        self.assertFalse(self.launches)
+
     async def test_native_streaming_boundaries(self):
         from unittest.mock import Mock
 

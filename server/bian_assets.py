@@ -13,11 +13,24 @@ MODEL = "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"
 GGUF = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
 CN = "vosk-model-small-cn-0.22"
 DATA = "share/espeak-ng-data"
+ASR_FILES = ("am/final.mdl", "graph/Gr.fst", "graph/HCLr.fst", "graph/disambig_tid.int",
+             "graph/phones/word_boundary.int", "conf/model.conf", "conf/mfcc.conf",
+             "ivector/final.ie", "ivector/final.dubm", "ivector/final.mat",
+             "ivector/global_cmvn.stats", "ivector/online_cmvn.conf", "ivector/splice.conf")
+TTS_FILES = ("lang/sit/cmn", "cmn_dict", "phondata", "phonindex", "phontab", "intonations")
 REQUIRED = ("libopus.so", "vosk/libvosk.so", "bin/espeak-ng",
-            CN + "/am/final.mdl", CN + "/graph/Gr.fst", CN + "/graph/HCLr.fst",
-            CN + "/conf/model.conf", CN + "/ivector/final.ie",
-            DATA + "/lang/sit/cmn", DATA + "/cmn_dict", DATA + "/phondata",
-            DATA + "/phonindex", DATA + "/phontab")
+            *(CN + "/" + item for item in ASR_FILES), *(DATA + "/" + item for item in TTS_FILES))
+
+
+def require_files(directory, files):
+    if not directory.is_absolute():
+        raise ValueError("expected an absolute voice directory")
+    for name in files:
+        item = directory / name
+        # The pinned official CN 0.22 archive includes an empty online_cmvn.conf.
+        empty_allowed = name in ("ivector/online_cmvn.conf", CN + "/ivector/online_cmvn.conf")
+        if not item.is_file() or not (empty_allowed or item.stat().st_size):
+            raise ValueError("missing voice asset: " + name)
 
 
 def sha(path):
@@ -34,8 +47,7 @@ def tree(root):
             raise ValueError("invalid asset type")
         if path.is_file():
             files[path.relative_to(root).as_posix()] = sha(path)
-    if any(name not in files or not (root / name).stat().st_size for name in REQUIRED):
-        raise ValueError("incomplete voice data")
+    require_files(root.absolute(), REQUIRED)
     binaries = list(REQUIRED[:3])
     if "model.gguf" in files or "bin/llama-server" in files:
         if files.get("model.gguf") != GGUF or "bin/llama-server" not in files:

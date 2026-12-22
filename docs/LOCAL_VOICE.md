@@ -29,3 +29,39 @@ python scripts/bian_kit.py voice "$OUT" "$NEW_STOCK" --digest "$MANIFEST_SHA"
 3. 自行取得 [llama.cpp](https://github.com/ggml-org/llama.cpp/tree/7c28a74e0783f4bb74a246fb9f19bf212139e365) 的 llama-server 和[固定版本中文模型](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf)，核对模型卡和许可。在本地执行 `python scripts/local_llm.py /绝对路径/llama-server /绝对路径/模型.gguf --check` 校验文件，去掉 --check 才会启动本地推理。可用同接口服务替代。
 4. 按 [分端交付](OPERATIONS.md) 导入经确认的归档，核准机器上各程序和数据路径后，将 [语音示例](../runtime/voice-local.example.toml) 的顶层配置放在网关首个表之前，ASR、TTS、LLM 各表替换同名表。无共享上下文的流式语音按句播报。已共享的会话在保存前校验 epoch，完整回复后再播放。语音活动与能量分段不提供声学回声消除、声纹验证或远场保证。模型推理失败时保留规则与状态，合成失败退到屏显。ASR 不可用时没有语音急停。
 5. 云提供方除显式 HTTPS 配置外还要指定顶层 `cloud_calls_per_day` 和可写 `budget_database`。默认额度零。按 UTC 日和数据库合计，每个云端请求及失败、备用重试均先占一次， SQLite 不可用时拒绝云请求。本地不计入。请求上限不能直接保证金额，用 `bian_meter.py` 分端核对真实账单。首音只记录首次发包，不能作为耳边听感时延。
+
+## 实际离线语音验收
+
+在获准的隔离测试机预先核准引擎与数据后，用网关包的 Python 3.12 执行下列命令。只使用脚本内固定的十次合成输入，禁用模型、桥、文本注入和外设。Python 网络审计只允许回环，另用系统隔离限制原生程序。测试通过真实 WS 发送 16 kHz 单声道 Opus 帧，读取网关 24 kHz Opus，验证打断后同一连接的新一轮、状态查询和背景拒答。脚本只打印合成样本的终稿、寻址和耗时。按键模式提供明确发话信号，自动模式不提供称呼提示。发包无实时节流，roundtrip_ms 从发送输入到收到首个非静音包，first_ms 从网关提交分段到首次发包，均不含现场拾音和扬声器。
+
+```sh
+.venv/bin/python tests/voice_offline.py --stock "$NEW_STOCK" --digest "$VOICE_DIGEST"
+# 另跑质量门槛，任一转写或任务目标不符都应非零退出
+.venv/bin/python tests/voice_offline.py --stock "$NEW_STOCK" --digest "$VOICE_DIGEST" --strict
+```
+
+默认只要求关键链路通过。须同时报告 exact 与 goals 的分母，检查急停、称呼漏识别，任一误识别都不能据此放行运动。脚本不接车，即使正确识别急停也不应返回实车制动成功。缺件时先检查 --stock 目录和可信摘要，尤其不要丢失中文模型自带的空 ivector/online_cmvn.conf。手写 TTS 配置的 data 必须显式指向 espeak-ng-data 的上级目录。Hub 不接受 ASR/TTS 配置。
+
+### macOS arm64 隔离复核
+
+[PyPI Vosk 0.3.44](https://pypi.org/project/vosk/0.3.44/#files) 提供 macOS universal2，使用该版本仅做本地接口验证，Linux 包继续锁定 0.3.45。先在独立目录从官方来源取得上表中的中文 ZIP、该 wheel 和 eSpeak NG 源码，核对来源、许可、下列摘要及固定提交。构建使用 CMake 4.0.3、Ninja 1.11.1 和 AppleClang，CMake 会获取 [Sonic 固定依赖](https://github.com/waywardgeek/sonic/tree/fbf75c3d6d846bad3bb3d456cbc5d07d9fd8c104)，保留对应源码与声明。无需安装服务。下例在备料目录运行，所有变量用绝对路径。
+
+```sh
+set -eu
+echo '029d0b3d6a5cff874c575b8a5814a4cccfb37608cff52e846c02a8c67a882801  vosk.whl' | shasum -a 256 -c -
+echo '3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba  cn.zip' | shasum -a 256 -c -
+unzip vosk.whl 'vosk/libvosk.dyld'
+unzip cn.zip
+git clone --depth 1 --branch 1.52.0 https://github.com/espeak-ng/espeak-ng.git espeak
+test "$(git -C espeak rev-parse HEAD)" = 4870adfa25b1a32b4361592f1be8a40337c58d6c
+cmake -S espeak -B speech -G Ninja -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_SHARED_LIBS=OFF \
+  -DUSE_MBROLA=OFF -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_SPEECHPLAYER=OFF \
+  -DUSE_ASYNC=OFF -DBUILD_TESTING=OFF -DESPEAK_BUILD_MANPAGES=OFF
+cmake --build speech -j 5
+VECLIB_MAXIMUM_THREADS=1 sandbox-exec -p '(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))' \
+  "$PYTHON" "$REPO/tests/voice_offline.py" --library "$PWD/vosk/libvosk.dyld" \
+  --model "$PWD/vosk-model-small-cn-0.22" --binary "$PWD/speech/src/espeak-ng" \
+  --data "$PWD/speech" --opus "$OPUS_LIBRARY"
+```
+
+显式路径模式只用于独立核验过的本机材料，不替代 Linux 介质摘要和平台校验。没有系统级回环隔离时，先在受控测试网络建立相同边界。

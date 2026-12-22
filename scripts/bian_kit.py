@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -143,6 +144,8 @@ def build(args):
         "docs/OPERATIONS.md",
         "global.json",
     ]
+    if role == "gateway":
+        files.append("tests/voice_offline.py")
     files += ["server/bian_" + m + ".py" for m in MODULES]
     files += [
         "runtime/ops/" + name
@@ -229,6 +232,12 @@ def build(args):
 
 def install(args):
     record = verify(args.folder, args.digest)
+    if record["target"] != "host" and (
+        record["target"] != platform.system().lower()
+        or platform.machine().lower() not in ("x86_64", "amd64")
+        or sys.maxsize <= 2**32
+    ):
+        raise ValueError("install on the matching x86-64 target")
     dest = args.destination.resolve()
     if dest.exists() or dest.is_relative_to(args.folder.resolve()):
         raise ValueError("choose a new external version directory")

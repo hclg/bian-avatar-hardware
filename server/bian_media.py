@@ -65,7 +65,7 @@ def mono24(data):
 
 
 class Codec:
-    def __init__(self, library, duration):
+    def __init__(self, library, duration, *, device=False):
         if duration not in (10, 20, 40, 60) or sys.byteorder != "little":
             raise ValueError("unsupported format")
         path = library or ctypes.util.find_library("opus")
@@ -82,8 +82,9 @@ class Codec:
         for destroy in (lib.opus_encoder_destroy, lib.opus_decoder_destroy):
             destroy.argtypes, destroy.restype = [ptr], None
         err = num()
-        self.dec = lib.opus_decoder_create(16000, 1, c.byref(err))
-        self.enc = lib.opus_encoder_create(24000, 1, 2048, c.byref(err))
+        self.rx, self.tx = (24, 16) if device else (16, 24)
+        self.dec = lib.opus_decoder_create(self.rx * 1000, 1, c.byref(err))
+        self.enc = lib.opus_encoder_create(self.tx * 1000, 1, 2048, c.byref(err))
         if not self.dec or not self.enc:
             self.close()
             raise RuntimeError("opus init failed")
@@ -97,7 +98,7 @@ class Codec:
             self.enc = None
 
     def decode(self, packet):
-        samples = self.duration * 16
+        samples = self.duration * self.rx
         out = c.create_string_buffer(samples * 2)
         count = self.lib.opus_decode(self.dec, packet, len(packet), out, samples, 0)
         if count != samples:
@@ -105,7 +106,7 @@ class Codec:
         return out.raw
 
     def encode(self, pcm):
-        size = self.duration * 48
+        size = self.duration * self.tx * 2
         out = c.create_string_buffer(1500)
         for i in range(0, len(pcm), size):
             part = pcm[i : i + size].ljust(size, b"\0")

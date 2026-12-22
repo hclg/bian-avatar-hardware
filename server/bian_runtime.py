@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiohttp import web
 from bian_gateway import Gateway
-from bian_assets import configure
+from bian_assets import ASR_FILES, TTS_FILES, configure, require_files
 from bian_hub import Hub
 from bian_media import Codec
 from bian_providers import Providers
@@ -39,13 +39,22 @@ def check(config):
         if name not in config:
             continue
         item = config[name]
+        if name in ("asr", "tts") and role != "gateway":
+            raise ValueError("speech providers belong on the gateway")
+        if "engine" in item and item["engine"] != {"asr": "vosk", "tts": "espeak-ng"}.get(name):
+            raise ValueError("unsupported speech engine")
         if name == "asr" and item.get("engine") == "vosk":
             if item.get("cloud") or item.get("url") or item.get("binary"):
                 raise ValueError("conflicting ASR mode")
+            require_files(Path(item.get("model", "")), ASR_FILES)
             continue
         if item.get("cloud") and not config.get("cloud_calls_per_day"):
             raise ValueError("configure a daily cloud request limit")
         espeak = name == "tts" and item.get("engine") == "espeak-ng"
+        if espeak:
+            if not item.get("binary") or item.get("cloud") or item.get("url"):
+                raise ValueError("expected local eSpeak NG")
+            require_files(Path(item.get("data", "")) / "espeak-ng-data", TTS_FILES)
         if (not item.get("model") and not espeak) or not (item.get("binary") or item.get("url")):
             raise ValueError("missing provider parameters")
         if item.get("key_env") and not os.getenv(item["key_env"]):

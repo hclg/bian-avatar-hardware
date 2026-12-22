@@ -19,6 +19,7 @@ from aiohttp import ClientError, WSMsgType, web
 from bian_link import Broker, authenticated, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
+from bian_speech import PendingSpeech
 from bian_providers import Providers, Unavailable
 
 
@@ -395,7 +396,9 @@ class Voice:
         if self.task and not self.task.done():
             self.task.cancel()
         self.segment.clear()
-        self.recognition = None
+        if self.recognition:
+            self.recognition.cancel()
+            self.recognition = None
 
     async def close(self):
         self.cancel()
@@ -427,9 +430,9 @@ class Voice:
                     model = self.g.providers.recognizer
                     if model and self.segment.voice_ms:
                         if self.recognition is None:
-                            self.recognition = await asyncio.to_thread(model.stream)
+                            self.recognition = PendingSpeech(model)
                             pcm = bytes(self.segment.audio)
-                        await asyncio.to_thread(self.recognition.feed, pcm)
+                        self.recognition.feed(pcm)
                     if done and not self.manual:
                         await self.finish_segment()
                 continue
@@ -474,6 +477,8 @@ class Voice:
         recognition, self.recognition = self.recognition, None
         if audio:
             await self.submit(audio=audio, recognition=recognition)
+        elif recognition:
+            recognition.cancel()
 
     async def submit(self, audio=b"", text="", event=None, recognition=None):
         if not audio and not text:
@@ -486,6 +491,8 @@ class Voice:
         brake = self.emergency() if text and direct_stop(text) else None
         await self.interrupt()
         self.task = asyncio.create_task(self.process(audio, text, recognition, brake))
+        if recognition:
+            self.task.add_done_callback(lambda _: recognition.cancel())
 
     async def process(self, audio, text, recognition=None, brake=None):
         turn = self.g.meter.turn()
@@ -494,8 +501,11 @@ class Voice:
             evidence = {}
             if recognition:
                 key = turn.attempt("asr", "local")
-                text = await asyncio.to_thread(recognition.finish)
-                turn.record(key, "local", seconds=len(audio) / 32000)
+                try:
+                    async with asyncio.timeout(self.g.providers.timeout):
+                        text = await recognition.finish()
+                finally:
+                    turn.record(key, "local", seconds=len(audio) / 32000)
                 if len(text) > 500:
                     raise ValueError()
             elif audio:
