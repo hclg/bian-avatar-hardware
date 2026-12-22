@@ -1,7 +1,7 @@
 """Real loopback paths and counted local-only proposals. No model, robot or app required."""
+import json
 import operator
 import re
-import json
 from pathlib import Path
 import secrets
 import tempfile
@@ -12,7 +12,7 @@ import test_bian_runtime as rt
 import bian_condition as cond
 import bian_plan
 from routing_offline import Comparison
-from compound_cases import CASES
+from compound_cases import CASES, HOLDOUT
 from routing_cases import TASKS, CORRECT
 
 
@@ -42,6 +42,52 @@ class Routing(unittest.IsolatedAsyncioTestCase):
                                            return_value="unexpected"))
         self.addCleanup(self.chat.assert_not_awaited)
         return loop
+
+    def test_bounded_source_choices_cannot_authorize_an_incomplete_predicate(self):
+        for goal, span, _, _, _, field, *_ in CASES+HOLDOUT:
+            values = cond.source_spans(goal)
+            self.assertEqual(len(values), 4)
+            self.assertEqual(values[-1], "unknown")
+            self.assertIn(span, values)
+            rule = cond.parse_pair(goal)
+            for value in values:
+                if value != "unknown":
+                    self.assertIn(value, goal)
+                if value != span:
+                    with self.assertRaises(ValueError):
+                        cond.bind(dict(condition=value,field=field), rule, goal)
+        for text in ("若音量高于25就查饮品", "若音量超过30%且电量少于70就开游戏"):
+            with self.assertRaises(ValueError):
+                cond.source_spans(text)
+
+    def test_invalid_or_misplaced_switches(self):
+        from bian_runtime import check
+        with self.assertRaises(ValueError):
+            check(dict(role="gateway", prefer_rules=True))
+        for bad in (dict(prefer_rules=True), dict(prefer_rules="true", rule_conditions=True)):
+            with self.assertRaises(ValueError):
+                bian_plan.check(dict(agent=True, **bad))
+        for flag in (True, "true"):
+            with self.assertRaises(ValueError):
+                bian_plan.check(dict(agent=True, planner=dict(
+                    url="http://127.0.0.1:1", model="local", calls_per_day=1,
+                    constrained=True, paired_conditions=False, condition_candidates=flag)))
+
+    async def test_partial_choice_is_not_a_rule_fallback_or_a_second_attempt(self):
+        loop = await self.start()
+        loop.agent.planner.cfg["condition_candidates"] = True
+        goal, _, _, _, _, field, *_ = CASES[0]
+        spans = cond.source_spans(goal)
+        self.propose.return_value = response(spans[0], field)
+        result = await loop.say("彼岸规划按模型"+goal)
+        self.assertIn("未生成", result)
+        self.propose.assert_awaited_once()
+        schema = self.propose.await_args.kwargs["json"]["response_format"]["schema"]
+        self.assertEqual(schema["properties"]["condition"], {"enum":spans})
+        self.assertIn("unknown", schema["properties"]["field"]["enum"])
+        self.assertEqual(loop.agent.recent()["state"], "failed")
+        self.assertEqual(loop.device.queries, 0)
+        loop.read.assert_not_called()
 
     async def test_no_inference_or_chat_on_either_entry(self):
         loop = await self.start()

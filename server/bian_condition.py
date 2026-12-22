@@ -117,7 +117,16 @@ def steps(condition):
             dict(tool="remembered", arg=field, when="1:true" if polarity else "1:false")]
 
 
-def proposal(numeric=False, *, pair=False):
+def source_spans(goal):
+    """Only contiguous substrings. Never supply a computed value or an operator."""
+    matches = list(re.finditer(_TERM, goal))
+    if len(matches) != 2 or not parse_pair(goal):
+        raise ValueError("no bounded pair of source spans")
+    left, right = matches
+    return [left[0], goal[left.start():right.end()], right[0], "unknown"]
+
+
+def proposal(numeric=False, *, pair=False, candidates=None):
     if numeric or pair:
         schema = dict(type="object", additionalProperties=False, required=["condition", "field"],
                       properties=dict(condition=dict(type="string", maxLength=64 if pair else 24),
@@ -133,6 +142,10 @@ def proposal(numeric=False, *, pair=False):
                 "从首个电池电量、电量或音量开始，到第二个数值及百分号结束，保留否定词、汉字数字、单位和连接词。"
                 "field只摘抄要核对的一个偏好名。不确定填unknown。不得计算或执行。"
                 '例：若电量低于15%且音量超过十就查颜色，输出{"condition":"电量低于15%且音量超过十","field":"颜色"}。')
+            if candidates is not None:
+                spans = source_spans(candidates)
+                schema["properties"]["condition"] = {"enum":spans}
+                instructions += "从以下片段选一个完整条件，不完整或不确定选unknown。" + "、".join(spans)
         return instructions, dict(type="json_object", schema=schema)
 
     # All choices remain available, including refusal. Comparisons stay bound to the original text.

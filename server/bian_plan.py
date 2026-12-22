@@ -91,10 +91,12 @@ def check(config):
     cfg = config.get("planner")
     if cfg is not None:
         if (config.get("agent") is not True or not isinstance(cfg, dict)
-                or set(cfg) - {"key_env", "constrained", "paired_conditions"} != {"url", "model", "calls_per_day"}
+                or set(cfg) - {"key_env", "constrained", "paired_conditions", "condition_candidates"} != {"url", "model", "calls_per_day"}
                 or type(cfg.get("constrained", False)) is not bool
                 or type(cfg.get("paired_conditions", False)) is not bool
                 or cfg.get("paired_conditions") and cfg.get("constrained") is not True
+                or type(cfg.get("condition_candidates", False)) is not bool
+                or cfg.get("condition_candidates") and cfg.get("paired_conditions") is not True
                 or ("key_env" in cfg and (cfg["key_env"] != "BIAN_LOCAL_LLM_KEY"
                     or not re.fullmatch(r"[!-~]{32,256}", os.getenv("BIAN_LOCAL_LLM_KEY", ""))))
                 or type(cfg["calls_per_day"]) is not int or not 1 <= cfg["calls_per_day"] <= 1000
@@ -250,7 +252,9 @@ class Planner:
         if numeric and not typed:
             raise ValueError("numeric conditions disabled")
         if typed:
-            instruction, response_format = condition.proposal(numeric=numeric, pair=pair is not None)
+            choices = goal if pair and self.cfg.get("condition_candidates") else None
+            instruction, response_format = condition.proposal(
+                numeric=numeric, pair=pair is not None, candidates=choices)
         elif self.cfg.get("constrained"):
             options = goal_registry(self.a.hub.allowed, payload)
             response_format = bounded_format(options)
