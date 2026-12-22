@@ -398,6 +398,10 @@ class Monitor(StreamPass):
                 return "weak",(await peers["natural"].infer([self.weak],
                                   option=["weak",self.voice.segment.threshold]))
             if not pcm or len(pcm)>96000:
+                # The ordinary recognizer accepts up to 15 s, but the endpoint
+                # competitors cannot verify a segment outside the short window.
+                # Still accept an independently confirmed stop, never a reply.
+                self.incomplete = True
                 return "endpoint",None
             if self.playback:
                 try:

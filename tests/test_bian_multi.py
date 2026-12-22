@@ -175,6 +175,40 @@ class Simulated(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await voice.emergency())[1],"accepted")
         self.assertEqual(self.ops[before:],["stop","stop"])
 
+    async def long_segment(self,primary):
+        await self.start(asr=primary)
+        # Optional keyword search normally expires independently. The short
+        # endpoint competitors must fail closed even without the extra gate.
+        self.g.providers.recognizer.keywords = None
+        sock = await self.setup_car()
+        voice = self.g.active
+        await sock.send_json(dict(type="listen",state="start",mode="manual"))
+        codec = rt.Codec(rt.OPUS,60,device=True)
+        try:
+            for packet in codec.encode((bytes.fromhex("001f")*30+bytes.fromhex("00e1")*30)*960):
+                await sock.send_bytes(packet)
+            await sock.send_json(dict(type="listen",state="stop"))
+        finally:
+            codec.close()
+        await until(lambda:voice.task is not None)
+        await voice.task
+        self.assertEqual(self.pool["asr"].requests,1)
+        self.assertEqual(self.pool["spectral"].requests,0)
+        return voice
+
+    async def test_long_stop_survives_incomplete_competitors(self):
+        # Silence synthesized feedback in this test, not the stop or receipt.
+        from unittest.mock import AsyncMock
+        from bian_gateway import Voice
+        with patch.object(Voice,"say",new_callable=AsyncMock):
+            voice = await self.long_segment("stop")
+        self.assertEqual((voice.brake_requests,voice.brake_acks),(1,1))
+
+    async def test_overlong_turn_without_optional_keywords_cannot_bypass_checks(self):
+        voice = await self.long_segment("ok")
+        self.g.providers.synthesize.assert_not_called()
+        self.assertEqual(voice.read_until,0)
+
     async def test_unavailable_competitor_cannot_silently_validate_a_greeting(self):
         await self.start(ctc_stream="exit")
         sock = await self.setup_car()
