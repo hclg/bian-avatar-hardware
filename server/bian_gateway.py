@@ -18,7 +18,7 @@ import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
-from bian_link import Broker, authenticated, secret
+from bian_link import Broker, authenticated, record, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
 from bian_speech import PendingSpeech
@@ -551,7 +551,7 @@ class Voice:
                 continue
             if msg.type != WSMsgType.TEXT:
                 break
-            obj = msg.json()
+            obj = record(msg.data)
             kind = obj["type"]
             if obj.get("session_id", self.session) != self.session:
                 continue

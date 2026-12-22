@@ -190,6 +190,20 @@ class Plan(unittest.IsolatedAsyncioTestCase):
         hub.session.prefs["paired"] = ""
         self.assertIsNone(await probe.check("battery"))
 
+    async def test_conflicting_outer_receipt_rejected_before_sql_and_ws_dispatch(self):
+        from bian_link import record
+        await self.start()
+        ident = secrets.token_hex(16)
+        await self.post("build", op="begin", id=ident, kind="firmware")
+        async with self.pc.post("/api/v4/build", headers=rt.DESKTOP,
+                data='{"id":"'+ident+'","op":"end","code":1,"code":0}') as response:
+            self.assertEqual(response.status, 400)
+        self.assertIsNone(self.hub.receipts.passed("firmware"))
+        with self.assertRaises(ValueError):
+            record('{"id":"x","probe_result":{"value":76,"value":2}}')
+        with self.assertRaises(ValueError):
+            record('{"payload":{"result":{},"result":{}}}')
+
     def test_condition_cannot_be_dropped_or_added(self):
         unconditional = [dict(tool="remembered", arg="颜色", when="always")]
         for goal in ("电量充足就检查颜色", "当电量不足时检查颜色", "假如昨天失败则检查颜色"):

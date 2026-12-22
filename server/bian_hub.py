@@ -13,7 +13,7 @@ import bian_condition
 from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
-from bian_link import authenticated, secret
+from bian_link import authenticated, record, secret
 from bian_meter import Meter
 from bian_providers import Providers, Unavailable
 from bian_session import Session, clean
@@ -125,7 +125,7 @@ class Hub:
                         async for msg in ws:
                             if msg.type != WSMsgType.TEXT:
                                 break
-                            data = msg.json()
+                            data = record(msg.data)
                             if "probe_result" in data:
                                 self.probe.receive(data)
                                 continue
@@ -244,7 +244,7 @@ class Hub:
         if request.method != "POST":
             raise web.HTTPNotFound()
         try:
-            data = await request.json()
+            data = await request.json(loads=record)
             if name == "revoke":
                 result = await self.control.call({"op": "stop"})
                 return web.json_response(dict(ok=True, motion=False, revoked=bool(result.get("revoked"))))

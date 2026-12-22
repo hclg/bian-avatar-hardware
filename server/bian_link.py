@@ -2,6 +2,7 @@
 
 import asyncio
 import hmac
+import json
 import os
 import time
 import uuid
@@ -9,6 +10,23 @@ import uuid
 from aiohttp import WSMsgType, web
 
 import bian_condition
+
+
+def record(raw):
+    """Never take the last of two contradictory fields in an authenticated envelope."""
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("conflicting message fields")
+        return result
+
+    try:
+        value = json.loads(raw, object_pairs_hook=unique)
+    except RecursionError:
+        raise ValueError("invalid message nesting") from None
+    if not isinstance(value, dict):
+        raise ValueError("object expected")
+    return value
 
 
 def secret(name):
@@ -64,7 +82,7 @@ class Broker:
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     break
-                data = msg.json()
+                data = record(msg.data)
                 if "probe" in data:
                     if sensor is None or sensor.done():
                         sensor = asyncio.create_task(probe(self.control, data))
