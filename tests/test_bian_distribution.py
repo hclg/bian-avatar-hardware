@@ -18,6 +18,38 @@ import check_bian_runtime
 from bian_runtime import check
 
 
+class Matrix(unittest.TestCase):
+    def test_first_failure_overrides_counts_and_exit(self):
+        import kit_matrix as m
+        rows = [dict(mode=name, n=11, peers=11, starts=n, reaped=n, peer_starts=1,
+                     peer_reaped=1, rejected=176 if name in ("abort", "hang") else 0,
+                     peer_ready_ms=5) for name in m.MODES for n in [33 if name=="fail" else 22]]
+        self.assertTrue(m.probe_summary(rows, None, 0, False)["ok"])
+        self.assertFalse(m.probe_summary(rows, None, 1, False)["ok"])
+        self.assertFalse(m.probe_summary(rows, {"stage":"competition"}, 0, False)["ok"])
+        self.assertFalse(m.probe_summary(rows[:-1], None, 0, False)["ok"])
+        rows[2]["peer_reaped"] = 0
+        self.assertFalse(m.probe_summary(rows, None, 0, False)["ok"])
+
+    def test_expected_injection_requires_specific_stage_and_full_cleanup(self):
+        from kit_matrix import probe_summary
+        row = dict(stage="peer_startup", peer=dict(state="disabled"),
+                   peer_cleanup=dict(starts=3, reaped=3, state="closed"))
+        self.assertTrue(probe_summary([], row, 1, True)["ok"])
+        for bad in (dict(row, stage="target"), dict(row, target={}), dict(row, peer_cleanup={}), None):
+            self.assertFalse(probe_summary([], bad, 1, True)["ok"])
+
+    def test_occupied_port_cannot_pass_reclamation(self):
+        import socket
+        from kit_matrix import released
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen(1)
+            port = sock.getsockname()[1]
+            self.assertFalse(released(port))
+        self.assertTrue(released(port))
+
+
 class Bundle(unittest.TestCase):
     def test_missing_module_not_satisfied_by_parent_or_user_site(self):
         with tempfile.TemporaryDirectory() as temp:

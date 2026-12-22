@@ -29,6 +29,9 @@ def three_ports():
 
 
 class SplitRuntime(unittest.IsolatedAsyncioTestCase):
+    def stage(self, name):
+        """Optional timing hook for the bounded distribution matrix."""
+
     async def start(self, role, base, config, credentials):
         root = Path(os.getenv("BIAN_TEST_" + role.upper() + "_PACKAGE", ROOT))
         entry = root / "server/bian_runtime.py"
@@ -131,7 +134,7 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
-        voice, ota, hub = three_ports()
+        self.ports = voice, ota, hub = three_ports()
         link, desktop, token = [secrets.token_urlsafe(32) for _ in range(3)]
         cloud = dict(
             BIAN_LINK_TOKEN=link,
@@ -146,8 +149,10 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
         if os.getenv("BIAN_TEST_OPUS"):
             gateway += "libopus=" + json.dumps(os.environ["BIAN_TEST_OPUS"]) + "\n"
         windows = f'role="hub"\nprofile="synthetic"\nmove=false\nagent=true\ndatabase="test.db"\nhub_port={hub}\nbridge_url="{ws}/bian/hub"\n'
+        self.stage("launch")
         gw = await self.start("gateway", base, gateway, cloud)
         desk = await self.start("hub", base, windows, pc)
+        self.stage("ready")
         auth = {"Authorization": "Bearer " + desktop}
         vehicle = {"Device-Id": "test-unit", "Client-Id": "synthetic"}
         async with aiohttp.ClientSession(
@@ -170,6 +175,7 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
                     except aiohttp.ClientConnectionError:
                         pass
                     await asyncio.sleep(0.05)
+            self.stage("connect")
             async with http.post(
                 f"http://127.0.0.1:{ota}/xiaozhi/ota/", headers=vehicle, json={}
             ) as r:
@@ -191,6 +197,12 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
                     )
                 )
                 self.assertEqual((await car.receive_json(timeout=2))["type"], "hello")
+
+                async with http.get(f"http://127.0.0.1:{voice}/ready") as r:
+                    state = await r.json()
+                    self.assertTrue(state["device"])
+                    self.assertFalse(state["motion"] or state["voice_stop_protection"])
+                self.stage("exchange")
 
                 async def ask(text):
                     await car.send_json(dict(type="listen", state="text", text=text))
@@ -219,3 +231,12 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
                 await post("update", op="pair", value="")
                 self.assertIn("配对", await ask("彼岸安排听歌并核对"))
                 self.assertIn("关闭", await ask("彼岸前进"))
+                self.stage("disconnect")
+            async with asyncio.timeout(2):
+                while True:
+                    async with http.get(f"http://127.0.0.1:{voice}/ready") as r:
+                        self.assertEqual(r.status, 200)
+                        if not (await r.json())["device"]:
+                            break
+                    await asyncio.sleep(.02)
+            self.stage("reap")
