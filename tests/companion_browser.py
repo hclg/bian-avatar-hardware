@@ -66,6 +66,13 @@ def check(origin, credential, chromium, target, mode):
                 loc("#words").fill("播报回环")
                 loc("#speak").click()
                 expect(loc("#speak")).to_be_disabled()
+                # Wait for the gateway to report playback, not just a disabled form.
+                for _ in range(16):
+                    loc("#refresh").click()
+                    if "正在发送播报" in loc("#route").text_content():
+                        break
+                    page.wait_for_timeout(50)
+                expect(loc("#route")).to_contain_text("正在发送播报")
                 loc("#silence").click()
                 expect(loc("#receipt")).to_contain_text("已取消网关播报")
                 loc("#stop").click()

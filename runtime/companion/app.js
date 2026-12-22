@@ -57,7 +57,7 @@ function render(s) {
     el("headline").textContent=!s?"无法连接云端":!s.device?"等待机器人上线":
         s.computer==="paired"?"云端与电脑已协同":"云端独立运行";
     el("route").textContent=!s?"请检查网络，操作不会自动重发。":
-        s.playing?"网关正在发送播报":"云端处理 · "+(s.device?"设备已连接":"文字问答可用");
+        s.playing?"网关正在发送播报":s.preparing?"正在合成语音，尚未发送":"云端处理 · "+(s.device?"设备已连接":"文字问答可用");
     el("note").textContent=!s?"连接中断，设备状态未知。":!s.device?"设备离线，无法操作。":
         [(s.reads?"读数以设备本次回传为准。":"设备未提供读数工具。"),
          s.speak?"":"本地播报或按键能力未就绪。",s.stop?"":"未发现只停能力。",

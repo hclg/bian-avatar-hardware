@@ -321,6 +321,9 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.g.providers,"synthesize",speech):
             job=asyncio.create_task(self.raw(await self.event("speak",text="测试")))
             await wait(lambda:self.hits)
+            state=await self.state()
+            self.assertFalse(state["playing"])
+            self.assertTrue(state["preparing"])
             self.revoke()
             wait_for_release.set()
             self.assertEqual((await job).status,401)
@@ -342,3 +345,56 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未转发",result["message"])
         self.assertFalse(self.hits)
         self.assertEqual((await self.raw(data)).status,409)
+
+    async def test_no_pc_configuration_device_heartbeat_and_replacement(self):
+        # The first registration and owner login must not require a PC secret.
+        self.cfg["bridge"]=False
+        with patch.dict(os.environ,BIAN_DESKTOP_TOKEN="",BIAN_LINK_TOKEN=""):
+            self.grant()
+            self.g=bian_runtime.check(self.cfg)
+            self.server=await self.client(self.g.application("voice"))
+            self.assertEqual((await self.state())["computer"],"disabled")
+            self.assertEqual((await self.server.get("/ready")).status,200)
+            original=web.WebSocketResponse
+            def fast(**kw):
+                self.assertEqual(kw.pop("heartbeat"),20)
+                return original(heartbeat=.20,**kw)
+            auth=dict(rt.ROVER,Authorization="Bearer "+rt.ENV["BIAN_ROVER_TOKEN"])
+            with patch("bian_gateway.web.WebSocketResponse",fast):
+                ws=await self.server.ws_connect(rt.VOICE,headers=auth,autoping=False)
+            self.addAsyncCleanup(ws.close)
+            await ws.send_json(dict(rt.HELLO,manual="stop-v1"))
+            await ws.receive_json(timeout=1)
+            state=await self.state()
+            self.assertTrue(state["device"] and state["stop"])
+            await wait(lambda:self.g.active is None)
+            self.assertFalse((await self.state())["device"])
+            self.assertEqual((await self.act(await self.event("chat",text="你好")))["outcome"],"replied")
+            await self.connect()
+            previous=dict(op="stop",view=state["view"],id=secrets.token_hex(16))
+            self.assertEqual((await self.raw(previous)).status,409)
+            self.assertEqual(self.g.active.brake_requests,0)
+
+    async def test_two_role_meter_one_model_attempt_and_no_hidden_handoff(self):
+        await self.add_hub(owner_chat=True,llm=await self.model(),journal=self.root/"hub.jsonl")
+        await self.connect()
+        await self.pair()
+        ticket=(await self.state())["windows"]
+        self.assertEqual((await self.act(await self.event("chat",text="你好",windows=ticket)))["via"],"gateway")
+        data=await self.event("chat",text="描述天空",windows=ticket)
+        self.assertEqual((await self.act(data))["via"],"windows_model")
+        self.assertEqual((await self.raw(data)).status,409)
+        await self.g.meter.drain()
+        await self.hub.meter.drain()
+        self.assertEqual(len(self.hits),1)
+        for path, expected in ((self.journal,0),(self.root/"hub.jsonl",1)):
+            raw=path.read_text()
+            rows=[json.loads(line) for line in raw.splitlines()]
+            llm=[event for row in rows for event in row["attempts"].values() if event["stage"]=="llm"]
+            self.assertEqual(len(llm),expected)
+            for attempt in llm:
+                self.assertEqual(attempt["source"],"local")
+                self.assertEqual(attempt["units"],dict(input=11,cached=0,output=3))
+                self.assertNotIn("budget",attempt)
+            for private in (data["id"],self.key,ticket,data["text"],"回答样本"):
+                self.assertNotIn(private,raw)

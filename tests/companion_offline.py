@@ -49,7 +49,8 @@ class Exercise:
 
         async def fake_tts(request):
             self.count["tts"]+=1
-            return web.Response(body=wav(b"\x41\x01"*24000,24000))
+            seconds=1 if self.count["tts"]==1 else 3
+            return web.Response(body=wav(b"\x41\x01"*24000*seconds,24000))
 
         async def fake_model(request):
             self.count["model"]+=1
@@ -190,6 +191,8 @@ class Exercise:
                 return
             for field in ("stop","reads","tts"):
                 expect(self.count[field]==previous[field]+2,"browser "+field+" count")
+            expect(self.count["tts_stop"]==previous["tts_stop"]+2,"both playback cuts on wire")
+            expect(self.count["frames"]-previous["frames"]<100,"interrupted audio streams")
             print("PASS: desktop and mobile browser",flush=True)
 
     async def exercise(self,http,public,direct):

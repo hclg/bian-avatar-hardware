@@ -2,6 +2,8 @@
 
 这条运行路径使用本仓 Python 服务与现有 WPF。**已有设备可以操控行走**。新路径禁用自动运动，默认不开远程应用，切换需要独立验收。不要同时启动同端口的旧守护程序。本说明不改变运行中的云端、电脑、设备地址或固件。
 
+电脑关机时的独立网页使用[云端伴侣](CLOUD.md)。仅在网关签发当前设备的主人访问码，无需 Hub。手机、桌面与设备各用独立身份。网页默认关闭。
+
 ## 1. 运行边界
 
 ```text
@@ -12,7 +14,7 @@ WPF ─ 回环鉴权 8010 ─→ Windows Hub ─→ 本机 SQLite / 已授权应
 WPF ─ 独立局域网直连 ─→ 原车 /api/status、/api/move 刹车
 ```
 
-- 一套配置仅服务一个家庭、一辆车、一个 Hub。新入口 `server/bian_runtime.py` 以前台进程运行，每端分别启动，不启动 WSL、SSH 隧道、旧守护或另一端。全部监听回环，云端需自行提供受信的 HTTPS/WSS 反向代理，保留路径、Upgrade、设备和认证请求头，设置长连接超时，禁用请求正文与认证头日志。只转发上述三条路径，不发布 8010 或车端控制口。
+- 一套配置仅服务一个家庭、一辆车、一个 Hub。新入口 `server/bian_runtime.py` 以前台进程运行，每端分别启动，不启动 WSL、SSH 隧道、旧守护或另一端。全部监听回环，云端需自行提供受信的 HTTPS/WSS 反向代理，保留路径、Upgrade、设备和认证请求头，设置长连接超时，禁用请求正文与认证头日志。默认只转发上述三条路径，不发布 8010 或车端控制口。启用网页时仅按配套 Caddyfile.owner 增加四条精确路径。
 - 旧仓的 `server/main.py` 是 Arduino HTTP 原型。`server/receiveAudioHandle.py` 等是外部小智的镜像模块。新入口由本仓协议适配器接入，和镜像共用寻址、计量、应用识别，Hub 复用 `bian_session.Session`、`bian_apps` 及桌面 V4 合同。新入口无需另一个小智目录、WSL 或额外的上游管理平台。发版时保留仓库的 `server/`、`runtime/` 及桌面工程，不把私有配置编入包内。旧音色、唤醒应答、插件和全部管理操作未照搬。
 - 本仓已引入[正式板源码与构建说明](../rover/UPSTREAM.md)，取自[正式仓 912f0215](https://github.com/hclg/xiaozhi-esp32/tree/912f0215f2683ccf0d3e46f56c29f3ed84651d22)。现车不可直接覆盖。核对 [OTA 请求与设置保存](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/ota.cc#L74-L239)、[WS 握手](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/websocket_protocol.cc#L80-L259)、[二进制头](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/protocol.h#L20-L37) 与 [MCP 运动回执](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc#L274-L292)。现场版本须另查。
 
@@ -70,7 +72,7 @@ WPF 沿用目标框架 net8.0-windows 和回环端口 BIAN_HUB_PORT（默认 801
 
 ### 语音配对与重新发现
 
-云端网关、Windows Hub 和桌面使用同批版本，至少包含 996c551 的配对修正。出站桥在原凭据校验之外协商 `bian-pair-v2`。从 89e6193 或 f2ab2e4 等未协商版本升级，先前保存的 12 位和 32 位绑定都须重新确认。换 Client-Id、轮换令牌或主动解绑也要重新确认。同版、同一有效注册在没有解绑时可沿用已确认的绑定。旧提案码、候选、记忆对照同意和点动票均不能用于新连接。
+要恢复完整电脑协同，云端网关、Windows Hub 和桌面使用同批版本，至少包含 996c551 的配对修正。出站桥在原凭据校验之外协商 `bian-pair-v2`。从 89e6193 或 f2ab2e4 等未协商版本升级，先前保存的 12 位和 32 位绑定都须重新确认。换 Client-Id、轮换令牌或主动解绑也要重新确认。同版、同一有效注册在没有解绑时可沿用已确认的绑定。旧提案码、候选、记忆对照同意和点动票均不能用于新连接。
 
 1. 在 Windows 的设备页看“跨端续聊”。协议不兼容或 Hub 不能返回新版配对状态时，按提示成套升级并重新配对。不要用旧桌面判断新版桥兼容性。仅在另获现场授权后更换实际版本。
 2. 确认本机账号、注册的设备和客户端归属。设备先连或 Hub 先连均可，在线候选可直接点“确认配对当前语音设备”，阅读共享提示后单独确认。若归属不明，关闭两端共享，点“解除语音共享”。这会丢弃旧候选和旧授权，并请求撤权。不能凭此确认机械停稳。

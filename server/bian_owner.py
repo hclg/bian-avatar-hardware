@@ -189,7 +189,9 @@ class Console:
                     apps=bool(caps.get("apps") and config.get("app")),
                     reads=bool(peer and bian_status.TOOL in peer.tools),
                     speak=bool(peer and peer.uplink=="button-half-v1" and local(config,"tts")),
-                    playing=bool(peer and (peer.playing or self.speaking is peer.task and self.speaking)),
+                    playing=bool(peer and peer.playing),
+                    preparing=bool(peer and not peer.playing and self.speaking is not None
+                                   and self.speaking is peer.task and not self.speaking.done()),
                     stop=bool(peer and (peer.control.mode or "self.chassis.move" in peer.tools)),
                     uplink=peer.uplink if peer else "disconnected", motion=False)
 

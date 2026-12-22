@@ -1,5 +1,7 @@
 # 彼岸 · 赋身实体工程 (Avatar Genesis)
 
+> [云端伴侣与 Windows 协同](docs/CLOUD.md) 支持电脑关机时使用独立的中文网页。需单独授权，设备交互要求机器人已连接。功能默认关闭。
+
 > [当前可用范围和验收记录](docs/ACCEPTANCE.md) · [正式板来源与构建](rover/UPSTREAM.md) · [受控任务和本机提醒](docs/LOCAL_TASKS.md) · [传感器与台架](docs/BENCH_GUARDS.md)
 
 > [单仓语音网关与 Windows Hub](docs/BIAN_RUNTIME.md) 提供分端配置、离线回放和切换验收步骤。[分端交付与离线安装](docs/OPERATIONS.md) 是新入口。旧车仅提供直接刹车，不开放自动运动。
