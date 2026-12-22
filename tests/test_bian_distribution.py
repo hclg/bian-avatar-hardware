@@ -19,6 +19,42 @@ from bian_runtime import check
 
 
 class Matrix(unittest.TestCase):
+    def test_worker_probe_keeps_first_stage_and_cleanup_without_exception_text(self):
+        import asyncio
+        import contextlib
+        import io
+        import worker_probe as probe
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), patch.object(
+                probe, "usage", side_effect=OSError("sensitive example")):
+            with self.assertRaises(OSError):
+                asyncio.run(probe.faults())
+        self.assertNotIn("sensitive",errors.getvalue())
+        failure = json.loads(errors.getvalue())
+        self.assertEqual((failure["mode"],failure["stage"]), ("hang","initial_usage"))
+        self.assertEqual(failure["before"]["state"],"ready")
+        self.assertEqual(failure["cleanup"]["state"],"closed")
+        self.assertEqual(failure["cleanup"]["starts"],1)
+        self.assertEqual(failure["cleanup"]["reaped"],1)
+
+    def test_probe_can_measure_idle_child_before_its_deliberate_exit(self):
+        import asyncio
+        import contextlib
+        import io
+        import time
+        import worker_probe as probe
+        sample = probe.usage
+        def delayed(children):
+            time.sleep(.12)  # longer than the fixture's original 60 ms head start
+            return sample(children)
+        output = io.StringIO()
+        with patch.object(probe,"MODES",("idle_exit",)), patch.object(probe,"usage",delayed), \
+                contextlib.redirect_stdout(output):
+            asyncio.run(probe.faults())
+        row = json.loads(output.getvalue())
+        self.assertEqual((row["last_error"],row["requests"]),("exit",1))
+        self.assertEqual((row["starts"],row["reaped"]),(2,2))
+
     def test_first_failure_overrides_counts_and_exit(self):
         import kit_matrix as m
         rows = [dict(mode=name, n=11, peers=11, starts=n, reaped=n, peer_starts=1,

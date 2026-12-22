@@ -73,6 +73,9 @@ def main():
         time.sleep(60)
     print("ready",flush=True)
     if mode=="idle_exit":
+        # Let the probe sample this exact child before arming the idle exit.
+        if src.readline()!=b"exit\n":
+            sys.exit(25)
         time.sleep(.06)
         sys.exit(22)
     if "lane" in config:

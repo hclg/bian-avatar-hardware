@@ -229,7 +229,7 @@ def exercise(args, temp):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
             fault = subprocess.run([python,"-B","tests/worker_probe.py","--faults"],cwd=install,
-                                   env=env,text=True,capture_output=True,timeout=35,check=True)
+                                   env=env,text=True,stdout=subprocess.PIPE,timeout=35,check=True)
             rows = [json.loads(line) for line in fault.stdout.splitlines()]
             if len(rows)!=8 or any(row["starts"]!=row["reaped"] for row in rows):
                 raise ValueError("incomplete packaged worker recovery")
