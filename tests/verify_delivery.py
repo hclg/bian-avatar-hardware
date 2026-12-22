@@ -69,6 +69,13 @@ def exercise(args, temp):
         module.write_bytes(saved)
         speech = ("--with-speech",)
         if with_speech:
+            names = media / "runtime/names.txt"
+            source = names.read_bytes()
+            names.unlink()
+            run(*kit, "install", media, install, "--digest", digest, *speech, expected=1)
+            if install.exists():
+                raise ValueError("missing name gate was staged")
+            names.write_bytes(source)
             wheel = next((media / "speech-wheels").glob("*.whl"))
             saved = wheel.read_bytes()
             wheel.write_bytes(saved[:-1])
@@ -83,7 +90,9 @@ def exercise(args, temp):
             python = install / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             subprocess.run([python, "-I", "-c", "import numpy,sherpa_onnx"], env=env, check=True)
             subprocess.run([python, "-B", "-c",
-                            "from uplink_cases import HELD, SPEAKERS; assert len(HELD)*len(SPEAKERS)==84"],
+                            "from uplink_cases import HELD, SPEAKERS; assert len(HELD)*len(SPEAKERS)==84;"
+                            "from name_cases import VOICES, DIALOGS;"
+                            "assert len(VOICES)*sum(map(len,DIALOGS))==90"],
                            cwd=install / "tests", env=env, check=True)
             subprocess.run([python, "-B", "tests/acoustic_eval.py", "--help"],
                            cwd=install, env=env, check=True)

@@ -13,6 +13,8 @@ from uplink_cases import HELD, SPEAKERS
 
 class Calls(unittest.TestCase):
     def test_holdout_identity(self):
+        from acoustic_pair import freeze_labels
+        freeze_labels()
         old = {compact(x.text) for group in (*GROUPS.values(), TEST, DEV, HELD) for x in group}
         new = [compact(x.text) for group in DIALOGS for x in group]
         self.assertEqual(len(set(new)), 30)
@@ -90,6 +92,21 @@ class Status(unittest.IsolatedAsyncioTestCase):
         ack["payload"]["result"]["structuredContent"] = {}
         await self.sock.send_json(ack)
         await self.result("unavailable")
+
+    async def test_current_board_without_battery_reports_only_explicit_volume(self):
+        await self.start()
+        for query, expected in (("彼岸，硬件状态", "unavailable"), ("彼岸电池", "unavailable"),
+                                ("彼岸音量", "verified")):
+            ack = await self.read(query)
+            state = self.device.state()
+            del state["battery"]
+            ack["payload"]["result"]["content"][0]["text"] = json.dumps(state)
+            await self.sock.send_json(ack)
+            reply = await self.result(expected)
+            if expected == "verified":
+                self.assertTrue(self.device.correct(query, reply))
+            else:
+                self.assertIn("没有提供电量", reply)
 
     async def test_zero_is_not_missing_and_only_requested_data_leaves(self):
         await self.start()

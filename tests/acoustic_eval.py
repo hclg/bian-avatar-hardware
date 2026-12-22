@@ -13,6 +13,7 @@ from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 from acoustic_cases import DEV, DEV_IDS, TEST, TEST_IDS, freeze
 from acoustic_source import Source
+from acoustic_pair import freeze_labels
 from speech_audio import arguments, configured, describe
 from speech_cases import GROUPS
 from voice_trials import trial, score
@@ -24,6 +25,7 @@ from bian_media import Codec
 
 def settings(args):
     freeze()
+    freeze_labels()
     if args.mode != "vosk" and not args.para:
         raise ValueError("need --para")
     if args.mode == "vosk" and args.para:
@@ -174,6 +176,8 @@ def report(rows):
 
 
 async def evaluate(args):
+    if args.phase == "names" and not args.telemetry:
+        raise ValueError("names requires --telemetry with a synthetic Hub and MCP peer")
     init = time.monotonic()
     cfg = settings(args)
     if args.telemetry:
