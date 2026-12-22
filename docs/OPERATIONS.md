@@ -9,6 +9,10 @@
 3. `--full --assets inventory.json` 要求预先核准的本地归档。输入为数组，每项包含 name、file（相对清单）、source（无凭据的公开 HTTPS 来源）、version、license（许可及声明路径）、sha256、approved 布尔值。网关至少备 python、opus、asr、tts、voice，Hub 备 python、desktop-runtime、dotnet-sdk 及 FEED。可选本地推理在各自目标介质同时备 llm 和 inference，缺一项即拒绝。独立导入见[本地语音与推理](LOCAL_VOICE.md#分端可选推理)。将模型配置、发音字典、原许可、依赖和安装说明一并置入对应归档。无授权资产不能打包，使用方自行取得后离线导入。工具校验归档字节，不代为授权，不执行安装程序。
 4. 通过可信独立渠道交付清单摘要。用已核验的脚本执行 `python scripts/bian_kit.py verify OUT --digest SHA256`，按各归档说明将依赖放到本次版本的专用目录，运行 `python scripts/bian_kit.py install OUT NEW --digest SHA256`。NEW 必须为空缺目录。联网备料与离线安装分开，后者仅从本地 wheels 创建环境并检查依赖和入口。代码包不含配置、令牌、数据库、历史媒体、旧插件或上游目录。校验失败直接弃用该版本目录。
 
+备料只从经验证的轮包和 NuGet 目录逐件复制依赖，不递归带入子目录。生成和复核介质时，assets 下的文件集合及 SHA-256 必须与批准清单一致。准备或安装发生可捕获的异常时，脚本清理本次新建的版本目录，已有目录、替换目录不清理。若收到清理失败提示、进程被强杀或断电，隔离未完成的目录，保留原版，核对故障后改用新目录。不要把目录存在当成成功。安装后环境含新建的虚拟环境和 data，介质的 verify 只用于未安装的原始包。
+
+在隔离的网关安装目录可运行 `.venv/bin/python -B tests/multi_probe.py --faults`。这是本地故障替身，要求 7 行各 11 个情景，受测和对照进程的 starts 与 reaped 分别相等。非零退出时保留首条标准错误 JSON 中的阶段、路别和计数。peer_startup 表示对照未就绪，competition 表示受测通路与健康通路并行检查失败，target_reap 和 peer_reap 表示回收检查失败。不要反复重跑覆盖记录。此命令不连接实机、不识别语音，也不核实硬件制动。
+
 分端轮包备料、离线核对及失联重启演练见[交付复验](STREAM.md#分端交付)。
 
 ## 离线自检

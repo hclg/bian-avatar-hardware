@@ -164,8 +164,13 @@ def exercise(args, temp):
             multi = subprocess.run([python,"-B","tests/multi_probe.py","--faults"],cwd=install,
                                    env=env,text=True,stdout=subprocess.PIPE,timeout=90,check=True)
             rows = [json.loads(line) for line in multi.stdout.splitlines()]
-            if len(rows)!=7 or any(row["n"]!=11 or row["peers"]!=11
-                                   or row["starts"]!=row["reaped"] for row in rows):
+            # Share exactly the matrix's completeness and reclamation checks.
+            sys.path.insert(0, str(ROOT / "tests"))
+            try:
+                from kit_matrix import probe_summary
+            finally:
+                sys.path.pop(0)
+            if not probe_summary(rows, None, multi.returncode, False)["ok"]:
                 raise ValueError("incomplete packaged multi-decoder recovery")
             print("PASS: isolated gateway process failure checks and 77 multi-decoder scenarios")
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)
