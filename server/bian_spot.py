@@ -214,6 +214,9 @@ class Buffered:
         return text
 
 
+BANDS = 28
+
+
 def features(pcm, robust=False):
     """Whole-utterance normalized log mel spectra at a 15 ms stride."""
     import numpy as np
@@ -222,7 +225,7 @@ def features(pcm, robust=False):
         return None
     frames = np.lib.stride_tricks.sliding_window_view(x, 400)[::240]
     power = abs(np.fft.rfft(frames * np.hanning(400), 512))**2
-    edges = np.geomspace(740, 8400, 30) - 700
+    edges = np.geomspace(740, 8400, BANDS+2) - 700
     f = np.fft.rfftfreq(512, 1/16000)[:, None]
     mel = np.maximum(0, np.minimum((f-edges[:-2]) / (edges[1:-1]-edges[:-2]),
                                   (edges[2:]-f) / (edges[2:]-edges[1:-1])))
@@ -289,10 +292,10 @@ class Guard:
         else:
             self.refs,self.playback_refs = self._enroll(tts,enhanced,voices)
 
-    def _enroll(self,tts,enhanced,voices):
-        refs,playback_refs = [],[]
+    @classmethod
+    def plans(cls,enhanced,voices):
         # Independent enrollment, no user audio and no fixture PCM or test lookup.
-        for category, words in self.VOCAB.items():
+        for category, words in cls.VOCAB.items():
             if enhanced and category == "reject":
                 # Competing first-tone syllables rather than looser positive matching.
                 hearing = {verb + duration for verb in ("听", "再听", "等")
@@ -304,19 +307,24 @@ class Guard:
             prefixes = ("", "请", "彼岸", "马上", "赶紧") if category == "stop" else ("",)
             for word in (p + w for p in prefixes for w in words):
                 for voice, rate in itertools.product(voices, (128, 216)):
-                    try:
-                        raw = subprocess.run(
-                            [tts["binary"], "--path="+tts["data"], "--stdout", "-D", "-v", voice,
-                             "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, check=True, timeout=3, env={}).stdout
-                    except subprocess.SubprocessError as exc:
-                        raise ValueError("stop guard enrollment failed") from exc
-                    audio = array("h", mono24(raw))
-                    robust = voice == "cmn"
-                    ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))), robust)
-                    if ref is None:
-                        raise ValueError("empty stop guard enrollment")
-                    (playback_refs if robust else refs).append((category, ref))
+                    yield category,word,voice,rate
+
+    def _enroll(self,tts,enhanced,voices):
+        refs,playback_refs = [],[]
+        for category,word,voice,rate in self.plans(enhanced,voices):
+            try:
+                raw = subprocess.run(
+                    [tts["binary"], "--path="+tts["data"], "--stdout", "-D", "-v", voice,
+                     "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, check=True, timeout=3, env={}).stdout
+            except subprocess.SubprocessError as exc:
+                raise ValueError("stop guard enrollment failed") from exc
+            audio = array("h", mono24(raw))
+            robust = voice == "cmn"
+            ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))), robust)
+            if ref is None:
+                raise ValueError("empty stop guard enrollment")
+            (playback_refs if robust else refs).append((category, ref))
         return refs,playback_refs
 
     def detect(self, pcm, robust=False):
@@ -554,3 +562,67 @@ class OpenChinese:
             voiced += active
             start = end
         return voiced > 0
+
+# Offline guard enrollment. Fixed little-endian feature rows only; no pickle,
+# executable data, audio, labels from the user, or stored filesystem paths.
+def guard_inputs(tts):
+    from bian_assets import sha
+    binary = Path(tts["binary"])
+    data = Path(tts["data"])/"espeak-ng-data"
+    if (not binary.is_absolute() or not data.is_absolute() or data.is_symlink()
+            or not data.is_dir() or binary.is_symlink() or not binary.is_file()):
+        raise ValueError("invalid enrollment material")
+    files = {"binary":sha(binary)}
+    for name in ("bian_spot.py","bian_media.py","addressee_detector.py"):
+        files[name] = sha(Path(__file__).with_name(name))
+    for path in sorted(data.rglob("*")):
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise ValueError("invalid enrollment tree")
+        if path.is_file():
+            files["data/"+path.relative_to(data).as_posix()] = sha(path)
+    return hashlib.sha256(json.dumps(files,sort_keys=True).encode()).digest()
+
+
+def pack_guard(model,inputs):
+    import numpy as np
+    blob = bytearray(inputs)
+    for bank in (model.refs,model.playback_refs):
+        for category,ref in bank:
+            if (ref.ndim!=2 or not 6<=len(ref)<=512 or ref.shape[1]!=BANDS
+                    or not np.isfinite(ref).all()):
+                raise ValueError("unexpected reference matrix")
+            blob.append(tuple(Guard.VOCAB).index(category))
+            blob.extend(len(ref).to_bytes(2,"big"))
+            blob.extend(ref.astype("<f8").tobytes())
+    return bytes(blob)
+
+
+def guard_bank(tts,path,digest):
+    import numpy as np
+    root = Path(path)
+    if (not root.is_absolute() or root.is_symlink() or not root.is_file()
+            or not 32<root.stat().st_size<=32*1024**2):
+        raise ValueError("missing guard features")
+    with root.open("rb") as src:
+        blob = src.read(32*1024**2+1)
+    if hashlib.sha256(blob).hexdigest()!=digest or blob[:32]!=guard_inputs(tts):
+        raise ValueError("guard inputs or digest changed")
+    offset = 32
+    model = Guard.__new__(Guard)
+    model.refs,model.playback_refs = [],[]
+    for voices,bank in ((("cmn+m3","cmn+f4"),model.refs),(("cmn",),model.playback_refs)):
+        for category,*_ in Guard.plans(True,voices):
+            if offset+3>len(blob) or blob[offset]!=tuple(Guard.VOCAB).index(category):
+                raise ValueError("incomplete guard features")
+            n = int.from_bytes(blob[offset+1:offset+3],"big")
+            offset += 3
+            if not 6<=n<=512 or offset+n*BANDS*8>len(blob):
+                raise ValueError("invalid guard shape")
+            ref = np.frombuffer(blob,dtype="<f8",count=n*BANDS,offset=offset).reshape(n,BANDS)
+            offset += n*BANDS*8
+            if not np.isfinite(ref).all():
+                raise ValueError("invalid guard values")
+            bank.append((category,ref))
+    if offset!=len(blob):
+        raise ValueError("trailing guard data")
+    return model

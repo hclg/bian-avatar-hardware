@@ -48,7 +48,7 @@ class Decoder(Lane):
 
 class Multi(Decoder):
     """One native process per decision. No decoder loads into the WS process."""
-    def __init__(self,cfg,tts,timeout):
+    def __init__(self,cfg,tts,timeout,*,bank=None):
         model,wake = Paraformer.validate(cfg)
         super().__init__("asr",dict(model=str(model),named_brake=cfg.get("named_brake",False)),timeout)
         self.composed = cfg.get("composed_cues",False)
@@ -59,6 +59,8 @@ class Multi(Decoder):
             self.peers[kind] = Decoder(kind,settings,timeout)
             return self.peers[kind]
         speech = {k:tts[k] for k in ("engine","binary","data")}
+        if bank:
+            speech["bank"] = bank
         for key in ("spectral","residual"):
             add(key,**speech)
         add("natural",model=str(model),composed=self.composed)
@@ -96,6 +98,9 @@ def build(kind,cfg):
     """Construct only the selected native engine inside a disposable interpreter."""
     from bian_spot import Guard, ChineseCTC, OpenChinese, NameGate, LocalDecoder
     if kind in ("spectral","residual"):
+        if "bank" in cfg:
+            from bian_spot import guard_bank
+            return guard_bank(cfg,**cfg["bank"])
         return Guard(cfg,enhanced=True,residual=kind=="residual")
     if kind in CTC_FILES:
         return ChineseCTC(kind,cfg["path"])

@@ -317,7 +317,7 @@ class Lane:
             self.started.set()
 
 
-def lanes(asr,tts,timeout):
+def lanes(asr,tts,timeout,*,bank=None):
     """Closed configuration. No fallback, shell, recognizer plug-in or network URL."""
     from bian_spot import PARA,KWS,checked
     cfg = dict(asr)
@@ -325,7 +325,7 @@ def lanes(asr,tts,timeout):
     guard = None
     if cfg.get("engine")=="paraformer-small" and cfg.get("acoustic_v2") is True:
         from bian_multi import Multi
-        primary = Multi(cfg,tts,timeout)
+        primary = Multi(cfg,tts,timeout,bank=bank)
         return primary,primary.peers["spectral"]
     if cfg.get("engine")=="paraformer-small":
         if set(cfg)-{"engine","model","wake_model","stop_guard"}:

@@ -121,6 +121,8 @@ async def evaluate(args):
                       timed_stops=True,fine_frames=True,named_queries=True,named_brake=True,
                       manual_pause=True,ctc_offline=str(args.ctc_offline),ctc_stream=str(args.ctc_stream),
                       open_zh=str(args.open_zh))
+    if args.guard_bank or args.guard_digest:
+        cfg["asr"].update(guard_bank=args.guard_bank,guard_digest=args.guard_digest)
     source = clock.audit.Source(args.vits)
     start = time.monotonic()
     g = clock.audit.bian_gateway.Gateway(cfg)
@@ -178,6 +180,8 @@ async def evaluate(args):
 if __name__=="__main__":
     parser = clock.audit.arguments()
     parser.add_argument("--mode",required=True,choices=("thread","isolated","asr","stream","natural"))
+    parser.add_argument("--guard-bank")
+    parser.add_argument("--guard-digest")
     for option in ("ctc-offline","ctc-stream","open-zh","vits"):
         parser.add_argument("--"+option,type=Path,required=True)
     asyncio.run(evaluate(parser.parse_args()))

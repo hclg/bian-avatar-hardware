@@ -95,6 +95,16 @@ class Providers:
         asr = cfg.get("asr", {})
         self.guard = None
         self.read_only = asr.get("engine") == "paraformer-small"
+        bank = {}
+        if set(asr).intersection(("guard_bank","guard_digest")):
+            if (not self.read_only or asr.get("acoustic_v2") is not True
+                    or not isinstance(asr.get("guard_bank"),str)
+                    or not isinstance(asr.get("guard_digest"),str)
+                    or not re.fullmatch("[a-f0-9]{64}",asr["guard_digest"])
+                    or not Path(asr["guard_bank"]).is_absolute()):
+                raise ValueError("expected pinned local acoustic_v2 guard features")
+            asr = dict(asr)
+            bank = dict(path=asr.pop("guard_bank"),digest=asr.pop("guard_digest"))
         self.timeout = float(cfg.get("timeout", 10))
         if not 0 < self.timeout <= 60:
             raise ValueError("provider timeout must be in (0,60] seconds")
@@ -112,7 +122,7 @@ class Providers:
                     or any(cfg.get(k,{}).get("cloud") for k in ("tts","llm","fallback"))
                     or cfg.get("address","enforce")!="enforce"):
                 raise ValueError("process_isolation requires local speech and enforced addressing")
-            self.recognizer,self.guard = lanes(asr,cfg["tts"],self.timeout)
+            self.recognizer,self.guard = lanes(asr,cfg["tts"],self.timeout,bank=bank)
             self.workers["asr"] = self.recognizer
             if hasattr(self.recognizer,"peers"):
                 self.workers.update(self.recognizer.peers)
@@ -120,7 +130,10 @@ class Providers:
                 self.workers["guard"] = self.guard
         elif self.read_only:
             self.recognizer = Paraformer({k:v for k,v in asr.items() if k!="process_isolation"})
-            if asr.get("stop_guard"):
+            if bank:
+                from bian_spot import guard_bank
+                self.guard = guard_bank(cfg["tts"],**bank)
+            elif asr.get("stop_guard"):
                 self.guard = Guard(cfg["tts"], enhanced=self.recognizer.online is not None)
         else:
             if set(asr).intersection({"stop_guard", "wake_model", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "barge_primary", "isolated_stop", "open_zh",

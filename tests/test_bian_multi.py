@@ -161,3 +161,52 @@ class Simulated(unittest.IsolatedAsyncioTestCase):
         self.g.providers.synthesize.assert_not_called()
         self.assertEqual(self.pool["natural"].discarded,1)
         self.assertEqual(self.pool["wake"].discarded,1)
+
+
+class Enrollment(unittest.TestCase):
+    def test_bank_requires_local_advanced_profile_and_matching_digest(self):
+        for changes in (dict(guard_bank="/absent"),dict(guard_digest="0"*64),
+                        dict(guard_bank="relative",guard_digest="0"*64),
+                        dict(guard_bank="/absent",guard_digest="0"*64)):
+            with self.assertRaisesRegex(ValueError,"pinned local"):
+                Providers(dict(asr=dict(engine="vosk",**changes)))
+
+    def test_complete_reference_features_and_input_binding(self):
+        import tempfile
+        from pathlib import Path
+        from hashlib import sha256
+        from bian_spot import Guard,BANDS,features,pack_guard,guard_inputs,guard_bank
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("optional speech wheels")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            binary = root/"test"
+            data = root/"espeak-ng-data"
+            data.mkdir()
+            binary.write_bytes(b"never executed")
+            (data/"table").write_bytes(b"stable")
+            cfg = dict(binary=str(binary),data=tmp)
+            model = Guard.__new__(Guard)
+            ref = features(np.random.default_rng(99).integers(-3000,3000,3200,dtype=np.int16).tobytes())
+            self.assertEqual(ref.shape[1],BANDS)
+            model.refs = [(key,ref) for key,*_ in Guard.plans(True,("cmn+m3","cmn+f4"))]
+            model.playback_refs = [(key,ref) for key,*_ in Guard.plans(True,("cmn",))]
+            pinned = guard_inputs(cfg)
+            raw = pack_guard(model,pinned)
+            path = root/"voice.bank"
+            path.write_bytes(raw)
+            digest = sha256(raw).hexdigest()
+            output = guard_bank(cfg,path,digest)
+            self.assertEqual(pack_guard(output,pinned),raw)
+            with self.assertRaises(ValueError):
+                guard_bank(cfg,path,"1"*64)
+            for bad in (raw[:-1],raw+b"x",raw[:32]+b"\xff"+raw[33:],raw[:33]+bytes(2)+raw[35:]):
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    guard_bank(cfg,path,sha256(bad).hexdigest())
+            path.write_bytes(raw)
+            (data/"table").write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                guard_bank(cfg,path,digest)

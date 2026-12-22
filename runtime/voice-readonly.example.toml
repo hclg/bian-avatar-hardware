@@ -15,6 +15,9 @@ stop_guard = true
 # process_isolation = true
 # Optional experimental stream and echo checks. Requires both settings above.
 # acoustic_v2 = true
+# Optional pinned local eSpeak feature bank for acoustic_v2. Omit both to enroll on startup.
+# guard_bank = "/opt/bian/experimental/guard.features"
+# guard_digest = "<sha256 from scripts/bian_guard_bank.py>"
 # Optional one-shot check while a manual listen is still open. Requires acoustic_v2.
 # manual_pause = true
 # Optional local greeting and paired fresh status only. Requires acoustic_v2.

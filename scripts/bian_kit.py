@@ -277,7 +277,7 @@ def build(args):
         "global.json",
     ]
     if role == "gateway":
-        files.extend(["runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
+        files.extend(["scripts/bian_guard_bank.py", "runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md", "docs/RECOVERY.md",
                       "docs/recovery-summary.json",
                       "docs/ACOUSTIC.md", "docs/UPLINK.md", "docs/PHASES.md",
