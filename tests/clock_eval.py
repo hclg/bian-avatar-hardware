@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import sys
 import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -57,6 +59,22 @@ class Clock(phase.Observer):
             self.wire_skew = [round((t-start)*1000-n*60,3) for n,t in enumerate(self.sent,1)]
 
 
+def exercise(model, pcm, done):
+    # One ordinary worker, no artificial sleep in the model, no routing, no grants.
+    passes = 0
+    begin = time.thread_time()
+    while not done.is_set():
+        stream = model.stream()
+        stream.feed(pcm)
+        stream.finish()
+        passes += 1
+    return dict(passes=passes,cpu_s=round(time.thread_time()-begin,3))
+
+
+def endurance(cycles):
+    return ["focus"]+["ordinary","quiet","late","ordinary"]*cycles+["focus"]
+
+
 async def run(args):
     for module,expected in ((flow.held,flow.PIN),(phase_cases,phase.HELD)):
         if hashlib.sha256(Path(module.__file__).read_bytes().replace(b"\r\n",b"\n")).hexdigest()!=expected:
@@ -78,18 +96,29 @@ async def run(args):
     pairing = clock_peers.paired if split else audit.status_peer.paired
     async with (TestClient(TestServer(gateway.application("voice"),host="127.0.0.1")) as client,
                 pairing(client,gateway) as hub):
-        for scenario in args.runs:
+        load = source.audio(flow.held.FLOWS[2][0].text,14) if args.cycles else None
+        for scenario in endurance(args.cycles) if args.cycles else args.runs:
             bank = phase_cases if scenario=="held" else flow.held
             results = []
             for sid in bank.VOICES:
                 for i,items in enumerate(bank.FLOWS):
-                    if scenario not in ("full","held") and (sid,i)!=(76,1):
+                    if scenario not in ("full","held") and (sid,i)!=(76,2 if scenario=="quiet" else 1):
                         continue
                     pcm,bounds = flow.waveform(source,sid,items,bank)
                     observer = Clock(bounds,scenario)
                     wire = clock_peers.Split(observer,scenario) if split else None
                     before,cpu = time.monotonic(),time.process_time()
-                    record = await flow.measure(client,gateway,cfg,pcm,bounds,items,sid,i,observer,wire)
+                    if args.cycles and scenario!="focus":
+                        done = threading.Event()
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            worker = pool.submit(exercise,gateway.providers.recognizer,load,done)
+                            try:
+                                record = await flow.measure(client,gateway,cfg,pcm,bounds,items,sid,i,observer,wire)
+                            finally:
+                                done.set()
+                            record["load"] = await asyncio.wrap_future(worker)
+                    else:
+                        record = await flow.measure(client,gateway,cfg,pcm,bounds,items,sid,i,observer,wire)
                     session += 1
                     record.update(scenario=scenario,layout=args.layout,session=session,barge_primary=True,
                                   isolated_stop=args.isolated_stop,
@@ -128,7 +157,10 @@ if __name__=="__main__":
     parser.add_argument("--layout",choices=("shared","split"),required=True)
     parser.add_argument("--runs",nargs="+",choices=("full","held","focus","busy","slow","congest","late","off","shift"),
                         default=["full","held"])
+    parser.add_argument("--cycles",type=int,choices=range(1,11),help="fixed endurance workload")
     args = parser.parse_args()
+    if args.cycles and args.layout!="split":
+        parser.error("endurance requires independent peers")
     if args.layout=="shared" and set(args.runs)&{"congest","late"}:
         parser.error("device faults require split")
     asyncio.run(run(args))

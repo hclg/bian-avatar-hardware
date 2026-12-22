@@ -1,0 +1,15 @@
+{
+  "dataset": "Google FLEURS, Mandarin Chinese (cmn_hans_cn)",
+  "credit": "Alexis Conneau et al., FLEURS: Few-shot Learning Evaluation of Universal Representations of Speech (2022)",
+  "card": "https://huggingface.co/datasets/google/fleurs",
+  "paper": "https://arxiv.org/abs/2205.12446",
+  "license": "https://creativecommons.org/licenses/by/4.0/",
+  "base": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/cmn_hans_cn/",
+  "changes": "Local float to PCM16 and Opus conversion for evaluation only. No recordings or transcripts redistributed.",
+  "files": {
+    "dev.tsv": "6b4efd804b543048feb278db06f3b58b5ea171cdd4ba072e328ad630ca25384b",
+    "test.tsv": "5734461648f816181d7dab5fc79204b18c4b9bc2cd5138225b25c72d18385d21",
+    "audio/dev.tar.gz": "3bc33212d5974eef7feb04bc4792458d6cd7e14ff10a1a24772f3c45ea87a822",
+    "audio/test.tar.gz": "09d19ad18f5d7e91076880807e866cd16abd924c7052b55f71cdae91714fc166"
+  }
+}
