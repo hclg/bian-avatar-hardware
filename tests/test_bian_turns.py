@@ -371,3 +371,18 @@ class PacketTail(unittest.TestCase):
         for value in (True,1,"false"):
             with self.assertRaisesRegex(ValueError,"compact_tail"):
                 rt.Providers(dict(tts=dict(compact_tail=value)))
+
+
+class FrozenInputs(unittest.TestCase):
+    def test_contrast_is_disjoint_from_original_dialogues(self):
+        import multi_eval
+        import turn_audit
+        import flow_cases
+        from addressee_detector import compact
+        multi_eval.assert_source()
+        cases,sid,_ = turn_audit.fresh()
+        self.assertNotIn(sid,flow_cases.VOICES)
+        old = {compact(x.text) for flow in flow_cases.FLOWS for x in flow}
+        contrast = {compact(x.text) for flow in cases.FLOWS for x in flow}
+        self.assertEqual(len(contrast),15)
+        self.assertTrue(old.isdisjoint(contrast))

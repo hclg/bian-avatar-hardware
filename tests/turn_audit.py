@@ -29,13 +29,16 @@ class Turns(clock.Clock):
             first = origin.get()
             now = time.monotonic()
             row = self.routes[first] = dict(entry=now,until=kw['read'].until)
-            monitor = a[6]
-            row["input_ms"] = len(a[0]) // 32
+            monitor = a[6] if len(a)>6 else kw.get("monitor")
+            row["input_ms"] = len(a[0] if a else kw["audio"]) // 32
             try:
                 return await original(*a,**kw)
             finally:
                 row["window_after"] = peer.read_until>time.monotonic()
                 row["incomplete"] = bool(monitor and monitor.incomplete)
+                if monitor and monitor.window:
+                    row["keyword_ms"] = monitor.window.size // 32
+                    row["keyword_cancelled"] = monitor.window.job.cancelled()
 
         def decision(text,**kw):
             result = route(text,**kw)
