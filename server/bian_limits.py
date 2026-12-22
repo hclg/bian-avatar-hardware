@@ -1,6 +1,7 @@
 """Per-installation daily cloud request ceiling. Never store request bodies."""
 import asyncio
 import hashlib
+import os
 import time
 from contextlib import closing
 from datetime import datetime, timezone
@@ -34,11 +35,13 @@ class Deliveries:
         self.lock = asyncio.Lock()
         self.memory = {}
         self.pending = 0
+        self.store = None
 
-    async def admit(self, event):
+    async def admit(self, event, *, bridge=None):
         if not isinstance(event, str) or not 0 < len(event) <= 64:
             raise ValueError("invalid event")
-        key = hashlib.sha256((self.scope + "\0" + event).encode()).hexdigest()
+        scope = self.scope if bridge is None else "bridge:" + bridge + ":" + self.scope
+        key = hashlib.sha256((scope + "\0" + event).encode()).hexdigest()
         if not self.path:
             now = time.monotonic()
             self.memory = {k:t for k,t in self.memory.items() if t > now}
@@ -60,19 +63,43 @@ class Deliveries:
             self.pending -= 1
 
     def reserve(self, key):
+        # This method runs under serialized(), even after caller cancellation.
+        # Never silently replace a store or reconstruct a lost table while live.
         if self.path.is_symlink():
             return "unavailable"
-        with closing(sqlite3.connect(self.path, timeout=.15)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE IF NOT EXISTS delivered(event TEXT PRIMARY KEY, expires REAL NOT NULL)")
-            now = time.time()
-            db.execute("DELETE FROM delivered WHERE expires<=?", (now,))
-            if db.execute("SELECT 1 FROM delivered WHERE event=?", (key,)).fetchone():
-                return "duplicate"
-            if db.execute("SELECT count(*) FROM delivered").fetchone()[0] >= 1024:
+        if self.store is not None:
+            if not self.path.is_file() or not os.path.samestat(self.path.stat(), self.store):
                 return "unavailable"
-            db.execute("INSERT INTO delivered VALUES(?,?)", (key,now+120))
-            return "new"
+        uri = self.path.as_uri() + ("?mode=rw" if self.store is not None else "?mode=rwc")
+        with closing(sqlite3.connect(uri, uri=True, timeout=.15)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if self.store is None:
+                db.execute("CREATE TABLE IF NOT EXISTS delivered(event TEXT PRIMARY KEY, expires REAL NOT NULL)")
+            stamp = self.path.stat()
+            now, tick = time.time(), time.monotonic()
+            db.execute("DELETE FROM delivered WHERE expires<=?", (now,))
+            self.memory = {k:t for k,t in self.memory.items() if t > tick}
+            row = db.execute("SELECT expires FROM delivered WHERE event=?", (key,)).fetchone()
+            if key in self.memory:
+                return "duplicate"
+            if len(self.memory) >= 1024:
+                return "unavailable"
+            if row:
+                if type(row[0]) not in (int, float) or not 0 < row[0]-now <= 120:
+                    return "unavailable"
+                deadline = tick + (row[0]-now)
+            else:
+                if db.execute("SELECT count(*) FROM delivered").fetchone()[0] >= 1024:
+                    return "unavailable"
+                db.execute("INSERT INTO delivered VALUES(?,?)", (key,now+120))
+                if db.execute("SELECT expires FROM delivered WHERE event=?", (key,)).fetchone() != (now+120,):
+                    raise sqlite3.IntegrityError("delivery not stored")
+                deadline = tick + 120
+        self.store = stamp
+        # Retain only hashes for the original lifetime, including on a clock jump
+        # or a row removed from an otherwise readable store.
+        self.memory[key] = deadline
+        return "duplicate" if row else "new"
 
 
 class DailyLimit:

@@ -1161,7 +1161,7 @@ class Voice:
             ):
                 status = "ignored"
                 return
-            reply, status = await self.respond(text, choice, turn, brake)
+            reply, status = await self.respond(text, choice, turn, brake, event=event)
             if self.playing:
                 await self.send("tts", state="stop")
                 self.playing = False
@@ -1207,7 +1207,7 @@ class Voice:
             return "设备声明按键短会话，播报时不收音。请用现场急停。"
         return "按键和播报时的收音能力未确认。请用现场急停。"
 
-    async def respond(self, text, choice, turn, brake=None):
+    async def respond(self, text, choice, turn, brake=None, *, event=None):
         g = self.g
         if choice.address == "ASK":
             return "你指的是哪一个？", "clarify"
@@ -1231,13 +1231,16 @@ class Voice:
         if epoch != self.epoch:
             self.history.clear()
             self.epoch = epoch
+        # The transport envelope and task trace both change after restart.
+        # Preserve only a digest of the stable input ID for Hub-side admission.
+        delivery = {"delivery": hashlib.sha256(event.encode()).hexdigest()} if event else {}
         if bian_agent.matches(cmd):
             if (not epoch or not g.cfg.get("agent") is True or self.block_shared
                     or not NAME.match(text.strip()) or choice.reason != "direct"):
                 return "请明确叫我，并在已配对电脑确认。", "denied"
             key = turn.attempt("tool","local")
             try:
-                result = await g.link.call(g.alias,"agent",epoch=epoch,cmd=cmd,trace=turn.id)
+                result = await g.link.call(g.alias,"agent",epoch=epoch,cmd=cmd,trace=turn.id,**delivery)
                 if result.get("outcome") in ("clarify","denied","cancelled","accepted","replied") and isinstance(result.get("reply"),str):
                     return result["reply"],result["outcome"]
                 return "电脑未确认，请在本机查看任务。","unavailable"
@@ -1249,7 +1252,7 @@ class Voice:
             key = turn.attempt("tool", "local")
             try:
                 result = await g.link.call(
-                    g.alias, "app", epoch=epoch, app=choice.target
+                    g.alias, "app", epoch=epoch, app=choice.target, **delivery
                 )
                 return bian_apps.report(choice.target, result), (
                     "verified"

@@ -22,7 +22,7 @@ UNITS = {
     "tool": ("calls",),
 }
 SOURCES = {"measured", "estimated", "missing", "local"}
-ROUTES = {"primary", "agent", "retry_primary", "fallback", "local", "mirror"}
+ROUTES = {"primary", "agent", "retry_primary", "fallback", "local", "mirror", "desktop"}
 RESULTS = {"verified", "replied", "accepted", "ignored", "cancelled", "denied",
            "unavailable", "failed", "clarify"}
 

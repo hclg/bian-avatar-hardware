@@ -93,6 +93,15 @@ class Hub:
             return {"allow": False}
         if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
             return {}
+        if op in ("agent", "app") and "delivery" in data:
+            event = data["delivery"]
+            bridge = self.control.socket
+            if (not isinstance(event, str) or not re.fullmatch("[0-9a-f]{64}", event)
+                    or await self.delivery.admit(event, bridge=device) != "new"
+                    or not bridge or bridge.closed or self.control.socket is not bridge
+                    or device != session.prefs["paired"] or data["epoch"] != session.epoch
+                    or not time.time() < data["expires"]):
+                return {}
         if op == "agent" and self.agent and isinstance(data.get("cmd"), str) and isinstance(data.get("trace"), str):
             if (not re.fullmatch("[0-9a-f]{32}", data["trace"])
                     or await self.traces.admit(data["trace"]) != "new"):
@@ -100,8 +109,13 @@ class Hub:
             reply, outcome = await self.agent.handle(data["cmd"], data["trace"], device)
             return dict(reply=reply, outcome=outcome)
         if op == "app" and data["app"] in self.allowed:
-            _, result = await asyncio.to_thread(self.launch, data["app"])
-            return result
+            turn = self.meter.turn()
+            status = "failed"
+            try:
+                result, status = await self.open_desktop(data["app"], turn)
+                return result
+            finally:
+                await turn.finish_async(status)
         if not self.share:
             return {}
         if op == "context":
@@ -177,6 +191,19 @@ class Hub:
                     await asyncio.gather(*jobs, return_exceptions=True)
                 await asyncio.sleep(3)
 
+    async def open_desktop(self, app, turn):
+        """Count actual launch attempts separately from gateway transport calls."""
+        key = turn.attempt("tool", "desktop")
+        try:
+            _, result = await asyncio.to_thread(self.launch, app)
+            if result.get("ok") is True:
+                return result, "verified" if result.get("running") is True else "accepted"
+            return result, "failed"
+        except (OSError, RuntimeError):
+            return {"error": "unknown"}, "unavailable"
+        finally:
+            turn.record(key, "local", calls=1)
+
     async def desktop(self, text):
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
             raise ValueError()
@@ -230,16 +257,7 @@ class Hub:
                 if app not in self.allowed:
                     status = "denied"
                     return "请在电脑端授权该应用。"
-                k = turn.attempt("tool", "local")
-                _, result = await asyncio.to_thread(self.launch, app)
-                turn.record(k, "local", calls=1)
-                status = (
-                    "verified"
-                    if result.get("running")
-                    else "accepted"
-                    if result.get("ok")
-                    else "failed"
-                )
+                result, status = await self.open_desktop(app, turn)
                 return bian_apps.report(app, result)
             with s.changed:
                 reply = s._manage(text)
