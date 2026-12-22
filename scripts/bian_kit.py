@@ -246,7 +246,7 @@ def build(args):
         "global.json",
     ]
     if role == "gateway":
-        files.extend(["runtime/requirements-speech.lock", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
+        files.extend(["runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md",
                       "docs/ACOUSTIC.md", "docs/UPLINK.md"])
         files.extend("tests/" + name for name in (

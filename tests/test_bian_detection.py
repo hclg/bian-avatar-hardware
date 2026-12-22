@@ -64,6 +64,18 @@ class Detection(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.compare([],[])
 
+    def test_optional_manifest_needs_operator_approval(self):
+        import json
+        from bian_spot import KWS
+        template = ROOT/"runtime/kws.example.json"
+        items = json.loads(template.read_text("utf8"))
+        self.assertEqual(len(items), 5)
+        self.assertTrue(all(item["approved"] is False for item in items))
+        self.assertEqual({r["file"]:r["sha256"] for r in items if r["file"]!="README.md"}, KWS)
+        self.assertTrue(all(r["name"] == "kws-"+r["file"].lower() for r in items))
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaisesRegex(ValueError,"approved file"):
+            bian_kit.copy_approved(template,Path(tmp))
+
     def test_inventory(self):
         data = (ROOT/"runtime/stop-keys.txt").read_bytes().replace(b"\r\n",b"\n")
         self.assertEqual(hashlib.sha256(data).hexdigest(), DIGEST)
