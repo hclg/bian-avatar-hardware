@@ -169,7 +169,7 @@ async def query(voice, kind, turn, *, accept=None, freshness=None):
 
 
 async def probe(voice, kind, epoch, turn):
-    if kind not in ("paired", "battery", "volume") or not isinstance(epoch, str) or not epoch:
+    if kind not in ("paired", "battery", "volume", "levels") or not isinstance(epoch, str) or not epoch:
         return None
     return await _query(voice, kind, turn, epoch)
 
@@ -218,12 +218,22 @@ async def _query(voice, kind, turn, required_epoch, accept=None, freshness=None)
             if required_epoch:
                 # Conditions need positive evidence of sampling time, beyond an RPC round trip.
                 doc = json.loads(result["content"][0]["text"], object_pairs_hook=_unique)
-                section, key_name = ("battery", "level") if kind == "battery" else ("audio_speaker", "volume")
-                stamps = [d[k] for d in (doc, doc[section])
-                          for k in ("sampled_at", "observed_at", "timestamp") if k in d]
-                if not stamps or len(set(stamps)) != 1:
+                # One synchronous RPC, not two readings stitched across time or devices.
+                values, stamps = {}, set()
+                for sensor, section, key_name in (("battery","battery","level"),
+                                                  ("volume","audio_speaker","volume")):
+                    if kind not in ("levels", sensor):
+                        continue
+                    observed = {d[k] for d in (doc, doc[section])
+                                for k in ("sampled_at", "observed_at", "timestamp") if k in d}
+                    if not observed:
+                        return None
+                    stamps.update(observed)
+                    values[sensor] = state[key_name]
+                if len(stamps) != 1:
                     return None
-                return dict(value=state[key_name], age=time.time()-min(stamps))
+                return dict(value=values if kind == "levels" else values[kind],
+                            age=time.time()-min(stamps))
             return render(kind, state)
     except (TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             RecursionError, OverflowError, OSError, RuntimeError):

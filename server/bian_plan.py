@@ -45,7 +45,12 @@ def validate(plan, allowed, goal=None):
                 or not (tool == "threshold" and condition.LIMIT.fullmatch(arg)
                         or arg in registry(allowed).get(tool, [])) or (tool, arg) in seen):
             raise ValueError()
-        if cond != "always" and (not re.fullmatch("[1-4]:(true|false)", cond)
+        if cond in ("all", "any"):
+            if (i != 2 or len(plan) != 3 or tool != "remembered"
+                    or any(s["tool"] != "threshold" or s["when"] != "always" for s in plan[:2])
+                    or {condition.LIMIT.fullmatch(s["arg"])[1] for s in plan[:2]} != {"volume","battery"}):
+                raise ValueError("invalid compound rule")
+        elif cond != "always" and (not re.fullmatch("[1-4]:(true|false)", cond)
                                   or int(cond[0]) > i):
             raise ValueError()
         if tool == "ensure" and goal is not None:
@@ -63,7 +68,10 @@ def describe(steps):
     parts = []
     for i, step in enumerate(steps, 1):
         cond, arg = step["when"], step["arg"]
-        prefix = "" if cond == "always" else f"若第{cond[0]}步为{'是' if cond.endswith('true') else '否'}则"
+        if cond in ("all", "any"):
+            prefix = "两项同时满足才" if cond == "all" else "两项均已核实且任一满足才"
+        else:
+            prefix = "" if cond == "always" else f"若第{cond[0]}步为{'是' if cond.endswith('true') else '否'}则"
         value = bian_apps.NAMES.get(arg, BUILD.get(arg, arg))
         if step["tool"] == "threshold":
             sensor, op, level = condition.LIMIT.fullmatch(arg).groups()
@@ -157,6 +165,11 @@ def verify_dependencies(goal, steps):
         raise ValueError("wrong dependency")
 
 
+def compare_level(value, op, level):
+    compare = {"<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge}
+    return compare[op](value, int(level))
+
+
 def requires_receipt(steps):
     return any(s["tool"] == "threshold" for s in steps) or (
         any(s["tool"] == "passed" for s in steps) and any(s["when"] != "always" for s in steps))
@@ -224,14 +237,16 @@ class Planner:
         options = None
         response_format = {"type": "json_object"}
         goal = payload.get("goal", "")
-        request_rule = condition.parse(goal)
+        pair = condition.parse_pair(goal)
+        request_rule = pair or condition.parse(goal)
         if not request_rule and re.search(r"电量|电池|音量", goal):
             raise ValueError("ambiguous numeric request")
         typed = bool(self.cfg.get("paired_conditions") and request_rule)
         if request_rule and request_rule[1] and not typed:
             raise ValueError("numeric conditions disabled")
         if typed:
-            instruction, response_format = condition.proposal(numeric=bool(request_rule[1]))
+            instruction, response_format = condition.proposal(
+                numeric=bool(request_rule[1]), pair=pair is not None)
         elif self.cfg.get("constrained"):
             options = goal_registry(self.a.hub.allowed, payload)
             response_format = bounded_format(options)
@@ -303,9 +318,20 @@ class Planner:
         # Explicit local mode only. An invalid model proposal can never switch
         # to this mode automatically or retain a previous approval.
         local = goal.startswith("按规则")
-        predicate = condition.parse(goal[3:]) if local else None
+        body = goal[3:] if local else goal
+        pair = condition.parse_pair(body)
+        predicate = pair or condition.parse(body)
+        if not predicate and re.search("电量|音量|电池", body):
+            if (UNTRUSTED.search(body) or re.search("打开|启动|忘记|更正|删除|前进|后退|转向",body)
+                    or sum(body.count(f) for f in condition.FIELDS) > 1):
+                return "没有执行。条件任务只允许核对一个偏好是否存在。", "denied"
+            return "请明确电量、音量的百分比条件和一个要核对的偏好。两项请用“若”开头，注明“且”或“或者”。", "clarify"
         if local and (not self.rules or not predicate):
-            return "本机规则未开启或条件不明确。请核对单个条件和要检查的字段。", "clarify"
+            return "本机规则未开启或条件不明确。请核对条件和要检查的字段。", "clarify"
+        pairing = condition.paired(self.a.hub)
+        sensor = self.a.hub.sensor_session if pair else None
+        if pair and (not pairing or not sensor):
+            return "未确认当前配对及设备读取能力，未生成计划。", "clarify"
         if (not local and not self.cfg) or not 2 <= len(goal) <= 200 or UNTRUSTED.search(goal):
             return "请开启本机规划并直接说明目标、应用和条件。", "clarify"
         with self.db:
@@ -320,7 +346,10 @@ class Planner:
             if not self.current(ident, "planning"):
                 return "任务已中断。", "cancelled"
             if requires_receipt(steps):
-                self.bound = (ident, json.dumps(steps), condition.paired(self.a.hub))
+                if (pairing != condition.paired(self.a.hub)
+                        or pair and sensor != self.a.hub.sensor_session):
+                    raise ValueError("pairing changed")
+                self.bound = (ident, json.dumps(steps), pairing, sensor)
             with self.db:
                 self.db.execute("INSERT INTO plan_steps VALUES(?,?,?,0,0)",
                                 (ident, json.dumps(steps), "[]"))
@@ -355,13 +384,43 @@ class Planner:
             value = await self.a.hub.probe.check(field)
             if type(value) is not int or not 0 <= value <= 100:
                 return None
-            compare = {"<": operator.lt, ">": operator.gt, "<=": operator.le, ">=": operator.ge}
-            return compare[op](value, int(level))
+            return compare_level(value, op, level)
         try:
             value = await asyncio.wait_for(asyncio.to_thread(self.a.probe, arg), 1)
             return value if type(value) is bool else None
         except (TimeoutError, OSError, RuntimeError):
             return None
+
+    async def evaluate_pair(self, row, steps):
+        """Do not short-circuit an unknown predicate, even for OR. No raw levels on disk."""
+        hub, ident = self.a.hub, row["id"]
+        _, _, pairing, sensor = self.bound
+        if not pairing or row["epoch"] != hub.session.epoch or row["deadline"] <= time.time():
+            return None
+        sample = await hub.probe.check("levels", session=sensor)
+        if not sample:
+            return None
+        levels, valid_until = sample
+        checks = []
+        for step in steps[:2]:
+            field, op, level = condition.LIMIT.fullmatch(step["arg"]).groups()
+            checks.append(compare_level(levels[field], op, level))
+        # No await or other tool between the final checks and the local read.
+        if (not self.current(ident, "running") or pairing != condition.paired(hub)
+                or sensor != hub.sensor_session or row["deadline"] <= time.time()
+                or time.monotonic() >= valid_until):
+            return None
+        result = ["yes" if check else "no" for check in checks]
+        take = all(checks) if steps[-1]["when"] == "all" else any(checks)
+        if take:
+            result.append("yes" if self.a.fact(steps[-1]["arg"]) is not None else "no")
+        else:
+            result.append("skip")
+        with self.db:
+            self.db.execute("UPDATE plan_steps SET evidence=? WHERE id=?", (json.dumps(result), ident))
+            for i, answer in enumerate(result, 1):
+                self.a.record(ident, f"{i}-{answer}")
+        return result
 
     async def execute(self, row, resume=False):
         ident = row["id"]
@@ -372,8 +431,10 @@ class Planner:
             self.a.finish(ident, "denied")
             return "工具权限已变更。", "denied"
         guarded = requires_receipt(steps)
+        pair = steps[-1]["when"] in ("all", "any")
+        sensor = self.a.hub.sensor_session if pair else None
         if (guarded or (self.bound and self.bound[0] == ident)) and (
-                self.bound != (ident, doc["spec"], condition.paired(self.a.hub))
+                self.bound != (ident, doc["spec"], condition.paired(self.a.hub), sensor)
                 or resume or doc["evidence"] != "[]"):
             self.a.finish(ident, "denied")
             return "条件或证据已变更，请重新发起。", "denied"
@@ -388,6 +449,10 @@ class Planner:
             self.a.record(ident, "running")
         try:
             async with asyncio.timeout(14):
+                if pair:
+                    evidence = await self.evaluate_pair(row, steps)
+                    if evidence is None:
+                        raise ValueError("missing joint evidence")
                 for i in range(len(evidence), len(steps)):
                     step = steps[i]
                     tool, arg, cond = step["tool"], step["arg"], step["when"]
@@ -448,6 +513,8 @@ class Planner:
             if self.current(ident, "running"):
                 self.a.finish(ident, "failed" if guarded else "paused")
         if self.current(ident, "cancelled"):
+            if guarded:
+                return "已取消，未继续核对。", "cancelled"
             return "已取消，已提交的启动无法撤回。", "cancelled"
         if guarded:
             return "缺少可核实的当前读数，未执行后续步骤。请重新发起。", "unavailable"

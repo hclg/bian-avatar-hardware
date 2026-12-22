@@ -555,7 +555,8 @@ class Voice:
         await asyncio.gather(self.sync_hub(), tools())
 
     async def sync_hub(self):
-        return await self.g.link.call(self.g.alias, "hello")
+        extra = {"sensor_session": self.session} if self.g.cfg.get("condition_reads") is True else {}
+        return await self.g.link.call(self.g.alias, "hello", **extra)
 
     def uplink_summary(self):
         # Volatile counters for this connection only. An ACK is never a physical observation.
@@ -1234,6 +1235,14 @@ class Voice:
         # The transport envelope and task trace both change after restart.
         # Preserve only a digest of the stable input ID for Hub-side admission.
         delivery = {"delivery": hashlib.sha256(event.encode()).hexdigest()} if event else {}
+        if cmd.startswith("规划") and re.search("电量|音量|电池", cmd):
+            # The addressing normalizer removes punctuation. It must never turn
+            # a malformed or split threshold into a different valid integer.
+            literal = NAME.sub("", text.strip()).lstrip("，, ")
+            literal = re.sub(r"^(?:请|帮我|给我|麻烦你|马上|赶紧)+", "", literal)
+            if not literal.startswith("规划"):
+                return "请直接说明条件。", "clarify"
+            cmd = literal
         if bian_agent.matches(cmd):
             if (not epoch or not g.cfg.get("agent") is True or self.block_shared
                     or not NAME.match(text.strip()) or choice.reason != "direct"):

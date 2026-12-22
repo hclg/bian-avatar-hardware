@@ -143,6 +143,14 @@ def exercise(args, temp):
                         or row["launches"] != 1 or row["reads"] != 3 for row in groups.values())):
                 raise ValueError("incomplete packaged dialogue controls")
             print("PASS: text-only paired dialogue controls and repeated delivery")
+            conditions = subprocess.run([python, "-I", "-B", "tests/compound_offline.py",
+                                         "--opus", args.opus.resolve()], cwd=install, env=env,
+                                        text=True, capture_output=True, check=True, timeout=30)
+            data = json.loads(conditions.stdout)
+            if (data["attempts"] or data["actions"] or data["passed"] != 14
+                    or data["samples"] != 13 or data["reads"] != 5 or len(data["refused"]) != 12):
+                raise ValueError("incomplete compound condition checks")
+            print("PASS: offline paired AND/OR, cancellations and ambiguous inputs")
             snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
                                          events=[[1,"onset",1,1],[2,"stop_request",1,3]]))
             process = subprocess.run([python,"-I","server/bian_phase.py"],cwd=install,env=env,

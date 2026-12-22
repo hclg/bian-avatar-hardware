@@ -53,6 +53,7 @@ class Hub:
 
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
+        self.sensor_session = None
         self.receipts = bian_condition.Receipts(self)
         self.probe = bian_condition.Probe(self)
         self.timing = None
@@ -87,7 +88,11 @@ class Hub:
         self.seen = {k: v for k, v in self.seen.items() if v > now}
         self.seen[key] = data["expires"]
         if op == "hello":
-            return session.bridge(dict(device=device, op=op))
+            result = session.bridge(dict(device=device, op=op))
+            peer = data.get("sensor_session", "")
+            self.sensor_session = (peer if isinstance(peer, str) and re.fullmatch("[a-f0-9]{32}",peer)
+                                   else None)
+            return result
         if op == "permit":
             # Reject late requests from gateways that still speak the old protocol.
             return {"allow": False}
@@ -181,6 +186,7 @@ class Hub:
                         self.timing.loop.close()
                         self.timing = None
                     self.connected = False
+                    self.sensor_session = None
                     self.probe.disconnect()
                     self.control.socket = None
                     self.control.invalidate()

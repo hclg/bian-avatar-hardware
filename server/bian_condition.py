@@ -3,6 +3,7 @@ import asyncio
 import re
 import secrets
 import time
+from typing import NamedTuple
 
 import bian_status
 
@@ -25,13 +26,26 @@ for tens in range(1, 10):
         LEVELS[text] = str(10*tens+ones)
 LEVELS["一百"] = "100"
 
+_TERM = rf"(?:电池电量|电量|音量)(?:{'|'.join(OPS)})(?:百分之)?[0-9{DIGITS}十百]{{1,3}}[%％]?"
+_SENSOR = re.compile(
+    rf"(?P<sensor>电池电量|电量|音量)(?P<op>{'|'.join(OPS)})(?P<prefix>百分之)?"
+    rf"(?P<level>[0-9{DIGITS}十百]{{1,3}})(?P<suffix>[%％])?")
+
+
+def term(span):
+    m = _SENSOR.fullmatch(span)
+    if not m or m["prefix"] and m["suffix"] or m["level"] not in LEVELS:
+        return None
+    subject = "volume" if m["sensor"] == "音量" else "battery"
+    return subject, OPS[m["op"]] + LEVELS[m["level"]]
+
+
 # Require a single literal predicate, an explicit check verb, and one read-only field.
 # No free suffix, implicit boolean inversion, physical units or normalized substitutions.
 WHEN = re.compile(
     r"(?:请)?(?P<leading>检查|核对|查询)?(?:如果|若|当|假如)?"
     r"(?:(?:最近(?:一次)?)?(?P<build>桌面|固件)构建[,，]?(?:如果|若)?(?P<result>未通过|失败|成功|通过)|"
-    rf"(?P<span>(?P<sensor>电池电量|电量|音量)(?P<op>{'|'.join(OPS)})(?P<prefix>百分之)?"
-    rf"(?P<level>[0-9{DIGITS}十百]{{1,3}})(?P<suffix>[%％])?))"
+    rf"(?P<span>{_TERM}))"
     r"(?:(?:时|后)[,，]?(?:则|就|才|再)?|[,，]?(?:则|就|才|再))(?:请)?"
     r"(?P<verb>检查|查|查询|核对)?(?P<question>是否)?(?:已)?(?:保存|记录|保留)?"
     r"(?:了)?(?:我的)?(?P<field>称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
@@ -41,31 +55,66 @@ def parse(goal):
     m = WHEN.fullmatch(goal)
     if not m or not (m["verb"] or m["leading"] and m["question"]):
         return None
-    if m["sensor"]:
-        level = LEVELS.get(m["level"])
-        if level is None or m["prefix"] and m["suffix"]:
-            return None
-        subject = "volume" if m["sensor"] == "音量" else "battery"
-        return subject, OPS[m["op"]]+level, True, m["field"]
+    if m["span"]:
+        parsed = term(m["span"])
+        return (*parsed, True, m["field"]) if parsed else None
     return SUBJECTS[m["build"]], "", m["result"] in ("成功", "通过"), m["field"]
 
 
+class Pair(NamedTuple):
+    first: str
+    second: str
+    join: str
+    field: str
+    literal: str
+
+
+# An explicit conditional prefix distinguishes this from an ambiguous list.
+# Parse each term with the same units, bounds and polarity as a single condition.
+_PAIR = re.compile(
+    r"(?:请)?(?:如果|若|当)(?P<both>同时满足)?"
+    rf"(?P<literal>(?P<first>{_TERM})(?P<join>且|并且|和|或者|或)(?P<second>{_TERM}))"
+    r"[,，]?(?:时(?:则|就)?|则|就|才)(?:请)?(?:检查|查|查询|核对)"
+    r"(?:是否)?(?:已)?(?:保存|记录|保留)?(?:了)?(?:我的)?(?P<field>称呼|颜色|音乐|饮品)(?:偏好)?[。？?]?")
+
+
+def parse_pair(goal):
+    m = _PAIR.fullmatch(goal)
+    if not m or bool(m["both"]) != (m["join"] == "和"):
+        return None
+    a, b = term(m["first"]), term(m["second"])
+    if not a or not b or a[0] == b[0]:
+        return None
+    join = "any" if m["join"] in ("或", "或者") else "all"
+    return Pair(a[0]+a[1], b[0]+b[1], join, m["field"], m["literal"])
+
+
 def steps(condition):
+    if isinstance(condition, Pair):
+        return [dict(tool="threshold", arg=condition.first, when="always"),
+                dict(tool="threshold", arg=condition.second, when="always"),
+                dict(tool="remembered", arg=condition.field, when=condition.join)]
     subject, comparison, polarity, field = condition
     return [dict(tool="threshold" if comparison else "passed", arg=subject+comparison, when="always"),
             dict(tool="remembered", arg=field, when="1:true" if polarity else "1:false")]
 
 
-def proposal(numeric=False):
-    if numeric:
+def proposal(numeric=False, *, pair=False):
+    if numeric or pair:
         schema = dict(type="object", additionalProperties=False, required=["condition", "field"],
-                      properties=dict(condition=dict(type="string", maxLength=24),
+                      properties=dict(condition=dict(type="string", maxLength=64 if pair else 24),
                                       field={"enum":[*FIELDS, "unknown"]}))
         instructions = (
             "逐字摘抄两个片段到JSON，不要计算、执行或修改原文。"
             "condition只抄从电量、电池电量或音量开始到数值及百分号结束的条件，保留否定词。"
             "field只抄后面要核对的一个偏好名。缺失填unknown。"
             '例：若音量大于15%就检查饮品，输出{"condition":"音量大于15%","field":"饮品"}。')
+        if pair:
+            instructions = (
+                "逐字复制两个条件及它们之间的连接词，合成一个连续的原文片段填入condition。"
+                "从首个电池电量、电量或音量开始，到第二个数值及百分号结束，保留否定词、汉字数字、单位和连接词。"
+                "field只摘抄要核对的一个偏好名。不确定填unknown。不得计算或执行。"
+                '例：若电量低于15%且音量超过十就查颜色，输出{"condition":"电量低于15%且音量超过十","field":"颜色"}。')
         return instructions, dict(type="json_object", schema=schema)
 
     # All choices remain available, including refusal. Comparisons stay bound to the original text.
@@ -80,6 +129,11 @@ def proposal(numeric=False):
 
 
 def bind(doc, condition, goal=""):
+    if isinstance(condition, Pair):
+        if (parse_pair(goal) != condition or
+                doc != {"condition": condition.literal, "field": condition.field}):
+            raise ValueError("unverified compound predicate")
+        return steps(condition)
     if condition[1]:
         if (parse(goal) != condition or
                 doc != {"condition": WHEN.fullmatch(goal)["span"], "field": condition[3]}):
@@ -158,14 +212,18 @@ class Receipts:
 async def answer(control, ws, data):
     """Gateway side. No text, operator, action, threshold or arbitrary RPC from the bridge."""
     ident, field = data["id"], data["probe"]
-    if (not control or field not in ("battery", "volume", "paired")
-            or set(data) != {"id", "probe", "device", "epoch", "expires"}
+    fields = {"id", "probe", "device", "epoch", "expires"}
+    if field == "levels":
+        fields.add("session")
+    if (not control or field not in ("battery", "volume", "paired", "levels")
+            or set(data) != fields
             or not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{32}", ident)
             or type(data["expires"]) not in (int, float)
             or not time.time() < data["expires"] <= time.time()+3):
         return {}
     peer = control.voice
-    if (peer.g.cfg.get("condition_reads") is not True or peer.g.link.socket is not ws
+    if (field == "levels" and peer.session != data["session"]
+            or peer.g.cfg.get("condition_reads") is not True or peer.g.link.socket is not ws
             or peer.g.alias != data["device"] or peer.g.active is not peer):
         return {}
     turn = peer.g.meter.turn()
@@ -174,6 +232,8 @@ async def answer(control, ws, data):
         result = await bian_status.probe(peer, field, data["epoch"], turn)
         if result is not None and peer.g.active is peer and time.time() < data["expires"]:
             status = "verified"
+            if field == "levels":
+                result["session"] = peer.session
             return dict(ok=True, device=data["device"], epoch=data["epoch"], probe=field, **result)
         return {}
     finally:
@@ -195,18 +255,23 @@ class Probe:
             if not future.done():
                 future.set_result({})
 
-    async def check(self, source):
+    async def check(self, source, *, session=None):
         binding = paired(self.hub)
         if not binding:
             return None
         device, epoch, ws = binding
+        extra = {}
+        if source == "levels":
+            if not session or session != self.hub.sensor_session:
+                return None
+            extra["session"] = session
         key = secrets.token_hex(16)
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         start = time.monotonic()
         try:
             async with asyncio.timeout(2):
                 await ws.send_json(dict(id=key, probe=source, device=device,
-                                        epoch=epoch, expires=time.time()+2))
+                                        epoch=epoch, expires=time.time()+2, **extra))
                 result = await future
                 if (paired(self.hub) != binding or time.monotonic()-start >= 2
                         or not isinstance(result, dict) or result.get("ok") is not True
@@ -216,11 +281,18 @@ class Probe:
                 fields = {"ok", "device", "probe", "epoch"}
                 if source == "paired":
                     return True if set(result) == fields else None
-                if set(result) != fields | {"value", "age"}:
+                if set(result) != fields | {"value", "age"} | set(extra):
                     return None
-                level, age = result.get("value"), result.get("age")
-                if (type(level) is int and 0 <= level <= 100 and type(age) in (float,int)
-                        and 0 <= age < 2-(time.monotonic()-start)):
+                level, age = result["value"], result["age"]
+                if type(age) not in (float,int) or not 0 <= age < 2-(time.monotonic()-start):
+                    return None
+                if source == "levels":
+                    if (session == self.hub.sensor_session == result["session"]
+                            and isinstance(level, dict) and set(level) == {"battery", "volume"}
+                            and all(type(v) is int and 0 <= v <= 100 for v in level.values())):
+                        return level, start + 2 - age
+                    return None
+                if type(level) is int and 0 <= level <= 100:
                     return level
         except (TimeoutError, RuntimeError, OSError):
             pass
