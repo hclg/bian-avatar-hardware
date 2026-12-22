@@ -219,6 +219,8 @@ async def evaluate(args):
     args.mode = "candidate"
     start = time.monotonic()
     cfg = audit.settings(args)
+    args.enhance = args.enhance or args.weak_stop
+    args.composed = args.composed or args.composed_cues
     if args.enhance:
         cfg["asr"]["weak_stop"] = True
     if args.composed:

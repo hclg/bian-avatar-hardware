@@ -55,6 +55,11 @@ def settings(args):
         if args.mode != "candidate":
             raise ValueError("fine frames require candidate mode")
         cfg["asr"]["fine_frames"] = True
+    for key in ("composed_cues", "weak_stop"):
+        if getattr(args, key, False):
+            if args.mode != "candidate":
+                raise ValueError("read-only settings require candidate mode")
+            cfg["asr"][key] = True
     for key in ("ctc_offline", "ctc_stream", "open_zh"):
         path = getattr(args, key, None)
         if path:
@@ -70,6 +75,8 @@ def ctc_options(parser):
     parser.add_argument("--named-queries", action="store_true")
     parser.add_argument("--named-brake", action="store_true")
     parser.add_argument("--fine-frames", action="store_true")
+    parser.add_argument("--composed-cues", action="store_true")
+    parser.add_argument("--weak-stop", action="store_true")
     parser.add_argument("--open-zh", type=Path)
 
 
