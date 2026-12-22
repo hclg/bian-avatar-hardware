@@ -21,6 +21,23 @@ def main():
         sys.exit(22)
     while line:=src.readline():
         n,lengths = json.loads(line)
+        if not lengths:
+            count = 0
+            while True:
+                header = src.read(4)
+                if not header:
+                    return
+                length = int.from_bytes(header,"big",signed=True)
+                if length<=0:
+                    print(json.dumps([n,"done" if not length else "discard",False,False,""]),flush=True)
+                    break
+                if len(src.read(length))!=length:
+                    return
+                count += 1
+                if mode=="hang":
+                    time.sleep(60)
+                print(n,count+int(mode=="wrong"),flush=True)
+            continue
         if len(src.read(sum(lengths)))!=sum(lengths):
             return
         if mode=="exit":

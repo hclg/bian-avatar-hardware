@@ -66,6 +66,38 @@ class Workers(unittest.IsolatedAsyncioTestCase):
         await w.close()
         self.assertEqual(w.starts,w.reaped)
 
+    async def test_stream_consumes_before_endpoint_and_discards_aborted_state(self):
+        from bian_speech import PendingSpeech
+        w = await self.lane("ok")
+        w.streaming = True
+        first = PendingSpeech(w)
+        first.feed(bytes(1920))
+        await until(lambda:w.state=="busy" and first.frames.empty())
+        self.assertFalse(first.worker.done())
+        first.cancel()
+        await asyncio.gather(first.worker,return_exceptions=True)
+        await until(lambda:w.state=="ready")
+        self.assertEqual((w.discarded,w.starts),(1,1))
+        second = PendingSpeech(w)
+        second.feed(bytes(1920))
+        self.assertEqual(await second.finish(),"done")
+        self.assertEqual(w.requests,2)
+
+    async def test_stream_frame_order_and_timeout_fail_before_final(self):
+        from bian_speech import PendingSpeech
+        for mode in ("wrong","hang"):
+            with self.subTest(mode=mode):
+                w = await self.lane(mode)
+                w.streaming = True
+                stream = PendingSpeech(w)
+                stream.feed(bytes(1920))
+                with self.assertRaises(worker.SpeechUnavailable):
+                    await asyncio.wait_for(asyncio.shield(stream.worker),2)
+                self.assertEqual(w.error,"timeout" if mode=="hang" else "protocol")
+                await until(lambda:w.state=="ready")
+                self.assertEqual((w.reaped,w.starts,w.requests),(1,2,1))
+                await w.close()
+
     async def test_close_while_native_busy_has_no_orphan(self):
         w = await self.lane("hang")
         call = asyncio.create_task(w.infer([bytes(960)]))

@@ -26,6 +26,9 @@ class PendingSpeech:
     async def _decode(self, model):
         from bian_worker import Lane
         if isinstance(model,Lane):
+            if model.streaming:
+                text,self.greeting,self.brake,self.readback = await model.infer(self.frames)
+                return text
             frames = []
             size = 0
             while (pcm := await self.frames.get()) is not None:

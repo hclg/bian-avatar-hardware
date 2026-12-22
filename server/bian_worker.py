@@ -49,6 +49,7 @@ class Lane:
 
     def __init__(self,settings,timeout,*,guard=False):
         self.settings = settings
+        self.streaming = settings.get("engine")=="vosk" and not guard
         self.guard = guard
         self.timeout = min(timeout,2.)
         self.fault = lambda: None
@@ -83,13 +84,14 @@ class Lane:
         if (self.closing or self.state!="ready" or self.proc.returncode is not None):
             self.refused += 1
             raise SpeechUnavailable()
-        if (not 1<=len(frames)<=1500 or any(not f or len(f)%2 for f in frames)
-                or sum(map(len,frames))>480000):
+        live = self.streaming and isinstance(frames,asyncio.Queue)
+        if not live and (not 1<=len(frames)<=1500 or any(not f or len(f)%2 for f in frames)
+                         or sum(map(len,frames))>480000):
             raise ValueError("invalid segment")
         self.requests += 1
         self.state = "busy"
         self.result = asyncio.get_running_loop().create_future()
-        deadline = time.monotonic()+self.timeout
+        deadline = time.monotonic()+self.timeout+(15 if live else 0)
         self.offer.set_result((self.requests,frames,deadline))
         # Cancellation marks this exact future. A later capture never shares it.
         result = await self.result
@@ -98,7 +100,37 @@ class Lane:
             raise SpeechUnavailable()
         return result
 
+    async def _stream(self,number,frames):
+        """Acknowledge consumption, never partial text. Limit one unacknowledged frame."""
+        p = self.proc
+        p.stdin.write(json.dumps([number,[]]).encode()+b"\n")
+        size = count = 0
+        while True:
+            frame = await frames.get()
+            cancel = self.result.cancelled()
+            if frame is not None and not cancel:
+                size += len(frame)
+                count += 1
+                if not frame or len(frame)%2 or size>480000 or count>1500:
+                    raise ValueError("invalid stream")
+            async with asyncio.timeout(self.timeout):
+                end = cancel or frame is None
+                marker = -1 if cancel else 0 if end else len(frame)
+                p.stdin.write(marker.to_bytes(4,"big",signed=True))
+                if not end:
+                    p.stdin.write(frame)
+                await p.stdin.drain()
+                line = await p.stdout.readline()
+                if not line:
+                    raise EOFError
+                if end:
+                    return answer(line,number,False)
+                if line!=f"{number} {count}\n".encode():
+                    raise ValueError("out of order frame")
+
     async def _exchange(self,number,frames):
+        if isinstance(frames,asyncio.Queue):
+            return await self._stream(number,frames)
         p = self.proc
         p.stdin.write(json.dumps([number,list(map(len,frames))]).encode()+b"\n")
         p.stdin.writelines(frames)
@@ -120,6 +152,8 @@ class Lane:
                 if future.cancelled():
                     self.discarded += 1
                     self.state = "draining"
+                    if isinstance(frames,asyncio.Queue) and frames.empty():
+                        frames.put_nowait(None)  # wake idle frame reader to send abort
                     # An already-running call may finish normally. Discard its
                     # exact response or replace the entire pipe, never resend.
                     async with asyncio.timeout(self.drain):
@@ -244,6 +278,29 @@ def lanes(asr,tts,timeout):
     return Lane(cfg,timeout),guard
 
 
+def live_result(src,model,number):
+    stream = model.stream()
+    count = total = 0
+    while True:
+        header = src.read(4)
+        if len(header)!=4:
+            raise EOFError
+        length = int.from_bytes(header,"big",signed=True)
+        if length==-1:
+            return [number,"",False,False,""]
+        if not length:
+            return [number,stream.finish(),False,False,""]
+        total += length
+        count += 1
+        if length<0 or length%2 or total>480000 or count>1500:
+            raise ValueError("bad stream")
+        data = src.read(length)
+        if len(data)!=length:
+            raise EOFError
+        stream.feed(data)
+        print(number,count,flush=True)
+
+
 def child():
     # -I excludes the current directory, PYTHONPATH and user site packages.
     sys.path.insert(0,str(Path(__file__).resolve().parent))
@@ -255,6 +312,9 @@ def child():
     print("ready",flush=True)
     while header:=src.readline(16384):
         number,sizes = json.loads(header)
+        if sizes==[] and not guard and cfg["engine"]=="vosk":
+            print(json.dumps(live_result(src,model,number)),flush=True)
+            continue
         if (len(sizes)>1500 or any(type(n) is not int or n<=0 or n%2 for n in sizes)
                 or not 0<sum(sizes)<=480000):
             raise ValueError("frame size")

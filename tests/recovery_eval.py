@@ -144,7 +144,11 @@ async def evaluate(args):
                 raise RuntimeError("bad restart")
             restored = elapsed(began)
             # One new, explicit recognition, no routing or board.
-            await lane.infer([samples])
+            from bian_speech import PendingSpeech
+            fresh = PendingSpeech(lane)
+            for pos in range(0,len(samples),1920):
+                fresh.feed(samples[pos:pos+1920])
+            await fresh.finish()
             info["recovery"] = dict(detected_ms=detected,ready_ms=restored,probe_ms=elapsed(began),
                                     requests_after=lane.requests-initial)
     info["workers"] = {k:w.report() for k,w in workers.items()}
