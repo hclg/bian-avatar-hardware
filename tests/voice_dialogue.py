@@ -33,6 +33,8 @@ class Dialogue(manual.Manual):
         self.launches = []
 
     async def exercise(self):
+        from status_peer import Device
+        self.readings = Device()
         ws = await self.setup_car()
         codec = Codec(config["libopus"], 60, device=True)
         self.addCleanup(codec.close)
@@ -80,7 +82,8 @@ class Dialogue(manual.Manual):
         before = self.packets
         await send("机器人状态")
         await until(lambda: self.packets > before)
-        self.assertIn("语音连接正常", self.tts[-1]["text"])
+        self.assertTrue(self.readings.correct("机器人状态", self.tts[-1]["text"]))
+        self.assertEqual(self.readings.queries, 1)
         self.assertEqual(self.g.active.read_until, 0)
         # No listen-start or protocol abort. Acoustic silence interrupts speech only.
         prior = len(self.ops)

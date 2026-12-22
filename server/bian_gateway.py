@@ -14,6 +14,7 @@ from bian_manual import BoardControl
 from bian_acoustic import Monitor, Playback
 import bian_agent
 import bian_apps
+import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
@@ -26,8 +27,7 @@ from bian_providers import Providers, Unavailable
 
 def status_question(text):
     """Only a complete read-only question. This never decides who was addressed."""
-    body = NAME.sub("", compact(text))
-    return bool(re.fullmatch(r"(?:请问|请告诉我|请查询)?(?:机器人|系统|硬件)状态(?:怎么样|如何)?[?？]?", body))
+    return bool(bian_status.question(text))
 
 
 class Gateway:
@@ -247,6 +247,7 @@ class Voice:
         self.codec = self.task = self.discovery = None
         self.serial = 0
         self.calls = {}
+        self.status_calls = set()
         self.tools = set()
         self.history = []
         self.epoch = self.speaker = None
@@ -300,6 +301,8 @@ class Voice:
         self.serial += 1
         key = self.serial
         result = self.calls[key] = asyncio.get_running_loop().create_future()
+        if params.get("name") == bian_status.TOOL:
+            self.status_calls.add(key)
         try:
             async with asyncio.timeout(2):
                 await self.send(
@@ -309,6 +312,7 @@ class Voice:
                 return await result
         finally:
             self.calls.pop(key, None)
+            self.status_calls.discard(key)
 
     async def discover(self, mcp):
         async def tools():
@@ -330,6 +334,7 @@ class Voice:
                         if tool.get("name") in {
                             "self.chassis.move",
                             "self.chassis.get_status",
+                            bian_status.TOOL,
                         }:
                             self.tools.add(tool["name"])
                     if not result.get("nextCursor"):
@@ -548,7 +553,13 @@ class Voice:
                 self.control.receive(obj)
             elif kind == "mcp":
                 data = obj["payload"]
-                future = self.calls.get(data.get("id"))
+                if not isinstance(data, dict) or type(data.get("id")) is not int:
+                    continue
+                if data["id"] in self.status_calls and (
+                    obj.get("session_id") != self.session or "error" in data or data.get("jsonrpc") != "2.0"
+                ):
+                    continue
+                future = self.calls.get(data["id"])
                 if (
                     future
                     and not future.done()
@@ -684,8 +695,8 @@ class Voice:
                     status = "replied"
                     return
                 if recognition.readback in ("系统状态", "机器人状态", "硬件状态"):
-                    await self.say(self.voice_status(), turn)
-                    status = "verified"
+                    reply, status = await bian_status.query(self, "overview", turn)
+                    await self.say(reply, turn)
                     return
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
                 status = "cancelled" if choice.intent == "silence" else "ignored"
@@ -698,11 +709,11 @@ class Voice:
             if limited and self.block_shared and choice.intent == "chat":
                 status = "ignored"
                 return
-            if (limited and choice.intent == "chat" and choice.address == "YES"
+            if (choice.intent == "chat" and choice.address == "YES"
                     and choice.reason == "direct" and status_question(text)):
-                await self.say(self.voice_status(), turn)
-                status = "verified"
-                if not follow:
+                reply, status = await bian_status.query(self, bian_status.question(text), turn)
+                await self.say(reply, turn)
+                if limited and not follow and status == "verified":
                     self.read_until = time.monotonic() + 6
                 return
             if limited and choice.intent == "chat" and command(text) not in (
@@ -770,8 +781,8 @@ class Voice:
         cmd = command(text)
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
-        if cmd in ("系统状态", "机器人状态", "硬件状态"):
-            return self.voice_status(), "verified"
+        if status_question(text):
+            return "请先明确叫我，再查询设备状态。", "clarify"
         state = await self.sync_hub()
         epoch = state.get("epoch") if state.get("paired") else None
         if epoch != self.epoch:

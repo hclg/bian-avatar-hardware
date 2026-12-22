@@ -17,6 +17,7 @@ from speech_audio import arguments, configured, describe
 from speech_cases import GROUPS
 from voice_trials import trial, score
 import bian_gateway
+import status_peer
 from addressee_detector import compact, route
 from bian_media import Codec
 
@@ -52,15 +53,15 @@ def ctc_options(parser):
     parser.add_argument("--ctc-stream", type=Path)
 
 
-async def connect(client, gateway, manual=None):
+async def connect(client, gateway, manual=None, telemetry=None):
     headers = {"Device-Id": gateway.device, "Client-Id": gateway.client,
                "Authorization": "Bearer " + gateway.token}
     ws = await client.ws_connect("/xiaozhi/v1/", headers=headers)
-    await ws.send_json(dict(type="hello", version=1, manual=manual, audio_params=dict(
+    await ws.send_json(dict(type="hello", version=1, manual=manual, features=dict(mcp=telemetry is not None), audio_params=dict(
         format="opus", sample_rate=16000, channels=1, frame_duration=60)))
     if (await ws.receive_json())["audio_params"]["sample_rate"] != 24000:
         raise RuntimeError("unexpected output rate")
-    return ws
+    return ws if telemetry is None else status_peer.Endpoint(ws, telemetry)
 
 
 async def observe(ws, gateway, device, phrase, frames):
@@ -109,7 +110,7 @@ async def observe(ws, gateway, device, phrase, frames):
             except TimeoutError:
                 if events and not peer.playing and not peer.scans:
                     break
-                if peer.task is None and not peer.listening and time.monotonic()-start > 1:
+                if (peer.task is None or peer.task.done()) and not peer.listening and time.monotonic()-start > 1:
                     break
                 continue
             if msg.type == WSMsgType.BINARY:
@@ -134,6 +135,7 @@ async def observe(ws, gateway, device, phrase, frames):
             raise RuntimeError("duplicate turn")
         row.update(status=events[0]["status"] if events else "no_segment")
         if events:
+            row["complete_ms"] = events[0]["ms"]
             row["asr_ms"] = sum(a["ms"] for a in events[0]["attempts"].values() if a["stage"] == "asr")
     row["uplink"] = row["decoded"] == len(frames) > 0
     score(row, phrase)
@@ -152,10 +154,10 @@ def report(rows):
     for key in ("exact", "raw_address_ok", "ok", "effective", "miss", "false_stop",
                 "false_reply", "effects", "stops", "expected_stop", "quiet"):
         out[key] = sum(int(r[key]) for r in rows)
-    for key in ("segment", "reply_expected", "missing_reply", "wrong_reply", "uplink", "decoded"):
+    for key in ("historical", "readings", "wrong_read", "queries", "unavailable", "segment", "reply_expected", "missing_reply", "wrong_reply", "uplink", "decoded"):
         if rows and all(key in r for r in rows):
             out[key] = sum(int(r[key]) for r in rows)
-    for key in ("asr_ms", "first_ms", "stop_ms"):
+    for key in ("asr_ms", "first_ms", "stop_ms", "complete_ms"):
         out[key] = distribution(r[key] for r in rows if key in r)
     out["paths"] = dict(Counter(r["path"] for r in rows if r["stops"]))
     return out
@@ -164,9 +166,12 @@ def report(rows):
 async def evaluate(args):
     init = time.monotonic()
     cfg = settings(args)
+    if args.telemetry:
+        status_peer.enable(cfg)
     gateway = bian_gateway.Gateway(cfg)
-    if gateway.providers.budget.limit or cfg.get("bridge") or cfg.get("text_input"):
+    if gateway.providers.budget.limit or bool(cfg.get("bridge")) != args.telemetry or cfg.get("text_input"):
         raise ValueError("expected local-only binary input")
+    continuation = set()
     if args.phase == "regression":
         groups = GROUPS
         source = None
@@ -178,6 +183,14 @@ async def evaluate(args):
         if args.phase == "held":
             from uplink_cases import SPEAKERS, HELD
             ids, phrases = SPEAKERS, HELD
+        if args.phase == "names":
+            from name_cases import VOICES, DIALOGS
+            ids, phrases = VOICES, []
+            for conversation in DIALOGS:
+                for step, item in enumerate(conversation):
+                    if step:
+                        continuation.add(len(phrases))
+                    phrases.append(item)
         groups = {str(sid): phrases for sid in ids}
     result = dict(mode=args.mode, phase=args.phase, ready_s=round(time.monotonic()-init, 2),
                   groups={}, faults={}, ctc=sorted(k for k in cfg.get("asr", {}) if k.startswith("ctc_")), cloud_limit=gateway.providers.budget.limit)
@@ -186,16 +199,19 @@ async def evaluate(args):
     started = time.monotonic()
     cpu = time.process_time()
     synth = 0
-    async with TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client:
+    result["paired"] = args.telemetry
+    async with (TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client,
+                status_peer.paired(client, gateway, args.telemetry)):
         for name, cases in groups.items():
             device = Codec(cfg["libopus"], 60, device=True)
             batch = []
             try:
                 for i, phrase in enumerate(cases):
-                    if name != "original" or i != 1:
+                    if (name != "original" or i != 1) and i not in continuation:
                         if i:
                             await ws.close()
-                        ws = await connect(client, gateway)
+                        ws = await connect(client, gateway, telemetry=i if args.telemetry else None)
+                    queries = ws.device.queries if args.telemetry else 0
                     gateway.active.last_brake_source = None
                     async with asyncio.timeout(25):
                         if source:
@@ -214,6 +230,14 @@ async def evaluate(args):
                         digest.update(bytes.fromhex(audio[k]))
                     if row["effects"] or row["stops"] > 1:
                         raise RuntimeError("unexpected effect or duplicate brake")
+                    row["historical"] = row["ok"]
+                    row["queries"] = ws.device.queries-queries if args.telemetry else 0
+                    row["unavailable"] = row["status"] == "unavailable"
+                    row["wrong_read"] = row["queries"] > 0 and phrase.goal not in ("status", "interrupt")
+                    row["readings"] = (phrase.goal == "status" and row["queries"] == 1
+                                       and ws.device.correct(phrase.text, row.get("reply")) and row["ok"])
+                    if (phrase.goal == "status" and not row["readings"]) or row["wrong_read"]:
+                        row["ok"] = row["effective"] = False
                     row["goal"] = phrase.goal
                     row["segment"] = row["status"] != "no_segment"
                     row["reply_expected"] = phrase.goal in {"greeting", "status", "deny", "interrupt"}
@@ -224,6 +248,8 @@ async def evaluate(args):
                     # Only fixed synthetic IDs and outcome classes leave this process.
                     failed = [k for k in ("exact", "raw_address_ok", "ok", "effective") if not row[k]]
                     failed += [k for k in ("miss", "false_stop", "false_reply") if row[k]]
+                    if row["wrong_read"]:
+                        failed.append("wrong_read")
                     if row.get("uplink") is False:
                         failed.append("uplink")
                     if failed:
@@ -254,7 +280,8 @@ async def evaluate(args):
 if __name__ == "__main__":
     parser = arguments()
     ctc_options(parser)
-    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind", "held"))
+    parser.add_argument("--telemetry", action="store_true", help="pair a temporary synthetic Hub and MCP device")
+    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind", "held", "names"))
     parser.add_argument("--mode", required=True, choices=("vosk", "general", "legacy", "candidate"))
     parser.add_argument("--vits", type=Path)
     options = parser.parse_args()

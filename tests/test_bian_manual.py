@@ -30,7 +30,8 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         sock = await self.server.ws_connect(rt.VOICE, headers=dict(
             rt.ROVER, Authorization="Bearer " + rt.ENV["BIAN_ROVER_TOKEN"]))
         self.addAsyncCleanup(sock.close)
-        await sock.send_json(dict(rt.HELLO, manual="sim-v1"))
+        device = getattr(self, "readings", None)
+        await sock.send_json(dict(rt.HELLO, manual="sim-v1", features=dict(mcp=device is not None)))
         hello = await sock.receive_json(timeout=2)
         self.assertEqual(hello["manual"], "sim-v1")
         session = hello["session_id"]
@@ -64,6 +65,9 @@ class Manual(unittest.IsolatedAsyncioTestCase):
                         self.on_packet(frame.data)
                     continue
                 msg = frame.json()
+                if msg["type"] == "mcp" and device:
+                    await sock.send_json(device.reply(msg))
+                    continue
                 if msg["type"] == "tts":
                     self.tts.append(msg)
                 if msg["type"] != "manual":
