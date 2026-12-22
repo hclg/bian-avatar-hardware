@@ -23,5 +23,12 @@
     "inputs": {
       "quarter": "64a292ccea83b992bba2514da25ae7c60922069f58a26f864fdddff685230752"
     }
+  },
+  "extra": {
+    "raw": "6ae78bb1a1349ab4530bf409225ed09537660615eef93b7480607f7f05ae379d",
+    "inputs": {
+      "dry": "e2154a6e715da2e36e1a7b32c80679d7b838d822848d00753212bc8775675b0a",
+      "stress": "d7c0668e5611b58b546a0595fb349dc38a483131a18614e952a59c1de713ff71"
+    }
   }
 }

@@ -95,3 +95,17 @@ class Factors(unittest.TestCase):
             self.assertEqual(decide(s, composed=True).address, "NO")
         for kw in ("echo", "media", "overlap", "changed"):
             self.assertEqual(decide("阿岸能听见我说话吗", composed=True, **{kw:True}).address, "NO")
+
+    def test_comparison_rejects_changed_inputs_labels_and_missing_rows(self):
+        import factor_compare as pairs
+        lock = pairs.LOCK["old"]
+        rows = [dict(sid=sid, index=i, goal=p.goal, family=p.family, expected_stop=p.goal=="brake",
+                     quiet=p.goal in ("ignore", "silence"), stops=0, miss=p.goal=="brake", false_stop=False,
+                     uplink=True, frames=2, decoded=2, named_hit=False) for sid, i, p in pairs.labels("old")]
+        sample = dict(rows=rows, enhanced=False, fresh=False, raw=lock["raw"], inputs=lock["inputs"]["dry"],
+                      mode="dry")
+        self.assertEqual(len(pairs.check(sample, "old", "dry", False)), 24)
+        for patch in (dict(rows=rows[1:]), dict(inputs=lock["inputs"]["stress"]), dict(composed=True),
+                      dict(rows=rows[::-1]), dict(rows=[dict(rows[0], goal="brake")]+rows[1:])):
+            with self.assertRaises(ValueError):
+                pairs.check(sample | patch, "old", "dry", False)

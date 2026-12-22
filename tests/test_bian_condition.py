@@ -51,6 +51,8 @@ class Plan(unittest.IsolatedAsyncioTestCase):
         state = dict(battery=dict(level=level), sampled_at=time.time())
         if fault == "stale":
             state["sampled_at"] -= 8
+        if fault == "ambiguous_time":
+            state["battery"]["timestamp"] = state["sampled_at"]-.3
         if fault == "no_stamp":
             state.pop("sampled_at")
         if fault == "missing":
@@ -81,7 +83,7 @@ class Plan(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_cancel_conflict_do_not_run_or_resume(self):
         await self.start()
-        for fault in ("no_stamp", "stale", "missing", "conflict", "duplicate", "cancel", "timeout", None):
+        for fault in ("no_stamp", "ambiguous_time", "stale", "missing", "conflict", "duplicate", "cancel", "timeout", None):
             reply, state = await self.sensor(21 if fault else True, fault)
             self.assertEqual(state, "cancelled" if fault == "cancel" else "failed", reply)
             self.assertNotIn("核对记录", await self.hub.desktop("继续任务"))
@@ -183,7 +185,7 @@ class Plan(unittest.IsolatedAsyncioTestCase):
             session=SimpleNamespace(epoch="current", prefs=dict(paired="registered")))
         probe = cond.Probe(hub)
         for invalid in (dict(epoch="old"), dict(device="other"), dict(age=2), dict(age=-1),
-                        dict(value=True), dict(probe="volume"), dict(ok=1), dict(value=112)):
+                        dict(stale=True), dict(value=True), dict(probe="volume"), dict(ok=1), dict(value=112)):
             self.assertIsNone(await probe.check("battery"))
         hub.session.prefs["paired"] = ""
         self.assertIsNone(await probe.check("battery"))

@@ -183,7 +183,7 @@ async def _query(voice, kind, turn, required_epoch):
                 section, key_name = ("battery", "level") if kind == "battery" else ("audio_speaker", "volume")
                 stamps = [d[k] for d in (doc, doc[section])
                           for k in ("sampled_at", "observed_at", "timestamp") if k in d]
-                if not stamps:
+                if not stamps or len(set(stamps)) != 1:
                     return None
                 return dict(value=state[key_name], age=time.time()-min(stamps))
             return render(kind, state)

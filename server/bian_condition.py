@@ -153,7 +153,7 @@ class Probe:
     def receive(self, data):
         future = self.pending.get(data["id"])
         if future and not future.done():
-            future.set_result(data["probe_result"])
+            future.set_result(data["probe_result"] if set(data) == {"id", "probe_result"} else {})
 
     def disconnect(self):
         for future in self.pending.values():
@@ -178,8 +178,11 @@ class Probe:
                         or result.get("device") != device or result.get("epoch") != epoch
                         or result.get("probe") != source):
                     return None
+                fields = {"ok", "device", "probe", "epoch"}
                 if source == "paired":
-                    return True
+                    return True if set(result) == fields else None
+                if set(result) != fields | {"value", "age"}:
+                    return None
                 level, age = result.get("value"), result.get("age")
                 if (type(level) is int and 0 <= level <= 100 and type(age) in (float,int)
                         and 0 <= age < 2-(time.monotonic()-start)):

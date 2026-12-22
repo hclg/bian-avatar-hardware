@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+import composition_cases as extra
 import factor_cases as held
 import short_cases as old
 from acoustic_eval import report
@@ -13,16 +14,18 @@ LOCK = json.loads(Path(__file__).with_name("factor_inputs.json").read_text("utf8
 
 
 def labels(group):
-    bank = held if group == "held" else old
+    bank = {"extra":extra, "held":held}.get(group, old)
     phrases = [p for dialog in bank.DIALOGS for p in dialog]
     return [(sid, i, p) for sid in bank.VOICES for i, p in enumerate(phrases, 1)
             if group != "old" or i in old.DERIVED]
 
 
-def check(data, group, mode, enhanced):
+def check(data, group, mode, enhanced, composed=False):
     sample = LOCK[group]
     truth = labels(group)
-    if (data["enhanced"] is not enhanced or data["fresh"] != (group == "held")
+    if (data["enhanced"] is not enhanced or data["fresh"] != (group in ("held", "extra"))
+            or data.get("extra", False) != (group == "extra")
+            or data.get("composed", False) != composed
             or data["raw"] != sample["raw"] or data["inputs"] != sample["inputs"][mode]
             or data["mode"] != mode or len(data["rows"]) != len(truth)):
         raise ValueError("incomplete or changed synthetic inputs")
@@ -51,7 +54,7 @@ def summarize(rows):
     return totals
 
 
-def paired(group, before, after):
+def paired(group, before, after, composed=False):
     modes = list(LOCK[group]["inputs"])
     def read(path):
         with path.open(encoding="utf8") as f:
@@ -61,7 +64,7 @@ def paired(group, before, after):
         raise ValueError("incomplete factor report")
     for mode, x, y in zip(modes, a, b):
         left = check(x, group, mode, False)
-        right = check(y, group, mode, True)
+        right = check(y, group, mode, True, composed)
         for u, v in zip(left, right):
             # A dropped frame is an outcome to count, never grounds for deleting the case.
             keys = ["rms", "frames"]
@@ -77,8 +80,9 @@ if __name__ == "__main__":
     parser.add_argument("group", choices=LOCK)
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
+    parser.add_argument("--composed", action="store_true")
     args = parser.parse_args()
-    for mode, left, right in paired(args.group, args.before, args.after):
+    for mode, left, right in paired(args.group, args.before, args.after, args.composed):
         for key in (None, "sid", "goal", "family"):
             for label in sorted({row.get(key) for row in left}):
                 def totals(rows):
