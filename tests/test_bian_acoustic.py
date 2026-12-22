@@ -33,6 +33,17 @@ class Acoustic(unittest.TestCase):
         for token in ("tīngxià", "tíng", "tíngchēchǎng", "tāshuōtíngchē", "tíngzhǐbōbào", ""):
             self.assertFalse(decisive(record | dict(text=token), 0, .5))
 
+    def test_reject_mixed_inputs_and_incomplete_denominators(self):
+        from acoustic_pair import compare, REFERENCE
+        total = dict(n=70, expected_stop=18, quiet=27, stops=0, exact=0, raw_address_ok=0, ok=0,
+                     effective=0, miss=18, false_stop=0, false_reply=0, effects=0)
+        row = dict(phase="regression", inputs=REFERENCE["regression"][0], total=total)
+        self.assertTrue(compare(row, row)["reference"])
+        for change in (dict(inputs="other"), dict(phase="blind"), dict(total=total | dict(n=69)),
+                       dict(total=total | dict(stops=1)), dict(total=total | dict(miss=-1))):
+            with self.assertRaises(ValueError):
+                compare(row, row | change)
+
     def test_guard_is_not_a_cloud_or_legacy_setting(self):
         for engine in ("vosk", "other"):
             with self.assertRaisesRegex(ValueError, "read-only"):
