@@ -160,8 +160,12 @@ public static class DesktopClient
     {
         if(hub){
             using var req=Request(HttpMethod.Post,"stream");
-            req.Content=Body(new{message=text});
+            req.Content=Body(new{message=text,event_id=Guid.NewGuid().ToString("N")});
             using var response=await ChatClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
+            if(response.StatusCode==HttpStatusCode.Conflict){
+                markPrivate?.Invoke();
+                return "本次请求已接收过，请在本机核实结果。";
+            }
             response.EnsureSuccessStatusCode();
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true,markPrivate);

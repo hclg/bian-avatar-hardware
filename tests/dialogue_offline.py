@@ -229,7 +229,9 @@ async def trial(root, provider, replay, opus):
                 path = root/(name+".quota")
                 if path.exists():
                     with closing(sqlite3.connect(path)) as db:
-                        reservations += db.execute("select sum(calls) from usage_days").fetchone()[0]
+                        # An event reservation can now exist before any cloud attempt.
+                        if db.execute("select 1 from sqlite_master where type='table' and name='usage_days'").fetchone():
+                            reservations += db.execute("select sum(calls) from usage_days").fetchone()[0]
             results["credits"] = reservations == calls["chat"]
         return dict(passed=sum(map(bool,results.values())), total=len(results),
                     failures=[k for k,v in results.items() if not v], calls=calls, metered=metered,

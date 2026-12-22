@@ -21,6 +21,15 @@ def question(text):
     return ""
 
 
+def detail(text):
+    """A closed clarification vocabulary, not evidence of who is speaking."""
+    body = NAME.sub("", compact(text)).rstrip("?？")
+    if re.fullmatch(r"(?:请问|请查询)?(?:当前|现在)?状态(?:如何|怎么样)?", body):
+        return "clarify"
+    match = re.fullmatch(r"(?:那|那么)?(音量|电池电量|电量)呢", body)
+    return question(match[1]) if match else ""
+
+
 def candidate(text):
     """Classify a complete low-risk suffix. An unrecognized prefix alone means nothing."""
     raw = compact(text)

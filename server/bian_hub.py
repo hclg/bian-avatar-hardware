@@ -15,6 +15,7 @@ from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, record, secret
 from bian_meter import Meter
+from bian_limits import Deliveries
 from bian_phase import HubProbe
 from bian_providers import Providers, Unavailable
 from bian_session import Session, clean
@@ -62,6 +63,7 @@ class Hub:
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
         self.seen = {}
+        self.delivery = Deliveries(config["database"], "desktop:" + config.get("profile", ""))
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
         self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
@@ -285,7 +287,18 @@ class Hub:
             if name == "build":
                 return web.json_response(self.receipts.build(data))
             if name in ("chat", "stream"):
-                reply = await self.desktop(data["message"])
+                message = data["message"]
+                if not isinstance(message,str) or not 0 < len(message.strip()) <= 2000:
+                    raise ValueError()
+                # Stop and revocation must never wait for storage or a previous turn.
+                if "event_id" in data and not (direct_stop(message) or clean(message)=="撤销运动授权"):
+                    epoch = self.session.epoch
+                    admitted = await self.delivery.admit(data["event_id"])
+                    if admitted == "duplicate":
+                        raise web.HTTPConflict()
+                    if admitted != "new" or epoch != self.session.epoch:
+                        raise web.HTTPServiceUnavailable()
+                reply = await self.desktop(message)
                 return web.json_response(dict(ok=True, reply=reply, private=bian_agent.matches(clean(data["message"]))))
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None

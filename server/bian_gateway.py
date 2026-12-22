@@ -24,6 +24,7 @@ from aiohttp import ClientError, WSMsgType, web
 from bian_link import Broker, authenticated, record, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
+from bian_limits import Deliveries
 from bian_speech import PendingSpeech
 from bian_worker import Lane, SpeechUnavailable
 from bian_providers import Providers, Unavailable
@@ -76,7 +77,7 @@ class ReadTurn:
     def available(self):
         return bool(self.prior and time.monotonic() < self.until and self.current())
 
-    async def answer(self, kind, turn, *, inherit=False):
+    async def answer(self, kind, turn, *, inherit=False, open_window=True):
         v = self.voice
 
         def accept(epoch):
@@ -124,7 +125,7 @@ class ReadTurn:
 
         await v.say(reply, turn, bound=ready)
         self.mark("read_complete")
-        if (not inherit and outcome in ("verified", "replied") and self.epoch
+        if (open_window and not inherit and outcome in ("verified", "replied") and self.epoch
                 and self.current() and not v.barge.voice_ms and not v.segment.voice_ms):
             v.read_scope = self.scope, self.epoch
             v.read_until = time.monotonic() + 6
@@ -193,6 +194,8 @@ class Gateway:
         if self.mode not in ("legacy", "shadow", "enforce"):
             raise ValueError("invalid addressing mode")
         self.providers = Providers(config)
+        budget = self.providers.budget
+        self.delivery = Deliveries(budget.path, "gateway:" + self.ident) if budget.limit else None
         self.meter = Meter(config.get("journal"), config.get("prices"))
         self.active = None
         self.seen = {}
@@ -974,11 +977,16 @@ class Voice:
             if recognition:
                 recognition.cancel()
             return
-        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor, read=read))
+        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor, read=read, event=event))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
 
-    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None, *, read):
+    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None, *, read, event=None):
+        # Keep SQLite off the WS reader. Redelivery after a gateway restart
+        # must not spend a second budget slot or replay a pending proposal.
+        if event is not None and text and not direct_stop(text) and self.g.delivery:
+            if await self.g.delivery.admit(event) != "new" or not read.current():
+                return
         turn = self.g.meter.turn()
         status = "failed"
         try:
@@ -1125,14 +1133,20 @@ class Voice:
                 await self.say(self.voice_status(), turn)
                 status = "unavailable"  # A declaration cannot verify a mic, button or brake.
                 return
-            if (choice.intent == "chat" and choice.address == "YES"
-                    and choice.reason == "direct" and status_question(text)):
-                if limited:
-                    status = await read.answer(bian_status.question(text), turn, inherit=follow)
-                else:
-                    reply, status = await bian_status.query(self, bian_status.question(text), turn)
-                    await self.say(reply, turn)
-                return
+            if choice.intent == "chat" and choice.address == "YES":
+                kind = bian_status.question(text)
+                # Clarification never opens a read window. A new short form
+                # requires the full name and direct routing, even within 6 s.
+                detail = bian_status.detail(text) if not limited else ""
+                if detail and choice.reason == "direct" and NAME.match(compact(text)):
+                    if detail == "clarify":
+                        await self.say("想查询音量还是电量？请明确叫我再问。", turn)
+                        status = "clarify"
+                        return
+                    kind = detail
+                if kind and choice.reason == "direct":
+                    status = await read.answer(kind, turn, inherit=follow, open_window=limited)
+                    return
             if limited and choice.intent == "chat" and choice.reason == "direct":
                 if (gate and bian_status.greeting(text)) or command(text) in ("", "在吗", "在吗？", "你好", "你在吗"):
                     status = await read.answer("greeting", turn, inherit=follow)
@@ -1210,7 +1224,7 @@ class Voice:
         cmd = command(text)
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
-        if status_question(text):
+        if status_question(text) or bian_status.detail(text):
             return "请先明确叫我，再查询设备状态。", "clarify"
         state = await self.sync_hub()
         epoch = state.get("epoch") if state.get("paired") else None
@@ -1248,6 +1262,8 @@ class Voice:
                 turn.record(key, "local", calls=1)
         shared = {}
         if epoch and not self.block_shared and g.cfg.get("share_context") is True:
+            if choice.reason != "direct" or not NAME.match(compact(text)):
+                return "请明确叫我，再询问共享对话。", "clarify"
             shared = await g.link.call(g.alias, "context", epoch=epoch)
         if cmd == "我叫什么":
             return shared.get("alias") or "没有可用的共享称呼。", "replied"

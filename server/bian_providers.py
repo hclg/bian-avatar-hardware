@@ -234,13 +234,20 @@ class Providers:
                 ]
             )
         messages.append(dict(role="user", content=text))
+        attempted = None
         for name in ("llm", "fallback"):
             cfg = self.cfg.get(name)
             if not cfg:
                 continue
+            # A transport timeout does not prove that the provider did no work.
+            # A second name for the same model and endpoint is not a fallback.
+            identity = (endpoint(cfg), cfg["model"])
+            if identity == attempted:
+                continue
             cloud = cfg.get("cloud") is True
             if cloud and not await self.budget.admit():
                 continue
+            attempted = identity
             key = turn.attempt("llm", "fallback" if name == "fallback" else "primary")
             emitted = False
             try:

@@ -1,5 +1,7 @@
 """Per-installation daily cloud request ceiling. Never store request bodies."""
 import asyncio
+import hashlib
+import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +24,55 @@ async def serialized(lock, fn, *args):
 
     job.add_done_callback(done)
     return await asyncio.shield(job)
+
+
+class Deliveries:
+    """Reserve a short-lived opaque event once. Never cache text, replies or consent."""
+    def __init__(self, database, scope):
+        self.path = None if str(database) == ":memory:" or not database else Path(database).absolute()
+        self.scope = scope
+        self.lock = asyncio.Lock()
+        self.memory = {}
+        self.pending = 0
+
+    async def admit(self, event):
+        if not isinstance(event, str) or not 0 < len(event) <= 64:
+            raise ValueError("invalid event")
+        key = hashlib.sha256((self.scope + "\0" + event).encode()).hexdigest()
+        if not self.path:
+            now = time.monotonic()
+            self.memory = {k:t for k,t in self.memory.items() if t > now}
+            if key in self.memory:
+                return "duplicate"
+            if len(self.memory) >= 1024:
+                return "unavailable"
+            self.memory[key] = now + 120
+            return "new"
+        if self.pending >= 16:
+            return "unavailable"
+        self.pending += 1
+        try:
+            async with asyncio.timeout(.3):
+                return await serialized(self.lock, self.reserve, key)
+        except (TimeoutError, sqlite3.Error, OSError):
+            return "unavailable"
+        finally:
+            self.pending -= 1
+
+    def reserve(self, key):
+        if self.path.is_symlink():
+            return "unavailable"
+        with closing(sqlite3.connect(self.path, timeout=.15)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS delivered(event TEXT PRIMARY KEY, expires REAL NOT NULL)")
+            now = time.time()
+            db.execute("DELETE FROM delivered WHERE expires<=?", (now,))
+            if db.execute("SELECT 1 FROM delivered WHERE event=?", (key,)).fetchone():
+                return "duplicate"
+            if db.execute("SELECT count(*) FROM delivered").fetchone()[0] >= 1024:
+                return "unavailable"
+            db.execute("INSERT INTO delivered VALUES(?,?)", (key,now+120))
+            return "new"
 
 
 class DailyLimit:
