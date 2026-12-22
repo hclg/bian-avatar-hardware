@@ -195,12 +195,14 @@ class Console:
                     stop=bool(peer and (peer.control.mode or "self.chassis.move" in peer.tools)),
                     uplink=peer.uplink if peer else "disconnected", motion=False)
 
-    def routes(self, app):
+    def routes(self, app, *, api_only=False):
+        app.router.add_post("/companion/api",self.api)
+        if api_only:
+            return
         for name in ("","app.css","app.js"):
             if not (ROOT/(name or "index.html")).is_file():
                 raise ValueError("missing companion UI files")
             app.router.add_get("/companion/"+name,self.asset)
-        app.router.add_post("/companion/api",self.api)
 
     async def asset(self, request):
         if request.host != urlsplit(self.origin).netloc or request.query_string:

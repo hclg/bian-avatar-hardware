@@ -271,6 +271,11 @@ def new_version(path):
 
 
 def build(args):
+    if getattr(args, "preview_only", False) and (
+        args.role != "gateway" or args.target not in ("host","linux") or not args.offline
+        or args.assets or args.nuget or args.full or args.speech_wheels
+    ):
+        raise ValueError("preview requires an offline host/Linux gateway without extra assets")
     if getattr(args,"offline",False) and not args.wheels:
         raise ValueError("offline preparation requires --wheels")
     if args.wheels and (not args.wheels.is_dir() or args.wheels.is_symlink()):
@@ -307,7 +312,7 @@ def _build(args, out):
         "runtime/voice-local.example.toml",
         "runtime/requirements.lock",
         f"runtime/{role}.example.toml",
-        "docs/BIAN_RUNTIME.md", "docs/CLOUD.md",
+        "docs/BIAN_RUNTIME.md", "docs/CLOUD.md", "docs/PREVIEW.md",
         "docs/OPERATIONS.md",
         "global.json",
     ]
@@ -362,6 +367,16 @@ def _build(args, out):
             for name in NUGET:
                 shutil.copyfile(args.nuget / name, out / "nuget" / name)
             check_nuget(out / "nuget")
+    preview = getattr(args, "preview_only", False)
+    if preview:
+        # No existing site, service unit, public reverse proxy, UI, operator
+        # settings or desktop payload belongs in the isolated readiness kit.
+        files = ["server/bian_" + name + ".py" for name in MODULES] + [
+            "server/addressee_detector.py", "runtime/requirements.lock",
+            "scripts/bian_kit.py", "tests/preview_gateway.py", "docs/PREVIEW.md",
+        ]
+        (out / "runtime").mkdir()
+        (out / "runtime/preview-only").write_text("loopback-check-v1\n",encoding="ascii")
     for name in files:
         if (ROOT / name).is_symlink():
             raise ValueError("source link")
@@ -394,6 +409,7 @@ def _build(args, out):
                     k: "see embedded LICENSE and notices" for k in NUGET if (out / "nuget" / k).exists()
                 },
                 files=files,
+                **({"profile":"preview-only"} if preview else {}),
             ),
             ensure_ascii=False,
             sort_keys=True,
@@ -476,6 +492,7 @@ if __name__ == "__main__":
             p.add_argument("--target", choices=TARGETS, required=True)
             for flag in ("assets", "nuget", "wheels", "speech-wheels"):
                 p.add_argument("--" + flag, type=Path)
+            p.add_argument("--preview-only", action="store_true", help="isolated backend check only, no UI or service")
             p.add_argument("--full", action="store_true")
             p.add_argument("--offline", action="store_true", help="require local wheelhouse, never fetch")
         else:

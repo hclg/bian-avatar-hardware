@@ -197,7 +197,7 @@ class Exercise:
 
     async def exercise(self,http,public,direct):
         self.http,self.base=http,public
-        for path in ("/health","/ready","/api/v4/state","/bian/uplink","/companion/grants.db"):
+        for path in ("/app/","/api/rover/status","/health","/ready","/api/v4/state","/bian/uplink","/companion/grants.db"):
             async with http.get(public+path) as r:
                 expect(r.status==404,"private routes")
         async with http.get(direct+"/ready") as r:

@@ -154,6 +154,8 @@ if __name__ == "__main__":
     parser.add_argument("--hub-port", action="store_true")
     args = parser.parse_args()
     try:
+        if (Path(__file__).resolve().parents[1]/"runtime/preview-only").exists():
+            raise ValueError("preview media cannot start a service, use tests/preview_gateway.py")
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
         prepared = check(settings)

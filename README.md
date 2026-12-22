@@ -1,6 +1,6 @@
 # 彼岸 · 赋身实体工程 (Avatar Genesis)
 
-> [云端伴侣与 Windows 协同](docs/CLOUD.md) 支持电脑关机时使用独立的中文网页。需单独授权，设备交互要求机器人已连接。功能默认关闭。
+> [云端伴侣与 Windows 协同](docs/CLOUD.md) 支持电脑关机时使用独立的中文网页。需单独授权，设备交互要求机器人已连接。功能默认关闭。保留现有站点和手控请先看[后端隔离预检](docs/PREVIEW.md)。
 
 > [当前可用范围和验收记录](docs/ACCEPTANCE.md) · [正式板来源与构建](rover/UPSTREAM.md) · [受控任务和本机提醒](docs/LOCAL_TASKS.md) · [传感器与台架](docs/BENCH_GUARDS.md)
 

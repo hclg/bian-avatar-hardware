@@ -393,8 +393,10 @@ class Gateway:
             await asyncio.shield(asyncio.gather(*cleanup, return_exceptions=True))
         return ws
 
-    def application(self, side="both"):
+    def application(self, side="both", *, preview_token=None):
         async def health(request):
+            if preview_token is not None and not authenticated(request,preview_token):
+                raise web.HTTPUnauthorized()
             voice = bool(self.cfg.get("asr") and self.cfg.get("tts"))
             bridge = self.link.socket is not None and not self.link.socket.closed
             ready = (voice or not self.cfg.get("require_voice")) and (
@@ -438,6 +440,13 @@ class Gateway:
         app = web.Application(client_max_size=65536)
         app.router.add_get("/health", health)
         app.router.add_get("/ready", health)
+        if preview_token is not None:
+            # Short-lived offline kit only. No discovery, WS, bridge or pages.
+            if not preview_token or not self.console or self.link.token:
+                raise ValueError("isolated check requires separate credentials and no bridge")
+            self.console.routes(app,api_only=True)
+            app.on_cleanup.append(self.flush_usage)
+            return app
         if side != "ota":
             if self.console:
                 self.console.routes(app)

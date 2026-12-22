@@ -80,6 +80,36 @@ def exercise(args, temp):
             "--wheels",wrong,expected=1)
         if (temp/"spoof/manifest.json").exists():
             raise ValueError("relabeled binary accepted")
+    for target in (("host", "linux") if args.targets else ("host",)):
+        preview = temp/("preview-" + target)
+        wheels = args.wheels if target == "host" else args.targets/"linux"
+        run(*kit, "prepare", preview, "--offline", "--role", "gateway", "--target", target,
+            "--preview-only", "--wheels", wheels.resolve())
+        pin = hashlib.sha256((preview/"manifest.json").read_bytes()).hexdigest()
+        run(*kit, "verify", preview, "--digest", pin)
+        if (not (preview/"runtime/preview-only").is_file() or any((preview/name).exists()
+                for name in ("runtime/ops", "runtime/companion", "bian-app", "data", "assets"))):
+            raise ValueError("preview contains an active configuration or UI")
+        if target == "host":
+            dest = temp/"preview-checked"
+            run(*kit, "install", preview, dest, "--digest", pin)
+            python = dest/".venv"/("Scripts/python.exe" if os.name=="nt" else "bin/python")
+            disabled = subprocess.run([python, "-B", "server/bian_runtime.py", "unused.toml"],
+                                      cwd=dest, env=env, capture_output=True, timeout=5)
+            if disabled.returncode != 2 or b"preview media cannot start" not in disabled.stderr:
+                raise ValueError("preview started a persistent service")
+            command = [python, "-I", "-B", "tests/preview_gateway.py", "--digest", pin,
+                       "--opus", args.opus.resolve()]
+            proof = subprocess.run(command, cwd=dest, env=env, capture_output=True, timeout=18, check=True)
+            if json.loads(proof.stdout) != dict(manifest=pin, profile="preview-only", ready=True,
+                    owner_revoked=True, offline=True, persistent_service=False, ui=False,
+                    motion=False, device=False, bridge=False):
+                raise ValueError("unexpected private preview state")
+            (dest/"server/bian_owner.py").write_bytes(b"")
+            bad = subprocess.run(command, cwd=dest, env=env, capture_output=True, timeout=5)
+            if bad.returncode == 0 or b"installed file" not in bad.stderr:
+                raise ValueError("preview accepted a damaged installation")
+        print("PASS: offline private backend preview", target, pin)
     for role in ("gateway", "hub"):
         media = temp / role
         install = temp / (role + "-installed")
