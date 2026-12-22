@@ -5,6 +5,12 @@ Keeps WSL `xiaozhi-server` (app.py) and Windows `tcp_forwarder.py` alive in the 
 with zero visible console windows, automatic crash recovery, and clean stop via PID/stop flag.
 """
 
+if __name__ == "__main__":
+    import os
+    if os.environ.get("BIAN_LEGACY_OPT_IN") != "1":
+        raise SystemExit("Legacy entry disabled. Use server/bian_runtime.py and docs/OPERATIONS.md")
+
+
 import os
 import subprocess
 import json

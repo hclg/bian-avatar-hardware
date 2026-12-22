@@ -1,0 +1,35 @@
+# 独立运行验收
+
+**判定**　主仓有自有网关、Windows Hub、WPF 和 ESP32-S3 正式板源码。仍须自备工具链、许可完备的模型与语音资产、Opus、证书和各端独立身份。两个主机可以分开，不要求同机部署。下载源码不等于已部署、已完成现场验收或已经接管原车。已有可操控行走的车继续保留原手控版本。新固件是独立台架候选版本，不能直接替换行走车。
+
+| 范围 | 本仓交付和模拟证据 | 仍须验证或开发 |
+|---|---|---|
+| 急停 | 用真实无界面 DesktopClient、Hub 和网关复现旧授权问题。新路径拒绝所有自动运动，先走旧车直达刹车，区分无回应、软件反馈、PWM 关闭与物理静止 | 现场全过程时延、独立断电、制动距离。新板无旧 HTTP 控制台。设备侧可撤销的运动租约和手控迁移未放行 |
+| 软件独立 | 运行模块检查、Python 离线安装、干净 NuGet 目录 WPF 交叉发布、进程间配对与解绑、缺依赖和重放负例 | 自有云 TLS、真实 Windows 登录与 UI、备份切回、真实旧车令牌和协议兼容 |
+| 语音和成本 | 286 条合成寻址对照、真实 Opus 编解码、合成音和模型替身、用量归因与云请求日限额 | 在获准环境导入权重和引擎，测实际中文识别、打断、首音、每小时误唤醒、漏唤醒、有效任务费用。未做真实声学消回声、声纹认证或费用实测 |
+| 固件 | IDF 6.1、指定板和分区、带哈希的组件，默认与模拟引脚编译。临时签名及损坏拒绝、NVS 生成、试启动策略模拟 | 新旧车分开验证，签署、离线灌装、证书、时间同步、屏幕与按键、功放、失联、实际切槽回滚与救援。未附唤醒模型、提示音及商业分发授权 |
+| 任务 | 有限计划、桌面单次确认、应用只读重试、SQLite 更正删除、构建与本机定时提醒、可关闭的 Hindsight 对照 | 真实进程结果、各用户隔离、Hindsight 实例与删除回执、备份生命周期。无开放式规划、通用远控或任意脚本 |
+| 保护 | MPU-6050、常闭触点和 PCNT 可选。主机注入失测和冲突，仿真只做对比 | 安装姿态、机械参数、实际传感器型号与接线、实物闭环、测距驱动选择和安全放行。主动平衡不进固件 |
+
+## 按顺序重验
+
+在不含邻接项目和开发配置的临时目录展开固定提交。先核验自己取得的依赖，清空 PYTHONPATH 和已有服务令牌，使用全新用户缓存和空 NuGet 目录。仅允许测试进程访问回环。Python 3.12、系统 Opus 1.x、本地 C++17 编译器、匹配 global.json 的 .NET SDK、平台 wheels 和本地 NuGet feed 是测试前置。不要在生产机器执行回归。
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -I -m pip install --no-index --no-cache-dir --require-hashes --find-links "$WHEELS" -r runtime/requirements.lock
+export BIAN_TEST_OPUS="$OPUS_LIBRARY"
+.venv/bin/python scripts/check_bian_runtime.py
+.venv/bin/python -W error -m unittest discover -s tests -p 'test_bian*.py'
+.venv/bin/python tests/test_bian_address.py
+.venv/bin/python tests/desktop_stop.py
+.venv/bin/python scripts/bian_build.py desktop --source "$FEED"
+```
+
+再依 [分端安装](OPERATIONS.md) 分别 prepare、verify、install 到两个空目录。将 BIAN_TEST_GATEWAY_PACKAGE 和 BIAN_TEST_HUB_PACKAGE 指向**已安装的可信目录**，重跑 `test_bian_process.py` 的 unittest discover。测试从两份包各自的 Python 运行入口，工作目录为临时空目录，注入一次性身份，连接回环假车，核对发现、配对、语音文本提议、桌面确认、本机记忆、解绑和拒绝移动。用例结束终止全部子进程。该用例不验证真实语音质量。另按 [正式板离线构建](../rover/UPSTREAM.md) 在独立 SDK 环境运行 `scripts/build_rover.py` 及 `tests/rover_release.py`，严禁使用开发镜像切换实车。
+
+## 发布门槛与回退
+
+1. 任一组件、哈希、权限或锁不匹配，停止并保留当前稳定版本。没有权重和平台运行时的最小包不标为完整交付。禁止夹带真实语音、生产配置、私钥和个人数据库。
+2. 在获准的隔离环境实测自有云和另一台 Windows 主机，分别检查反代、证书、登录启动、预算重启、桥接重连和失败回退，避免两个服务争用端口。按 [本机任务](LOCAL_TASKS.md) 验证二次确认和数据删除，按 [台架门槛](BENCH_GUARDS.md) 验证独立停机。
+3. 未获现场许可不切流、不升级。回退优先停机、停新服务、核对旧路由和配套数据库，保持旧自动运动禁用并重新授权。已吊销凭据不能因回滚复活。真实升级、机电验收与运行中的版本应另行留证。

@@ -129,6 +129,8 @@ def build(args):
         "server/addressee_detector.py",
         "scripts/bian_kit.py",
         "scripts/bian_build.py",
+        "scripts/check_bian_runtime.py",
+        "docs/LOCAL_TASKS.md",
         "scripts/local_llm.py",
         "docs/LOCAL_VOICE.md",
         "runtime/voice-local.example.toml",

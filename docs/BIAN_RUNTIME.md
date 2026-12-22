@@ -14,7 +14,9 @@ WPF ─ 独立局域网直连 ─→ 原车 /api/status、/api/move 刹车
 
 - 一套配置仅服务一个家庭、一辆车、一个 Hub。新入口 `server/bian_runtime.py` 以前台进程运行，每端分别启动，不启动 WSL、SSH 隧道、旧守护或另一端。全部监听回环，云端需自行提供受信的 HTTPS/WSS 反向代理，保留路径、Upgrade、设备和认证请求头，设置长连接超时，禁用请求正文与认证头日志。只转发上述三条路径，不发布 8010 或车端控制口。
 - 旧仓的 `server/main.py` 是 Arduino HTTP 原型。`server/receiveAudioHandle.py` 等是外部小智的镜像模块。新入口由本仓协议适配器接入，和镜像共用寻址、计量、应用识别，Hub 复用 `bian_session.Session`、`bian_apps` 及桌面 V4 合同。新入口无需另一个小智目录、WSL 或额外的上游管理平台。发版时保留仓库的 `server/`、`runtime/` 及桌面工程，不把私有配置编入包内。旧音色、唤醒应答、插件和全部管理操作未照搬。
-- 固件仍在[正式仓 912f0215](https://github.com/hclg/xiaozhi-esp32/tree/912f0215f2683ccf0d3e46f56c29f3ed84651d22)。本期不构建或刷写它。核对 [OTA 请求与设置保存](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/ota.cc#L74-L239)、[WS 握手](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/websocket_protocol.cc#L80-L259)、[二进制头](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/protocol.h#L20-L37) 与 [MCP 运动回执](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc#L274-L292)。现场版本须另查。
+- 本仓已引入[正式板源码与构建说明](../rover/UPSTREAM.md)，取自[正式仓 912f0215](https://github.com/hclg/xiaozhi-esp32/tree/912f0215f2683ccf0d3e46f56c29f3ed84651d22)。现车不可直接覆盖。核对 [OTA 请求与设置保存](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/ota.cc#L74-L239)、[WS 握手](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/websocket_protocol.cc#L80-L259)、[二进制头](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/protocols/protocol.h#L20-L37) 与 [MCP 运动回执](https://github.com/hclg/xiaozhi-esp32/blob/912f0215f2683ccf0d3e46f56c29f3ed84651d22/main/boards/bread-compact-wifi-lcd/compact_wifi_board_lcd.cc#L274-L292)。现场版本须另查。
+
+新板使用 [注册表和离线身份流程](../rover/UPSTREAM.md)，发现也校验令牌，默认不发升级报价。新板无旧 HTTP 控制台。旧版直达刹车只适用于已明确配置旧车地址的桌面，不能用于新板。新板使用已认证会话的 MCP 关闭输出和现场硬断电。
 
 ## 2. 准备和验证
 
@@ -51,7 +53,7 @@ mkdir -p data
 | `address` | `enforce` 使用新规则。`shadow` 记录新旧寻址不同，普通对话保留旧选择；`legacy` 不记录比较。后两者都保留明确的拒绝、授权和副作用限制。 |
 | `text_input` | 仅模拟器需要时打开，接受 `listen.state=text` 和可选 `event_id`，默认关闭。音频链路不要求文字输入。 |
 
-**兼容前置**　`GET/POST /xiaozhi/ota/` 只对配置中的设备标识返回 WS 地址、版本和时间，不返回升级包、激活指令或新令牌。正式固件会保存下发配置，现有 WS 凭据应预先核准。缺凭据、旧服务动态签发短时票据、无法匹配设备标识或设备尚未信任网关证书时，不要切流。先在原有受信管理流程确认兼容，不能仅凭可读的设备 ID 发放令牌。没有实现新设备配网、凭据注册或签发。现有固件仍可能使用原来的备用服务，停主服务不等于断网隔离。
+**旧车模式兼容前置**　`GET/POST /xiaozhi/ota/` 只对配置中的设备标识返回 WS 地址、版本和时间，不返回升级包、激活指令或新令牌。正式固件会保存下发配置，现有 WS 凭据应预先核准。缺凭据、旧服务动态签发短时票据、无法匹配设备标识或设备尚未信任网关证书时，不要切流。先在原有受信管理流程确认兼容，不能仅凭可读的设备 ID 发放令牌。没有实现新设备配网、凭据注册或签发。现有固件仍可能使用原来的备用服务，停主服务不等于断网隔离。
 
 **运行入口**　仅在将来明确安排的目标环境使用。先运行模拟车，再安排现场切换。
 

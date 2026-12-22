@@ -1,5 +1,7 @@
 """Check clean payloads and startup failures without a model or daemon."""
 
+import ast
+import shutil
 import json
 import os
 import sys
@@ -12,10 +14,48 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "server")]
 import bian_kit
+import check_bian_runtime
 from bian_runtime import check
 
 
 class Bundle(unittest.TestCase):
+    def test_missing_module_not_satisfied_by_parent_or_user_site(self):
+        with tempfile.TemporaryDirectory() as temp:
+            clean = Path(temp) / "clean"
+            server = clean / "server"
+            server.mkdir(parents=True)
+            for name in [
+                "addressee_detector",
+                *("bian_" + n for n in bian_kit.MODULES),
+            ]:
+                shutil.copyfile(
+                    ROOT / "server" / (name + ".py"), server / (name + ".py")
+                )
+            with patch.object(check_bian_runtime, "ROOT", clean):
+                self.assertEqual(check_bian_runtime.check(), 0)
+                (server / "bian_identity.py").rename(clean.parent / "bian_identity.py")
+                with self.assertRaises(FileNotFoundError):
+                    check_bian_runtime.check()
+
+    def test_legacy_scripts_guard_before_imports(self):
+        # Inspect the guard without importing any old service, utility or launcher.
+        for entry in (
+            "server/main.py",
+            "server/bian_server_daemon.py",
+            "server/bian_server_switch.py",
+            "server/pc_control_agent.py",
+            "bian-app/bian_desktop.py",
+            "bian-app/bian_jarvis_launcher.py",
+            "scripts/ota_upgrade_rover.py",
+        ):
+            tree = ast.parse((ROOT / entry).read_bytes())
+            guard = next(node for node in tree.body if not isinstance(node, ast.Expr))
+            self.assertIsInstance(guard, ast.If)
+            self.assertIn("BIAN_LEGACY_OPT_IN", ast.unparse(guard))
+            self.assertTrue(
+                any(isinstance(node, ast.Raise) for node in ast.walk(guard))
+            )
+
     def test_tamper_and_extra(self):
         with tempfile.TemporaryDirectory() as temp:
             d = Path(temp)

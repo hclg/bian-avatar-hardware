@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """Launcher compiled into Bian_Jarvis_App.exe — auto-starts Bian Hub (:8010) and opens same-origin Jarvis HUD."""
+
+if __name__ == "__main__":
+    import os
+    if os.environ.get("BIAN_LEGACY_OPT_IN") != "1":
+        raise SystemExit("Legacy entry disabled. Use server/bian_runtime.py and docs/OPERATIONS.md")
+
 import os
 import subprocess
 import sys
