@@ -21,7 +21,7 @@ import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
-from bian_link import Broker, authenticated, record, secret
+from bian_link import PAIRING_PROTOCOL, Broker, authenticated, record, secret
 from bian_media import Codec, Segment, frame, unframe
 from bian_meter import Meter
 from bian_limits import Deliveries
@@ -207,7 +207,9 @@ class Gateway:
     def pair_id(self, credential):
         # Different client or rotated credential always requires a new desktop decision.
         # Send neither raw identifiers nor the registry fingerprint over the bridge.
-        return hmac.new(credential.encode("ascii"), ("pair-v2:"+self.ident).encode("ascii"),
+        # A pre-negotiation Hub could also have persisted a 32-character digest.
+        # A protocol upgrade requires consent, unlike a same-version reconnect.
+        return hmac.new(credential.encode("ascii"), (PAIRING_PROTOCOL+":"+self.ident).encode("ascii"),
                         hashlib.sha256).hexdigest()[:32]
 
     def speech_fault(self):

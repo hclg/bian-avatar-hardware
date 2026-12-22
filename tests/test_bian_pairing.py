@@ -1,5 +1,7 @@
 """Credential-free loopback tests for the local pairing UI and its two-step recovery."""
 import asyncio
+import hashlib
+import hmac
 import os
 import secrets
 import time
@@ -11,7 +13,7 @@ from aiohttp import web
 import test_bian_runtime as rt
 import test_bian_lifecycle as life
 import bian_condition
-from bian_identity import enroll
+from bian_identity import active, enroll
 
 
 class Pairing(unittest.IsolatedAsyncioTestCase):
@@ -115,6 +117,22 @@ class Pairing(unittest.IsolatedAsyncioTestCase):
         await self.reject(op="pair",value=stale)
         self.assertFalse(self.hub.session.prefs["paired"])
         self.assertFalse(self.launches or self.sent)
+
+    async def test_unnegotiated_32_digit_binding_also_needs_fresh_consent(self):
+        previous = hmac.new(active(self.db,self.g.ident).encode("ascii"),
+                            ("pair-v2:"+self.g.ident).encode("ascii"), hashlib.sha256).hexdigest()[:32]
+        await self.desktop()
+        self.hub.session.bridge(dict(device=previous,op="hello"))
+        self.hub.session.update(dict(op="pair",value=previous))
+        await self.chat("记住我叫测试乙")
+        await self.rover()
+        state = await self.state()
+        self.assertFalse(state["pairing"]["authorized"])
+        self.assertEqual(state["pairing"]["status"],"candidate")
+        await self.reject(op="pair",value=previous)
+        self.assertNotIn("测试乙",await self.say("我叫什么"))
+        await self.pair()
+        self.assertEqual(await self.say("我叫什么"),"测试乙")
 
     async def test_saved_binding_is_not_authority_while_offline(self):
         await self.setup_pair()
