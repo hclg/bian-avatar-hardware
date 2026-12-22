@@ -2,6 +2,7 @@
 #define BIAN_ROVER_CHASSIS_H
 
 #include <cstdint>
+#include "sensor_port.h"
 #include <mutex>
 #include <string>
 #include <vector>
@@ -41,6 +42,8 @@ struct RoverStatus {
     uint8_t pca_prescale = 0xFF;
     std::string active_action = "idle";
     RoverCalibration cal;
+    bian::Observation sample;
+    unsigned faults = bian::Uncommissioned;
 };
 
 class RoverChassis {
@@ -103,6 +106,8 @@ private:
     bool aht20_online_ = false;
     bool mpu6050_online_ = false;
 
+    bian::SensorPort sensors_;
+    bian::Observation last_sample_{};
     RoverCalibration cal_;
     TaskHandle_t motion_task_ = nullptr;
 

@@ -1245,4 +1245,42 @@ menu "TAIJIPAI_S3_CONFIG"
         启动双声道
 endmenu
 
+menu "Bian V1.5 diagnostics only (no motor enable)"
+    config BIAN_IMU
+        bool "Commissioned MPU-6050 on address 0x68"
+        default n
+    config BIAN_UP_Z
+        int "Upright Z axis (+1 or -1 after fixture check)"
+        range -1 1
+        default 0
+    config BIAN_TILT
+        int "Static tilt trip in degrees (zero = unconfigured)"
+        range 0 89
+        default 0
+    config BIAN_CLIFF
+        int "Cliff normally closed contact, GPIO or -1"
+        range -1 48
+        default -1
+    config BIAN_FRONT
+        int "Front normally closed contact, GPIO or -1"
+        range -1 48
+        default -1
+    config BIAN_LA
+        int "Left encoder A, GPIO or -1"
+        range -1 48
+        default -1
+    config BIAN_LB
+        int "Left encoder B, GPIO or -1"
+        range -1 48
+        default -1
+    config BIAN_RA
+        int "Right encoder A, GPIO or -1"
+        range -1 48
+        default -1
+    config BIAN_RB
+        int "Right encoder B, GPIO or -1"
+        range -1 48
+        default -1
+endmenu
+
 endmenu
