@@ -1,6 +1,8 @@
 """Single-rover Xiaozhi gateway. The reader always stays free for abort and MCP."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import hashlib
 import hmac
 import json
@@ -95,6 +97,20 @@ class Gateway:
         self.meter = Meter(config.get("journal"), config.get("prices"))
         self.active = None
         self.seen = {}
+        self.stop_workers = None
+
+    async def stop_work(self, fn, *args):
+        # A saturated ordinary inference pool must not queue the independent
+        # detector. One pair per gateway, shared across reconnects, lazy startup.
+        if self.stop_workers is None:
+            self.stop_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stop")
+        return await asyncio.get_running_loop().run_in_executor(
+            self.stop_workers, copy_context().run, fn, *args)
+
+    async def close_stop_workers(self, app):
+        if self.stop_workers:
+            self.stop_workers.shutdown(wait=False, cancel_futures=True)
+            self.stop_workers = None
 
     def identify(self, request):
         device = request.headers.get("Device-Id", "").lower()
@@ -222,6 +238,7 @@ class Gateway:
         app.router.add_get("/health", health)
         app.router.add_get("/ready", health)
         if side != "ota":
+            app.on_cleanup.append(self.close_stop_workers)
             app.router.add_get("/xiaozhi/v1/", self.socket)
             if self.link.token:
                 app.router.add_get("/bian/hub", self.link.connect)
@@ -383,16 +400,16 @@ class Voice:
         # A following abort/listen can cancel narration, never the brake itself.
         self.control.invalidate()
         self.read_until = 0
-        job = asyncio.create_task(self.brake())
+        job = asyncio.create_task(self.brake(self.control.clock()))
         self.stops.add(job)
         job.add_done_callback(self.stops.discard)
         return job
 
-    async def brake(self):
+    async def brake(self, requested=None):
         # Never accept a direction from the caller. The V1.5 board has no
         # device-side fencing for already issued commands or delayed packets.
         if self.control.mode:
-            if (await self.control.stop())["ok"]:
+            if (await self.control.stop(requested=requested))["ok"]:
                 self.brake_acks += 1
                 return "新板已受理撤权，未确认物理静止，请现场检查。", "accepted"
             return "新板撤权未确认，请立即现场停机。", "failed"
@@ -544,7 +561,7 @@ class Voice:
 
         capture = self.capture_id
         async def check():
-            cue = await asyncio.to_thread(guard.detect, audio)
+            cue = await self.g.stop_work(guard.detect, audio)
             if capture != self.capture_id or self.g.active is not self or self.ws.closed:
                 return None, None
             brake = (stop or self.emergency)() if cue == "stop" else None
@@ -609,6 +626,12 @@ class Voice:
 
     async def read(self):
         while not self.ws.closed and self.g.active is self:
+            # aiohttp may drain buffered messages without ever yielding. Give
+            # ready stop work a turn, without awaiting a write or its own ACK.
+            if self.stops or self.scans:
+                await asyncio.sleep(0)
+                if self.ws.closed or self.g.active is not self:
+                    return
             msg = await self.ws.receive(timeout=120)
             if not self.valid():
                 return

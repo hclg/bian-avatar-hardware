@@ -46,20 +46,25 @@ class BoardControl:
             if not future.done():
                 future.set_result({})
 
-    async def frame(self, op, action="", fence=0):
+    async def frame(self, op, action="", fence=0, *, requested=None):
         self.seq += 1
         seq = self.seq
         result = self.pending[seq] = asyncio.get_running_loop().create_future()
-        start = self.clock()
+        # Charge scheduler delay to the original receipt budget. A late
+        # stop is still sent once, but never acknowledged as timely.
+        start = self.clock() if requested is None else requested
         phase = "cancelled"
         trace = getattr(self.voice,"trace",None) if op=="stop" else None
         try:
-            async with asyncio.timeout(.25):
+            remaining = .25 - (self.clock() - start)
+            async with asyncio.timeout(remaining if remaining > 0 else .25):
                 if trace:
                     trace.add("stop_send", self.voice.rx_frames)
                 await self.voice.send("manual", op=op, action=action, fence=fence, seq=seq)
                 if trace:
                     trace.add("stop_sent", self.voice.rx_frames)
+                if requested is not None and self.clock() - start >= .25:
+                    return None, (phase := "late")
                 ack = await result
                 # A starved event loop may schedule an already-ready future before its timer.
                 if self.clock() - start >= .25:
@@ -89,11 +94,11 @@ class BoardControl:
             self.events.append(dict(op=op, seq=seq, phase=phase, elapsed_ms=elapsed))
         return None, phase
 
-    async def stop(self):
+    async def stop(self, *, requested=None):
         self.invalidate()
         self.stopping += 1
         try:
-            ack, phase = await self.frame("stop") if self.mode else (None, "unavailable")
+            ack, phase = await self.frame("stop", requested=requested) if self.mode else (None, "unavailable")
             return dict(ok=True, revoked=True) if ack else failed(phase, True)
         finally:
             self.stopping -= 1

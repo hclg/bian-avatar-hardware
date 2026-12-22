@@ -318,7 +318,7 @@ class Monitor:
                 self.mark("finish")
                 break
             try:
-                match = await asyncio.to_thread(self.partial, frame)
+                match = await self.voice.g.stop_work(self.partial, frame)
             except (OSError, RuntimeError, ValueError, TypeError):
                 self.decided = True
                 continue
@@ -356,13 +356,14 @@ class Monitor:
                     finally:
                         self.mark("natural_done" if name=="natural" else "guard_done")
                 self.mark("guard_submit")
-                return name, await asyncio.to_thread(work)
+                run = self.voice.g.stop_work if name=="natural" else asyncio.to_thread
+                return name, await run(work)
             except (OSError, RuntimeError, ValueError, TypeError):
                 return name, None
         robust = False
         if self.playback:
             try:
-                pcm, self.echo = await asyncio.to_thread(self.voice.reference.residual, pcm)
+                pcm, self.echo = await self.voice.g.stop_work(self.voice.reference.residual, pcm)
                 robust = self.echo == "echo_mixed"
                 self.mark(self.echo)
             except (ValueError, ArithmeticError, RuntimeError):
