@@ -36,7 +36,7 @@ async def trial(root, provider, held, numbers=False):
         cases, refuse = CONDITIONS, REFUSE
     local = provider is None
     prefix = "规划按规则" if local else "规划"
-    alias = secrets.token_hex(6)
+    alias = secrets.token_hex(16)
     os.environ["BIAN_LINK_TOKEN"] = secrets.token_hex(32)
     seen, requests, effects = [], [], []
     peer = secrets.token_hex(16)
@@ -49,7 +49,7 @@ async def trial(root, provider, held, numbers=False):
             raise web.HTTPUnauthorized()
         ws = web.WebSocketResponse()
         await ws.prepare(request)
-        await ws.send_json(dict(id=secrets.token_hex(16), op="hello", device=alias, sensor_session=peer, expires=time.time()+2))
+        await ws.send_json(dict(id=secrets.token_hex(16), op="hello", device=alias, peer_session=peer, sensor_session=peer, expires=time.time()+2))
         if (await ws.receive_json())["result"].get("paired") is not False:
             raise RuntimeError("unexpected test pairing")
         handshake.set()

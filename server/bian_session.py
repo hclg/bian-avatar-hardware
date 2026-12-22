@@ -218,10 +218,16 @@ class Session:
             self._add("task", "", reply)
             return {"ok": True, "notice": reply, "id": row["id"]}
 
+    def voice_offline(self):
+        with self.changed:
+            self.pending = None
+            self.last_voice = 0
+            self._signal()
+
     def bridge(self, data):
         with self.changed:
             device = data["device"]
-            if not re.fullmatch("[a-f0-9]{12}", device):
+            if not re.fullmatch(r"(?:[a-f0-9]{12}|[a-f0-9]{32})", device):
                 raise ValueError()
             if self.prefs["paired"] != device:
                 if self.pending != device:

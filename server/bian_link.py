@@ -64,6 +64,11 @@ class Broker:
         async def probe(control, data):
             try:
                 reply = await bian_condition.answer(control, ws, data)
+                # Reading a sensor or a slow authorization check can span a
+                # replacement, disconnect or revocation. Recheck at emission.
+                if reply and (not control or self.control is not control or self.socket is not ws
+                              or control.voice.ws.closed or not control.voice.valid()):
+                    reply = {}
                 await ws.send_json(dict(id=data["id"], probe_result=reply))
             except (TypeError, KeyError, ValueError, OSError, RuntimeError):
                 await ws.close()
@@ -79,6 +84,12 @@ class Broker:
 
         try:
             await ws.prepare(request)
+            # The device may have finished discovery before the Hub started. Read
+            # replies immediately, including stop ACKs, while announcing the peer.
+            if self.control:
+                notice = asyncio.create_task(self.control.voice.sync_hub())
+                jobs.add(notice)
+                notice.add_done_callback(jobs.discard)
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     break

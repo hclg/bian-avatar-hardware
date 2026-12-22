@@ -1,5 +1,6 @@
 """Spawn-only loopback peers. No user inputs, filesystem output or physical controls."""
 import asyncio
+import secrets
 from contextlib import asynccontextmanager
 from multiprocessing import get_context
 import os
@@ -92,7 +93,7 @@ async def paired(client, gateway):
     try:
         if not await hub.receive():
             raise ValueError("missing local bridge")
-        await gateway.link.call(gateway.alias,"hello")
+        await gateway.link.call(gateway.alias,"hello",peer_session=secrets.token_hex(16))
         hub.pipe.send("pair")
         if not await hub.receive():
             raise ValueError("pairing failed")

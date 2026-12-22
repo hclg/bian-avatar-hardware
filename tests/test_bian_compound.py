@@ -110,7 +110,13 @@ class Compound(unittest.IsolatedAsyncioTestCase):
         loop = await self.start()
         for sample in ((dict(battery=90,volume=42),time.monotonic()), None):
             key = await self.offer()
-            with patch.object(loop.hub.probe,"check",return_value=sample):
+            check = loop.hub.probe.check
+            async def read(source, *, session):
+                if source == "live":
+                    return await check(source, session=session)
+                self.assertEqual(source, "levels")
+                return sample
+            with patch.object(loop.hub.probe,"check",side_effect=read):
                 self.assertIn("未执行",await loop.desktop(key))
             self.assertEqual(loop.agent.recent()["state"],"failed")
         loop.read.assert_not_called()
@@ -138,7 +144,11 @@ class Compound(unittest.IsolatedAsyncioTestCase):
     async def test_incomplete_or_mismatched_envelope_does_not_admit_or(self):
         loop = await self.start()
         levels = dict(battery=99,volume=5)
+        send = loop.hub.control.socket.send_json
         async def respond(request):
+            if request["probe"] == "live":
+                return await send(request)
+            self.assertEqual(request["probe"], "levels")
             result = dict(ok=True,device=request["device"],epoch=request["epoch"],probe="levels",
                           session=request["session"],age=0,value=levels)
             result.update(fault)

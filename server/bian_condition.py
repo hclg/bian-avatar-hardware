@@ -182,7 +182,8 @@ def bind(doc, condition, goal=""):
 
 def paired(hub):
     session, socket = hub.session, hub.control.socket
-    if not hub.connected or not session.prefs["paired"] or socket is None or socket.closed:
+    if (not hub.connected or not session.prefs["paired"] or socket is None or socket.closed
+            or not hub.peer or hub.peer[0] != session.prefs["paired"]):
         return None
     return session.prefs["paired"], session.epoch, socket
 
@@ -248,7 +249,7 @@ async def answer(control, ws, data):
     """Gateway side. No text, operator, action, threshold or arbitrary RPC from the bridge."""
     ident, field = data["id"], data["probe"]
     fields = {"id", "probe", "device", "epoch", "expires", "session"}
-    if (not control or field not in ("battery", "volume", "paired", "levels")
+    if (not control or field not in ("battery", "volume", "paired", "levels", "live")
             or set(data) != fields
             or not isinstance(ident, str) or not re.fullmatch("[a-f0-9]{32}", ident)
             or type(data["expires"]) not in (int, float)
@@ -256,8 +257,16 @@ async def answer(control, ws, data):
         return {}
     peer = control.voice
     if (peer.session != data["session"]
-            or peer.g.cfg.get("condition_reads") is not True or peer.g.link.socket is not ws
+            or peer.g.link.socket is not ws
             or peer.g.alias != data["device"] or peer.g.active is not peer):
+        return {}
+    if field == "live":
+        # No sensor permission, outbound device RPC, model or state-changing operation.
+        if peer.g.cfg.get("agent") is not True or peer.ws.closed or not peer.valid():
+            return {}
+        return dict(ok=True, device=peer.g.alias, session=peer.session,
+                    epoch=data["epoch"], probe=field)
+    if peer.g.cfg.get("condition_reads") is not True:
         return {}
     turn = peer.g.meter.turn()
     status = "unavailable"
@@ -292,7 +301,9 @@ class Probe:
         if not binding:
             return None
         device, epoch, ws = binding
-        if not session or session != self.hub.sensor_session:
+        def current():
+            return self.hub.agent_session if source == "live" else self.hub.sensor_session
+        if not session or session != current():
             return None
         key = secrets.token_hex(16)
         future = self.pending[key] = asyncio.get_running_loop().create_future()
@@ -306,10 +317,10 @@ class Probe:
                         or not isinstance(result, dict) or result.get("ok") is not True
                         or result.get("device") != device or result.get("epoch") != epoch
                         or result.get("probe") != source
-                        or not session == self.hub.sensor_session == result.get("session")):
+                        or not session == current() == result.get("session")):
                     return None
                 fields = {"ok", "device", "probe", "epoch", "session"}
-                if source == "paired":
+                if source in ("paired", "live"):
                     return True if set(result) == fields else None
                 if set(result) != fields | {"value", "age"}:
                     return None

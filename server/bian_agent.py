@@ -243,14 +243,6 @@ class Agent:
                     (self.scope, grant),
                 )
 
-    def disconnect_mirror(self):
-        self.revoke_mirror()
-        with self.db:
-            self.db.execute(
-                "UPDATE plans SET state='expired',code='',value='' "
-                "WHERE who=? AND source!='pc' AND tool='memory' AND state='pending'", (self.scope,)
-            )
-
     def expire(self, all_pending=False, voice_only=False):
         sql = "UPDATE plans SET state='expired',code='',value='' WHERE who=? AND state='pending'"
         if all_pending:
@@ -590,7 +582,7 @@ class Agent:
         approval = CONFIRM.fullmatch(cmd)
         if approval or cmd.startswith("确认任务"):
             if not pc or not approval or not row or row["state"] != "pending":
-                return "需要有效的本机待确认任务。", "denied"
+                return "需要有效的本机待确认任务，请重新发起。", "denied"
             if (
                 row["code"] != approval[1]
                 or row["epoch"] != session.epoch
@@ -604,6 +596,21 @@ class Agent:
             ):
                 self.finish(row["id"], "expired")
                 return "确认无效，请重新发起。", "denied"
+            if row["source"] != "pc":
+                # The Hub bridge may still be up while the rover credential is
+                # already revoked. Recheck before committing the approved effect.
+                sid = self.hub.agent_session
+                live = await self.hub.probe.check("live", session=sid)
+                current = self.recent()
+                if (live is not True or not sid or self.hub.peer != (row["source"], sid)
+                        or row["source"] != session.prefs["paired"] or session.epoch != row["epoch"]
+                        or row["deadline"] <= time.time() or not current
+                        or current["id"] != row["id"] or current["state"] != "pending"
+                        or current["code"] != approval[1]):
+                    if current and current["id"] == row["id"] and current["state"] == "pending":
+                        self.finish(row["id"], "expired")
+                        self.revoke_mirror()
+                    return "确认无效，请重新发起。", "denied"
             return await self.execute(row)
         if cmd in COMMANDS or READ.fullmatch(cmd):
             if not pc:

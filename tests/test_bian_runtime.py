@@ -577,6 +577,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
             id=uuid.uuid4().hex,
             device=self.g.alias,
             epoch=self.hub.session.epoch,
+            peer_session=self.g.active.session,
             op="app",
             app="qqmusic",
             expires=time.time() + 3,

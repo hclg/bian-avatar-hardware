@@ -50,7 +50,7 @@ async def exercise():
                 async with asyncio.timeout(5):
                     while not hub.connected or not gateway.link.socket:
                         await asyncio.sleep(.005)
-                    if not await gateway.link.call(gateway.alias,"hello"):
+                    if not await gateway.link.call(gateway.alias,"hello",peer_session=sink.session):
                         raise RuntimeError("loopback handshake failed")
                     gateway.link.control = sink.control
                     for drop in (False, True):

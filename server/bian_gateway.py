@@ -152,9 +152,11 @@ class Gateway:
         ):
             raise ValueError("empty rover identity")
         self.ident = identity.key(self.device, self.client)
-        if self.registry and not identity.active(self.registry, self.ident):
+        credential = (identity.active(self.registry, self.ident) if self.registry
+                      else identity.digest(self.token))
+        if not credential:
             raise ValueError("register the device before startup")
-        self.alias = hashlib.sha256(self.device.encode()).hexdigest()[:12]
+        self.alias = self.pair_id(credential)
         self.link = Broker(
             secret("BIAN_LINK_TOKEN") if config.get("bridge") is True else None
         )
@@ -201,6 +203,12 @@ class Gateway:
         self.seen = {}
         self.stop_workers = None
         self.stop_slots = asyncio.BoundedSemaphore(2)
+
+    def pair_id(self, credential):
+        # Different client or rotated credential always requires a new desktop decision.
+        # Send neither raw identifiers nor the registry fingerprint over the bridge.
+        return hmac.new(credential.encode("ascii"), ("pair-v2:"+self.ident).encode("ascii"),
+                        hashlib.sha256).hexdigest()[:32]
 
     def speech_fault(self):
         voice = self.active
@@ -346,6 +354,9 @@ class Gateway:
         watcher = asyncio.create_task(watch()) if self.registry else None
         try:
             await peer.hello(await ws.receive_json(timeout=6))
+            if not peer.valid():
+                raise ConnectionError("registration expired")
+            self.alias = self.pair_id(proof if self.registry else identity.digest(self.token))
             previous, self.active = self.active, peer
             self.link.control = peer.control
             if previous:
@@ -361,13 +372,21 @@ class Gateway:
         finally:
             if peer.trace:
                 peer.trace.loop.close()
-            if watcher:
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
-            if self.active is peer:
+            # Handler cancellation can interrupt the very first await on a client close.
+            # Detach synchronously. Never clear a replacement peer from the old handler.
+            detached = self.active is peer
+            if detached:
                 self.active = self.link.control = None
             peer.control.invalidate()
-            await peer.close()
+            peer.cancel()
+            if watcher:
+                watcher.cancel()
+            cleanup = [peer.close()]
+            if watcher:
+                cleanup.append(watcher)
+            if detached and self.link.socket is not None:
+                cleanup.append(self.link.call(self.alias, "offline", peer_session=peer.session))
+            await asyncio.shield(asyncio.gather(*cleanup, return_exceptions=True))
         return ws
 
     def application(self, side="both"):
@@ -378,7 +397,11 @@ class Gateway:
                 not self.link.token or bridge
             )
             workers = self.providers.workers
-            if (self.registry and not identity.active(self.registry, self.ident)
+            credential = identity.active(self.registry, self.ident) if self.registry else None
+            peer = self.active
+            if peer and (peer.ws.closed or self.registry and peer.proof != credential):
+                peer = None
+            if (self.registry and not credential
                     or any(not w.available for w in workers.values())):
                 ready = False
             return web.json_response(
@@ -388,10 +411,10 @@ class Gateway:
                     voice_configured=voice,
                     speech_workers={name:w.report() for name,w in workers.items()},
                     journal_ok=not self.meter.errors,
-                    uplink=self.active.uplink if self.active else "disconnected",
+                    uplink=peer.uplink if peer else "disconnected",
                     voice_stop_protection=False,
                     bridge=bridge,
-                    device=self.active is not None,
+                    device=peer is not None,
                     motion=False,
                 ),
                 status=503 if request.path == "/ready" and not ready else 200,
@@ -401,7 +424,7 @@ class Gateway:
             if not self.link.token or not authenticated(request, self.link.token):
                 raise web.HTTPUnauthorized()
             peer = self.active
-            if not peer or not peer.valid():
+            if not peer or peer.ws.closed or not peer.valid():
                 raise web.HTTPServiceUnavailable()
             return web.json_response(peer.uplink_summary(), headers={"Cache-Control": "no-store"})
 
@@ -555,7 +578,11 @@ class Voice:
         await asyncio.gather(self.sync_hub(), tools())
 
     async def sync_hub(self):
-        extra = {"sensor_session": self.session} if self.g.cfg.get("condition_reads") is True else {}
+        if self.g.active is not self or self.ws.closed or not self.valid():
+            return {}
+        extra = {"peer_session": self.session}
+        if self.g.cfg.get("condition_reads") is True:
+            extra["sensor_session"] = self.session
         if self.g.cfg.get("agent") is True:
             extra["agent_session"] = self.session
         return await self.g.link.call(self.g.alias, "hello", **extra)
@@ -566,6 +593,7 @@ class Voice:
                     button="advertised" if self.uplink == "button-half-v1" else "unknown",
                     playback_uplink="unavailable" if self.uplink == "button-half-v1" else "unknown",
                     battery="unknown",
+                    status_tool="advertised" if bian_status.TOOL in self.tools else "unknown",
                     playback=self.playback_frames, decoded=self.decoded_frames,
                     skipped=self.rx_frames-self.decoded_frames, segments=self.segments,
                     voice_brakes=self.brake_requests, board_acks=self.brake_acks,
@@ -1264,7 +1292,7 @@ class Voice:
                 return "请明确叫我，并在已配对电脑确认。", "denied"
             key = turn.attempt("tool","local")
             try:
-                result = await g.link.call(g.alias,"agent",epoch=epoch,cmd=cmd,trace=turn.id,**delivery)
+                result = await g.link.call(g.alias,"agent",peer_session=self.session,epoch=epoch,cmd=cmd,trace=turn.id,**delivery)
                 if result.get("outcome") in ("clarify","denied","cancelled","accepted","replied") and isinstance(result.get("reply"),str):
                     return result["reply"],result["outcome"]
                 return "电脑未确认，请在本机查看任务。","unavailable"
@@ -1276,7 +1304,7 @@ class Voice:
             key = turn.attempt("tool", "local")
             try:
                 result = await g.link.call(
-                    g.alias, "app", epoch=epoch, app=choice.target, **delivery
+                    g.alias, "app", peer_session=self.session, epoch=epoch, app=choice.target, **delivery
                 )
                 return bian_apps.report(choice.target, result), (
                     "verified"
@@ -1291,7 +1319,7 @@ class Voice:
         if epoch and not self.block_shared and g.cfg.get("share_context") is True:
             if choice.reason != "direct" or not NAME.match(compact(text)):
                 return "请明确叫我，再询问共享对话。", "clarify"
-            shared = await g.link.call(g.alias, "context", epoch=epoch)
+            shared = await g.link.call(g.alias, "context", peer_session=self.session, epoch=epoch)
         if cmd == "我叫什么":
             return shared.get("alias") or "没有可用的共享称呼。", "replied"
         history = shared.get("history", self.history)
@@ -1310,7 +1338,7 @@ class Voice:
             return "暂时只能使用本地指令。", "unavailable"
         if "history" in shared:
             saved = await g.link.call(
-                g.alias, "record", epoch=epoch, text=text, reply=reply
+                g.alias, "record", peer_session=self.session, epoch=epoch, text=text, reply=reply
             )
             if not saved.get("paired"):
                 return "会话已变化，未共享。", "cancelled"

@@ -34,13 +34,16 @@ class Status(unittest.IsolatedAsyncioTestCase):
     client, connect, text = rt.Offline.client, rt.Offline.connect, rt.Offline.text
     answer, post, pair, add_hub = rt.Offline.answer, rt.Offline.post, rt.Offline.pair, rt.Offline.add_hub
 
-    async def start(self, paired=True):
+    async def start(self, paired=True, tools=None):
         await self.add_hub()
         self.device = Device()
         self.sock = await self.connect(mcp=True)
         for _ in range(2):
             msg = await self.sock.receive_json(timeout=2)
-            await self.sock.send_json(self.device.reply(msg))
+            reply = self.device.reply(msg)
+            if tools is not None and msg["payload"]["method"] == "tools/list":
+                reply["payload"]["result"]["tools"] = [dict(name=tool) for tool in tools]
+            await self.sock.send_json(reply)
         await self.g.active.discovery
         if paired:
             await self.pair()
@@ -62,6 +65,23 @@ class Status(unittest.IsolatedAsyncioTestCase):
         if expected == "unavailable":
             self.assertFalse(any(c.isdigit() for c in text))
         return text
+
+    async def test_older_two_tool_board_has_no_volume_evidence(self):
+        await self.start(tools=["self.chassis.move","self.chassis.get_status"])
+        self.assertEqual(self.g.active.uplink_summary()["status_tool"], "unknown")
+        await self.text(self.sock,"彼岸音量是多少")
+        await self.result("unavailable")
+        self.assertEqual(self.device.queries,0)
+
+    async def test_formal_board_status_shape_only_supplies_volume(self):
+        await self.start(tools=["self.chassis.move","self.chassis.get_status","self.get_device_status"])
+        self.assertEqual(self.g.active.uplink_summary()["status_tool"], "advertised")
+        self.device.state = lambda: dict(audio_speaker=dict(volume=35))
+        await self.sock.send_json(await self.read("彼岸音量是多少"))
+        self.assertEqual(await self.result("verified"), "音量35。")
+        await self.sock.send_json(await self.read("彼岸电量是多少"))
+        self.assertIn("没有提供电量",await self.result("unavailable"))
+        self.assertEqual(self.device.queries,2)
 
     async def test_answer_precedes_delayed_telemetry(self):
         await self.start()

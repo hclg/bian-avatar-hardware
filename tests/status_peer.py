@@ -28,7 +28,7 @@ async def paired(client, gateway, enabled=True):
         async with asyncio.timeout(3):
             while gateway.link.socket is None:
                 await asyncio.sleep(.005)
-            await gateway.link.call(gateway.alias, "hello")
+            await gateway.link.call(gateway.alias, "hello", peer_session=secrets.token_hex(16))
             headers = dict(Authorization="Bearer "+os.environ["BIAN_DESKTOP_TOKEN"])
             state = await (await desktop.get("/api/v4/state", headers=headers)).json()
             assert state["candidate"] == gateway.alias

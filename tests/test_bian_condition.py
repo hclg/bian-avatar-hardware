@@ -191,7 +191,7 @@ class Plan(unittest.IsolatedAsyncioTestCase):
                              device=msg["device"], epoch=msg["epoch"])
                 reply.update(invalid)
                 probe.receive(dict(id=msg["id"], probe_result=reply))
-        hub = SimpleNamespace(connected=True, sensor_session="active", control=SimpleNamespace(socket=Socket()),
+        hub = SimpleNamespace(connected=True, peer=("registered","active"), sensor_session="active", control=SimpleNamespace(socket=Socket()),
             session=SimpleNamespace(epoch="current", prefs=dict(paired="registered")))
         probe = cond.Probe(hub)
         invalid = {}

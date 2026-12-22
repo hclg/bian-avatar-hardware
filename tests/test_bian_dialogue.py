@@ -146,10 +146,11 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
 
     async def test_rewrapped_cancel_cannot_target_another_task(self):
         await self.add_hub(agent=True,profile="test")
+        self.g.cfg["agent"] = True
         await self.connect()
         await self.pair()
         async def command(cmd,trace):
-            return await self.g.link.call(self.g.alias,"agent",epoch=self.hub.session.epoch,
+            return await self.g.link.call(self.g.alias,"agent",peer_session=self.g.active.session,epoch=self.hub.session.epoch,
                                           cmd=cmd,trace=trace*32)
         self.assertEqual((await command("安排听歌并核对","a"))["outcome"],"accepted")
         self.assertEqual((await command("取消任务","b"))["outcome"],"cancelled")

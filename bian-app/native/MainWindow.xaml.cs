@@ -180,9 +180,10 @@ public partial class MainWindow : Window
     static string JobText(JsonNode j)=>(j["kind"]?.ToString()=="firmware"?"机器人固件":"桌面应用")+"  ·  "+(j["status"]?.ToString() switch{"passed"=>"构建通过","failed"=>"构建失败","running"=>"构建中",_=>"结果未知"});
     string VoiceStatus(){
         if(!hub)return "桌面中枢未连接，语音共享暂停";
+        if(state?["candidate"]!=null)return "已发现语音设备 · 等待确认";
         if(!string.IsNullOrEmpty(state?["prefs"]?["paired"]?.ToString()))
             return state?["voiceActive"]?.GetValue<bool>()==true?"已配对 · 最近收到语音端活动":"已配对 · 等待唤醒";
-        return state?["candidate"]==null?"未配对 · 请唤醒机器人，说一句话":"已发现语音设备 · 等待确认";
+        return "未配对 · 请确认设备已连接";
     }
     async Task Refresh(){
         if(checking||test)return;checking=true;

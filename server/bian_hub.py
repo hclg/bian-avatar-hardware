@@ -53,6 +53,7 @@ class Hub:
 
     def __init__(self, config, launch=bian_apps.launch, probe=bian_apps.probe):
         self.token, self.address, self.link_token = self.validate(config)
+        self.peer = None
         self.sensor_session = None
         self.agent_session = None
         self.receipts = bian_condition.Receipts(self)
@@ -75,6 +76,14 @@ class Hub:
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
 
+    def detach_peer(self):
+        self.peer = self.sensor_session = self.agent_session = None
+        self.control.invalidate()
+        self.probe.disconnect()
+        self.session.voice_offline()
+        if self.agent:
+            self.agent.expire(all_pending=True, voice_only=True)
+
     async def dispatch(self, data):
         session = self.session
         now = time.time()
@@ -88,23 +97,30 @@ class Hub:
             return {}
         self.seen = {k: v for k, v in self.seen.items() if v > now}
         self.seen[key] = data["expires"]
-        if op == "hello":
-            result = session.bridge(dict(device=device, op=op))
-            peer = data.get("sensor_session", "")
-            # Memory consent cannot rely on optional sensor reads being enabled.
-            agent_peer = data.get("agent_session", peer)
-            if not isinstance(agent_peer, str) or not re.fullmatch("[a-f0-9]{32}", agent_peer):
-                agent_peer = None
-            if self.agent and self.agent_session and agent_peer != self.agent_session:
-                self.agent.disconnect_mirror()
-            self.agent_session = agent_peer
-            self.sensor_session = (peer if isinstance(peer, str) and re.fullmatch("[a-f0-9]{32}",peer)
-                                   else None)
-            return result
         if op == "permit":
             # Reject late requests from gateways that still speak the old protocol.
             return {"allow": False}
-        if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
+        sid = data.get("peer_session")
+        if (not isinstance(device,str) or not re.fullmatch("[a-f0-9]{32}",device)
+                or not isinstance(sid,str) or not re.fullmatch("[a-f0-9]{32}",sid)):
+            return {}
+        binding = (device,sid)
+        if op == "hello":
+            if self.peer and self.peer != binding:
+                self.detach_peer()
+            self.peer = binding
+            self.agent_session = sid if data.get("agent_session") == sid else None
+            self.sensor_session = sid if data.get("sensor_session") == sid else None
+            return session.bridge(dict(device=device, op=op))
+        if self.peer != binding:
+            return {}
+        if op == "offline":
+            self.detach_peer()
+            return {"ok": True}
+        def current():
+            return (self.peer == binding and device == session.prefs["paired"]
+                    and data.get("epoch") == session.epoch and time.time() < data["expires"])
+        if not current():
             return {}
         if op in ("agent", "app") and "delivery" in data:
             event = data["delivery"]
@@ -112,12 +128,12 @@ class Hub:
             if (not isinstance(event, str) or not re.fullmatch("[0-9a-f]{64}", event)
                     or await self.delivery.admit(event, bridge=device) != "new"
                     or not bridge or bridge.closed or self.control.socket is not bridge
-                    or device != session.prefs["paired"] or data["epoch"] != session.epoch
-                    or not time.time() < data["expires"]):
+                    or not current()):
                 return {}
         if op == "agent" and self.agent and isinstance(data.get("cmd"), str) and isinstance(data.get("trace"), str):
             if (not re.fullmatch("[0-9a-f]{32}", data["trace"])
-                    or await self.traces.admit(data["trace"]) != "new"):
+                    or await self.traces.admit(data["trace"]) != "new"
+                    or not current() or self.agent_session != sid):
                 return {}
             reply, outcome = await self.agent.handle(data["cmd"], data["trace"], device)
             return dict(reply=reply, outcome=outcome)
@@ -194,12 +210,8 @@ class Hub:
                         self.timing.loop.close()
                         self.timing = None
                     self.connected = False
-                    self.sensor_session = self.agent_session = None
-                    self.probe.disconnect()
                     self.control.socket = None
-                    self.control.invalidate()
-                    if self.agent:
-                        self.agent.expire(all_pending=True, voice_only=True)
+                    self.detach_peer()
                     for task in jobs:
                         task.cancel()
                     await asyncio.gather(*jobs, return_exceptions=True)
