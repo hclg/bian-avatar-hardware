@@ -28,7 +28,7 @@ class Turns(clock.Clock):
         async def observe(*a,**kw):
             first = origin.get()
             now = time.monotonic()
-            row = self.routes[first] = dict(entry=now,until=peer.read_until)
+            row = self.routes[first] = dict(entry=now,until=kw['read'].until)
             try:
                 return await original(*a,**kw)
             finally:

@@ -141,8 +141,17 @@ def render(kind, state):
     return "，".join(parts)+"。", "verified"
 
 
-async def query(voice, kind, turn):
-    return await _query(voice, kind, turn, None)
+async def pairing(voice):
+    data = await voice.sync_hub()
+    epoch = data.get("epoch")
+    if (data.get("paired") is True and data.get("ok") is True
+            and isinstance(epoch, str) and epoch):
+        return epoch
+    return None
+
+
+async def query(voice, kind, turn, *, accept=None):
+    return await _query(voice, kind, turn, None, accept)
 
 
 async def probe(voice, kind, epoch, turn):
@@ -151,7 +160,7 @@ async def probe(voice, kind, epoch, turn):
     return await _query(voice, kind, turn, epoch)
 
 
-async def _query(voice, kind, turn, required_epoch):
+async def _query(voice, kind, turn, required_epoch, accept=None):
     """Read over the authenticated WS and check the same pairing before and after."""
     gateway = voice.g
     bridge = gateway.link.socket
@@ -165,10 +174,8 @@ async def _query(voice, kind, turn, required_epoch):
                 and time.monotonic()-start < MAX_AGE)
 
     async def paired():
-        data = await voice.sync_hub()
-        epoch = data.get("epoch")
-        if (data.get("paired") is not True or data.get("ok") is not True
-                or not isinstance(epoch, str) or not epoch):
+        epoch = await pairing(voice)
+        if accept and not accept(epoch):
             return None
         return epoch
 

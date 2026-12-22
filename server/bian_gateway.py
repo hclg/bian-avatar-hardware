@@ -34,6 +34,65 @@ def status_question(text):
     return bool(bian_status.question(text))
 
 
+class ReadTurn:
+    """Consume a single conversational opportunity, never an action grant."""
+
+    def __init__(self, voice):
+        self.voice = voice
+        self.until, previous = voice.read_until, voice.read_scope
+        voice.forget_read()  # even a cancelled, malformed or saturated next turn consumes it
+        self.revision = voice.read_revision
+        self.scope = self.identity()
+        self.prior = previous[1] if previous and self.matches(previous[0]) else None
+        self.explicit_until = float("inf")
+        self.epoch = None
+
+    def identity(self):
+        v = self.voice
+        return (v.session, v.g.device, v.g.alias, v.speaker, v.g.link.socket)
+
+    def matches(self, scope):
+        return scope[-1] is self.scope[-1] and scope[:-1] == self.scope[:-1]
+
+    def current(self):
+        v = self.voice
+        return (v.read_revision == self.revision and self.matches(self.identity())
+                and time.monotonic() < self.explicit_until
+                and v.g.active is v and not v.ws.closed and v.valid() and not v.block_shared)
+
+    def available(self):
+        return bool(self.prior and time.monotonic() < self.until and self.current())
+
+    async def answer(self, kind, turn, *, inherit=False):
+        v = self.voice
+
+        def accept(epoch):
+            self.epoch = None
+            if not self.current() or (inherit and (not self.available() or epoch != self.prior)):
+                return False
+            self.epoch = epoch
+            return True
+
+        if not self.current() or (inherit and not self.available()):
+            return "ignored"
+        if kind == "greeting":
+            # An explicit local greeting needs no bridge. Inheritance does.
+            epoch = await bian_status.pairing(v)
+            if not accept(epoch):
+                return "ignored"
+            reply, outcome = "我在。", "replied"
+        else:
+            reply, outcome = await bian_status.query(v, kind, turn, accept=accept)
+        if not self.current() or (inherit and (not self.available() or self.epoch != self.prior)):
+            return "ignored"
+        await v.say(reply, turn, bound=self.available if inherit else self.current)
+        if (not inherit and outcome in ("verified", "replied") and self.epoch
+                and self.current() and not v.barge.voice_ms and not v.segment.voice_ms):
+            v.read_scope = self.scope, self.epoch
+            v.read_until = time.monotonic() + 6
+        return outcome
+
+
 class Gateway:
     def __init__(self, config):
         self.cfg = config
@@ -105,7 +164,8 @@ class Gateway:
         voice = self.active
         if not voice:
             return
-        voice.read_until = voice.wake_until = 0
+        voice.forget_read()
+        voice.wake_until = 0
         control = voice.control
         # No unprompted command to the legacy car. Invalidate the simulation
         # lease synchronously. Never replace an already outstanding stop/ACK.
@@ -347,7 +407,8 @@ class Voice:
         self.history = []
         self.epoch = self.speaker = None
         self.block_shared = False
-        self.last_reply = self.wake_until = self.read_until = 0
+        self.last_reply = self.wake_until = self.read_until = self.read_revision = 0
+        self.read_scope = None
         self.manual = self.playing = self.listening = False
         self.manual_until = 0
 
@@ -459,12 +520,17 @@ class Voice:
             info["timing"] = self.trace.report()
         return info
 
+    def forget_read(self):
+        self.read_revision += 1
+        self.read_until = 0
+        self.read_scope = None
+
     def emergency(self):
         self.brake_requests += 1
         if self.trace:
             self.trace.add("stop_request", self.rx_frames)
         # A following abort/listen can cancel narration, never the brake itself.
-        self.read_until = 0
+        self.forget_read()
         # The fault path already invalidated this lease and began a stop.
         # Do not invalidate its in-flight ACK or send the same revocation twice.
         prior = self.fault_stop
@@ -582,6 +648,7 @@ class Voice:
             job.cancel()
 
     async def close(self):
+        self.forget_read()
         self.capture_id += 1
         self.retire_keyword()
         self.cancel()
@@ -676,6 +743,10 @@ class Voice:
         done = segment.push(raw if playback else pcm)
         if segment.voice_ms and not segment.first_voiced_frame:
             segment.first_voiced_frame = self.rx_frames
+            if segment is self.barge:
+                # An overlap is already the next utterance, even when it is
+                # echo. Its suffix must never seed a new conversation.
+                self.forget_read()
             if self.trace:
                 self.trace.add("overlap" if playback else "onset",self.rx_frames,self.rx_frames)
         # Only the first segment of an explicitly opened listen window is
@@ -772,7 +843,8 @@ class Voice:
                     self.trace.add("abort",self.rx_frames,0)
                 self.capture_id += 1
                 self.retire_keyword()
-                self.read_until = self.manual_until = self.wake_until = 0
+                self.forget_read()
+                self.manual_until = self.wake_until = 0
                 await self.interrupt(defer=True)
             elif kind == "listen":
                 state = obj["state"]
@@ -841,17 +913,18 @@ class Voice:
             return brake
 
         scan = monitor.job if monitor else self.scan(audio, stop=stop)
+        read = ReadTurn(self)
         if len(self.retired)>=2:
             # Bound stalled provider cleanup. Only the independent stop lanes
             # and already-issued brake may continue. Never queue another action.
             if recognition:
                 recognition.cancel()
             return
-        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor))
+        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor, read=read))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
 
-    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None):
+    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None, *, read):
         turn = self.g.meter.turn()
         status = "failed"
         try:
@@ -891,16 +964,15 @@ class Voice:
             now = time.monotonic()
             limited = bool(audio and self.g.providers.read_only)
             gate = getattr(self.g.providers.recognizer, "names", None) if limited else None
-            read_window = limited and now < self.read_until and not self.block_shared
+            read_window = limited and read.available()
             follow = (read_window and not NAME.match(compact(text))
                       and (text.strip() in ("在吗", "你在吗", "你好") or status_question(text)
                            or (gate and bian_status.greeting(text))))
-            self.read_until = 0
             choice = route(
                 text,
                 composed=limited and getattr(self.g.providers.recognizer, "composed", False) is True,
                 wake=now < self.wake_until or follow,
-                manual=self.manual and (not gate or now < self.manual_until),
+                manual=self.manual and (not limited or now < self.manual_until),
                 # In local read-only mode only one bounded follow-up can inherit a call.
                 age=float("inf") if limited else now - self.last_reply,
                 mode=self.g.mode,
@@ -908,6 +980,9 @@ class Voice:
                 **evidence,
                 grants={"app"} if not limited and self.g.cfg.get("app") is True else (),
             )
+            if (limited and not follow and choice.reason == "direct"
+                    and not NAME.match(compact(text))):
+                read.explicit_until = max(self.wake_until, self.manual_until if self.manual else 0)
             self.wake_until = 0
             if scan and choice.intent == "brake":
                 brake = stop()  # First detector wins. Never wait for a second opinion.
@@ -933,19 +1008,17 @@ class Voice:
                     and (not monitor or monitor.incomplete or monitor.generation is None
                          or monitor.generation!=self.g.providers.recognizer.generation())):
                 raise SpeechUnavailable()
+            if follow and choice.intent != "brake" and not read.available():
+                status = "ignored"
+                return
             if (limited and monitor and monitor.secondary and not self.block_shared
                     and choice.reason in ("direct", "expired") and choice.intent in ("chat", "none")):
-                explicit = self.manual and now < self.manual_until
+                explicit = self.manual and time.monotonic() < self.manual_until
                 kind = bian_status.secondary_read(text, monitor.secondary, explicit=explicit,
                                                   follow=read_window)
                 if kind:
-                    if kind == "greeting":
-                        reply, status = "我在。", "replied"
-                    else:
-                        reply, status = await bian_status.query(self, kind, turn)
-                    await self.say(reply, turn)
-                    if (explicit or NAME.match(compact(text))) and status in ("replied", "verified"):
-                        self.read_until = time.monotonic()+6
+                    inherited = not (explicit or NAME.match(compact(text)))
+                    status = await read.answer(kind, turn, inherit=inherited)
                     return
             # The brake and playback paths above have already had priority. Never
             # promote acoustic evidence into a wake, transcript, grant or agent input.
@@ -955,34 +1028,23 @@ class Voice:
                         and monitor.generation!=self.g.providers.recognizer.generation()):
                     raise SpeechUnavailable()
                 if kind and self.valid() and self.g.active is self and not self.block_shared:
-                    if kind == "greeting":
-                        reply, status = "我在。", "replied"
-                    else:
-                        reply, status = await bian_status.query(self, kind, turn)
-                    await self.say(reply, turn)
-                    if status in ("verified", "replied"):
-                        self.read_until = time.monotonic() + 6
+                    status = await read.answer(kind, turn)
                     return
             if (limited and recognition.greeting and choice.reason == "expired"
                     and not self.block_shared):
                 # An isolated acoustic wake + independently decoded greeting may only
                 # get a read-only reply. Never grant access or change the transcript.
-                await self.say("我在。", turn)
-                self.read_until = time.monotonic() + 6
-                status = "replied"
+                status = await read.answer("greeting", turn)
                 return
             if (read_window and choice.reason in ("expired", "unrelated", "direct", "followup")
                     and choice.intent in ("chat", "none") and not NAME.match(text.strip())
                     and recognition.readback):
                 # A single read-only follow-up. No dispatch, no new window, no side effects.
-                if recognition.readback in ("你好", "在吗", "你在吗"):
-                    await self.say("我在。", turn)
-                    status = "replied"
-                    return
-                if recognition.readback in ("系统状态", "机器人状态", "硬件状态"):
-                    reply, status = await bian_status.query(self, "overview", turn)
-                    await self.say(reply, turn)
-                    return
+                if recognition.readback in ("你好", "在吗", "你在吗", "系统状态", "机器人状态", "硬件状态"):
+                    kind = bian_status.secondary_read(text, recognition.readback, explicit=False, follow=True)
+                    if kind:
+                        status = await read.answer(kind, turn, inherit=True)
+                        return
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
                 status = "cancelled" if choice.intent == "silence" else "ignored"
                 if choice.address == "STANDBY":
@@ -1002,18 +1064,17 @@ class Voice:
                 return
             if (choice.intent == "chat" and choice.address == "YES"
                     and choice.reason == "direct" and status_question(text)):
-                reply, status = await bian_status.query(self, bian_status.question(text), turn)
-                await self.say(reply, turn)
-                if limited and not follow and status == "verified":
-                    self.read_until = time.monotonic() + 6
+                if limited:
+                    status = await read.answer(bian_status.question(text), turn, inherit=follow)
+                else:
+                    reply, status = await bian_status.query(self, bian_status.question(text), turn)
+                    await self.say(reply, turn)
                 return
-            if gate and choice.intent == "chat" and choice.reason == "direct":
-                if bian_status.greeting(text):
-                    await self.say("我在。", turn)
-                    status = "replied"
-                    if not follow:
-                        self.read_until = time.monotonic() + 6
+            if limited and choice.intent == "chat" and choice.reason == "direct":
+                if (gate and bian_status.greeting(text)) or command(text) in ("", "在吗", "在吗？", "你好", "你在吗"):
+                    status = await read.answer("greeting", turn, inherit=follow)
                     return
+            if gate and choice.intent == "chat" and choice.reason == "direct":
                 if command(text).rstrip("?？") in ("状态", "怎么样", "还有多少"):
                     await self.say("想查询音量还是电量？", turn)
                     status = "clarify"
@@ -1042,14 +1103,13 @@ class Voice:
                 # A synthesis fault must not repeat an action or hide its actual result.
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
-            if limited and not follow and status in ("replied", "verified"):
-                self.read_until = self.last_reply + 6
         except asyncio.CancelledError:
             status = "cancelled"
             raise
         except SpeechUnavailable:
             # Never synthesize a generic reply to unrecognized bystander audio.
-            self.read_until = self.wake_until = 0
+            self.forget_read()
+            self.wake_until = 0
             status = "unavailable"
         except Exception:
             # Provider exceptions may contain text, request URLs and credentials.
@@ -1150,7 +1210,7 @@ class Voice:
             self.history = [*self.history[-1:], dict(user=text, reply=reply)]
         return reply, "replied"
 
-    async def say(self, reply, turn, display_only=False, stream=False):
+    async def say(self, reply, turn, display_only=False, stream=False, *, bound=None):
         pcm = b""
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
@@ -1158,6 +1218,11 @@ class Voice:
             raise asyncio.CancelledError()
         if self.cut:
             await asyncio.shield(self.cut)
+        # A slow ordinary synthesis must not split a later live segment between
+        # listening and the stop-only lane, or speak for a revoked turn.
+        if bound and (not bound() or self.segment.voice_ms or self.barge.voice_ms
+                      or self.g.cfg.get("tts") and not any(pcm)):
+            raise asyncio.CancelledError()
         if not self.playing:
             self.barge.clear()
             if self.reference:
