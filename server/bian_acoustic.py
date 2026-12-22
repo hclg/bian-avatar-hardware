@@ -4,7 +4,7 @@ import json
 import math
 import time
 
-from addressee_detector import direct_stop, command, SILENCE, spoken_cue
+from addressee_detector import direct_stop, command, SILENCE, spoken_cue, QUOTED, SIDE
 from bian_media import Codec
 from bian_keyword import Window
 from bian_phase import origin
@@ -51,7 +51,7 @@ class Playback:
         i = int(np.argmax(abs(cross)))
         score = abs(cross[i])/max(1., np.linalg.norm(ref)*np.linalg.norm(x))
         if score < .18:
-            return pcm, "echo_near"
+            return pcm, "echo_near" if np.any(ref) else "echo_missing"
         aligned = np.interp(np.arange(len(x))-(i-len(ref)+1), np.arange(len(ref)),
                             ref, left=0, right=0)
         # Short, regularized FIR; independent excitation is retained.
@@ -133,6 +133,7 @@ class Monitor:
         self.capture_id = voice.capture_id
         self.first = 0
         self.echo = None
+        self.play_view = False
         self.playback = playback
         self.model = voice.g.providers.recognizer
         self.guard = voice.g.providers.guard
@@ -262,6 +263,20 @@ class Monitor:
                     return "stop"
                 if cue == "silence":
                     cues.append("silence")
+            # Only the regular listening path previously tried the existing
+            # primary rate. A fresh, non-dominant reference permits a bounded
+            # stop-only pass. Never promote a transcript or a single syllable.
+            if (not cues and self.playback and self.model.barge_primary
+                    and self.echo in ("echo_near","echo_mixed") and not self.brake
+                    and self.capture_id == self.voice.capture_id):
+                self.mark("play_view")
+                value = self.model.decode(x)
+                if (len(command(value))>1 and not QUOTED.search(value) and not SIDE.search(value)
+                        and self.cue(value)=="stop"):
+                    self.play_view = True
+                    self.mark("view_stop")
+                    return "stop"
+                self.mark("view_reject")
             return "silence" if len(cues) == 2 else None
 
     def paused_stop(self, pcm):
@@ -365,6 +380,8 @@ class Monitor:
             for task in asyncio.as_completed(jobs):
                 name, cue = await task
                 if cue == "stop":
+                    if name=="natural" and self.play_view:
+                        name="barge_primary"
                     return await self.signal(cue, name)
                 mute |= cue == "silence"
             if mute:

@@ -180,6 +180,12 @@ class Phase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(t.report()["dropped"],8)
         self.assertEqual(len(t.report()["events"]),8192)
 
+    def test_playback_view_cannot_enable_a_legacy_or_cloud_provider(self):
+        from bian_providers import Providers
+        for cfg in (dict(engine="vosk"),dict(url="https://unused.invalid",cloud=True)):
+            with self.assertRaisesRegex(ValueError,"read-only"):
+                Providers(dict(asr=dict(cfg,barge_primary=True)))
+
     def test_new_flow_frozen(self):
         import phase_cases,flow_cases,acoustic_cases as a, speech_cases,uplink_cases
         import name_cases,short_cases,composition_cases,detection_cases,factor_cases

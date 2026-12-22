@@ -199,10 +199,13 @@ if __name__ == "__main__":
     parser.add_argument("--vits", type=Path, required=True)
     parser.add_argument("--stale-first", action="store_true")
     parser.add_argument("--manual-pause", action="store_true")
+    parser.add_argument("--barge-primary", action="store_true")
     args = parser.parse_args()
     args.mode = "candidate"
     try:
         config = settings(args)
+        if args.barge_primary:
+            config["asr"]["barge_primary"] = True
         if args.manual_pause:
             config["asr"]["manual_pause"] = True
     except (ValueError, OSError, RuntimeError) as exc:

@@ -42,7 +42,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "open_zh", *CTC_FILES}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", "fine_frames", "weak_stop", "composed_cues", "timed_stops", "barge_primary", "open_zh", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -77,6 +77,9 @@ class Paraformer:
             raise ValueError("acoustic_v2 must be boolean")
         if "manual_pause" in cfg and (type(cfg["manual_pause"]) is not bool or not cfg.get("acoustic_v2")):
             raise ValueError("manual_pause requires acoustic_v2 and a boolean")
+        self.barge_primary = cfg.get("barge_primary",False)
+        if type(self.barge_primary) is not bool or self.barge_primary and cfg.get("acoustic_v2") is not True:
+            raise ValueError("barge_primary requires acoustic_v2 and a boolean")
         self.manual_pause = cfg.get("manual_pause", False)
         if cfg.get("acoustic_v2"):
             if not wake or cfg.get("stop_guard") is not True:

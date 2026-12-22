@@ -18,6 +18,7 @@ text_input = false
 # Optional external providers need both top-level settings and a separate persistent file.
 # cloud_calls_per_day = 10
 # budget_database = "data/gateway-budget.sqlite"
+# voice_timing = false  # optional bounded in-memory phase counters, authenticated /bian/uplink only
 # libopus = "/absolute/path/to/libopus"
 # journal = "data/usage.jsonl"
 
