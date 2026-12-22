@@ -6,12 +6,16 @@
 |---|---|---|
 | 急停 | 用真实无界面 DesktopClient、Hub 和网关复现旧授权问题。新路径拒绝所有自动运动，先走旧车直达刹车，区分无回应、软件反馈、PWM 关闭与物理静止 | 现场全过程时延、独立断电、制动距离。新板无旧 HTTP 控制台。[单步租约与手控](MANUAL.md)仅写模拟执行器。实物驱动未实现或放行 |
 | 软件独立 | 运行模块检查、Python 离线安装、干净 NuGet 目录 WPF 交叉发布、进程间配对与解绑、缺依赖和重放负例 | 自有云 TLS、真实 Windows 登录与 UI、备份切回、真实旧车令牌和协议兼容 |
-| 语音和成本 | 286 条合成寻址对照、真实 Opus 编解码、合成音和模型替身、用量归因与云请求日限额 | 在获准环境导入权重和引擎，测实际中文识别、打断、首音、每小时误唤醒、漏唤醒、有效任务费用。未做真实声学消回声、声纹认证或费用实测 |
+| 语音和成本 | 286 条合成文本寻址对照、真实 Opus 编解码、Vosk 中文小模型与 eSpeak NG 回环、用量归因与请求日限额 | 合成语音的称呼与急停存在漏识别。须在目标端测真实中文识别、打断、首音、每小时误唤醒、漏唤醒、有效任务费用。未做真实声学消回声、声纹认证或费用实测 |
 | 固件 | IDF 6.1、指定板和分区、带哈希的组件，默认与模拟引脚编译。临时签名及损坏拒绝、NVS 生成、试启动策略模拟 | 新旧车分开验证，签署、离线灌装、证书、时间同步、屏幕与按键、功放、失联、实际切槽回滚与救援。未附唤醒模型、提示音及商业分发授权 |
 | 任务 | [本机模型条件计划](LOCAL_TASKS.md)、桌面单次确认、应用只读重试、SQLite 更正删除、构建与本机定时提醒、可关闭的 Hindsight 对照 | 真实进程结果、各用户隔离、Hindsight 实例与删除回执、备份生命周期。无开放式规划、通用远控或任意脚本 |
 | 保护 | 可选 VL53L0X API 适配、MPU-6050、常闭触点和 PCNT。主机注入失测和冲突，模拟互锁 | 安装姿态、机械参数、实际传感器型号与接线、实物闭环、测距驱动选择和安全放行。主动平衡不进固件 |
 
-## 本轮记录 · 2026-12-22
+## 追加复核 · 2026-12-22
+
+见[本轮实测与接续点](RECHECK.md)。同一配置的未签名重建已逐件核对。真实轻量语音链路能执行按键状态查询、打断和恢复，但严格语音质量门槛未通过。禁用实物运动，保留旧车手控和独立急停。下面 d3d3bcb 的旧记录仅作前后比较。
+
+## 首轮记录 · 2026-12-22
 
 基线 7253bb42，分支 codex/bian-guarded-followup，按 #1 → #2 → #3 → #4 → #5 → #6 评审。提交 ab6d7ae 接入手控，71c418e 接入条件规划，29d48df 增加测距和仿真，465350d 补备料和凭据，4cc4aa9 完善用户隔离和急停，d3d3bcb 补断桥在途回归。
 
@@ -42,8 +46,8 @@ export BIAN_TEST_OPUS="$OPUS_LIBRARY"
 .venv/bin/python tests/verify_delivery.py --wheels "$WHEELS" --feed "$FEED" --opus "$OPUS_LIBRARY"
 # 换到已备料的 IDF 环境，分别使用不存在的输出目录
 python tests/rover_stock.py "$BIAN_IDF_COMPONENTS"
-python scripts/build_rover.py --output dist/rover
-python tests/rover_release.py dist/rover/bian.bin
+python scripts/compare_rover.py --output dist/recheck
+python tests/rover_release.py dist/recheck/one/images/bian.bin
 python scripts/build_rover.py --simulation --output dist/rover-sim
 ```
 
@@ -51,7 +55,7 @@ python scripts/build_rover.py --simulation --output dist/rover-sim
 
 ## 现场交接清单
 
-仅需提供以下非敏感资料，凭据、生产地址和私人记录留在获准环境。
+先按[脱敏预检](BENCH_GUARDS.md#脱敏预检)生成空白表，在现场只补缺失项。以下只列非敏感资料，凭据、生产地址和私人记录留在获准环境。
 
 1. 原车和备用板各自的板号、固件标识、分区与恢复办法、驱动型号和输入真值表、硬断电或使能方式、线束与供电图。注明实测接线、复用冲突和左右方向。不要用旧图替代。
 2. 测距、IMU、防坠与编码器具体型号、供电电平、总线隔离、位置和轴向、分辨率。另列轮径、轮距、传动比、质量与重心、制动距离和最坏采样时延。未知项不得默认填值。
