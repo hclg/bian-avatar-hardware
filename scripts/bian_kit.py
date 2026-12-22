@@ -261,7 +261,7 @@ def build(args):
         "docs/LOCAL_TASKS.md", "docs/CLOCKS.md",
         "docs/MANUAL.md",
         "scripts/local_llm.py",
-        "tests/clock_selftest.py",
+        "tests/clock_selftest.py", "tests/defaults_offline.py",
         "tests/inference_offline.py", "tests/condition_eval.py", "tests/factor_cases.py",
         "tests/acoustic_cases.py", "tests/detection_cases.py", "docs/DETECTION.md", "docs/FACTORS.md", "docs/factor-summary.csv", "docs/factor-trace.csv",
         "docs/SHORT.md", "docs/STREAM.md", "docs/stream-summary.csv", "docs/stream-trace.csv",

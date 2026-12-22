@@ -191,3 +191,21 @@ class NativeBacklog(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(g.stop_work(calls.append,21),1)
             await g.close_stop_workers(None)
         self.assertEqual(calls,[21])
+
+class Compare(unittest.TestCase):
+    def test_secondary_segment_cannot_disappear_or_claim_another_lock(self):
+        import clock_compare as c
+        stages = [[s,k,k+2,t] for k,d in [(17,.12),(7,2300)] for s,t in
+                  [("natural_wait",20),("natural_enter",20+d),("natural_done",40+d)]]
+        held = ["shared","natural",7,"pressure",7,0,2300000,2299000,3,1,1,0]
+        free = ["shared","natural",17,"free",0,0,80,0,1,1,0,0]
+        record = dict(gateway=dict(locks=[held,free]),frames=28,
+                      rows=[dict(index=2,flow=1,sid=76,stages=stages)])
+        rows = list(c.waits("after-busy",1,record))
+        self.assertEqual([(x["frame"],x["lock_ms"],x["prior"]) for x in rows],
+                         [(17,.12,"free"),(7,2300,"pressure")])
+        for locks in ([free],[held,held],[held,free,free]):
+            with self.assertRaises(ValueError):
+                list(c.waits("after-busy",1,dict(record,gateway=dict(locks=locks))))
+        with self.assertRaises(ValueError):
+            list(c.waits("separate-busy",1,record))

@@ -114,6 +114,13 @@ def exercise(args, temp):
                        cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
         subprocess.run([python, "-I", "tests/condition_eval.py", "--numbers"],
                        cwd=install, env=env, stdout=subprocess.DEVNULL, check=True)
+        stock = subprocess.run([python,"-I","tests/defaults_offline.py",role,
+                                *(("--opus",args.opus.resolve()) if role=="gateway" else ())],
+                               cwd=install,env=env,text=True,capture_output=True,check=True)
+        if json.loads(stock.stdout)!=dict(role=role,offline=True,stock=True,loopback=True,
+                                          paired=False,voice=False,motion=False):
+            raise ValueError("stock example unavailable")
+        print("PASS: offline stock configuration",role)
         probe = subprocess.run([python,"-I","tests/clock_selftest.py"],cwd=install,env=env,
                                text=True,capture_output=True,check=True)
         summary = json.loads(probe.stdout)

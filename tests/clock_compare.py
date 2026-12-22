@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 import phase_compare as phase
-from bian_phase import STAGES, distribution, hub_report, summary
+from bian_phase import STAGES, decoder_summary, distribution, hub_report, summary
 
 # Full and held are distinct cohorts. Every other control uses exactly the same
 # 76 stop flow. Never pool repeated audio with the independent denominators.
@@ -17,6 +17,63 @@ SETS = {
     "busy": ("split","busy focus"),
     "isolated": ("split","busy focus full held"),
 }
+
+
+EXPERIMENT = {
+    "before": ("split","full held busy congest slow"),
+    "after": ("split","full held busy congest slow"),
+    "separate": ("split","busy focus"),
+}
+
+
+def ownership(report,separate):
+    """Completed passes only. Frame numbers are scoped to a single connection."""
+    decoder_summary(report)
+    leases = {}
+    for kind,stage,first,prior,other,depth,wait,overlap,wall,cpu,inspect,offset in report["locks"]:
+        if stage!="natural":
+            continue
+        if (first in leases or first<=0 or kind!=("isolated" if separate else "shared")
+                or (separate and prior not in ("free","natural"))):
+            raise ValueError("ambiguous owner or incorrect session")
+        leases[first] = dict(prior=prior,prior_frame=other,depth=depth,wait_us=wait,
+                             overlap_us=overlap,hold_us=wall,thread_us=cpu,inspect_us=inspect,
+                             begin_us=offset)
+    return leases
+
+
+def waits(version,session,record):
+    """One row per decoder invocation, including multiple segments within one utterance."""
+    old = version.startswith("before-")
+    owners = {} if old else ownership(record["gateway"],version.startswith("separate-"))
+    visited = set()
+    for row in record["rows"]:
+        marks = {}
+        for stage,first,_,stamp in row["stages"]:
+            if stage not in ("natural_wait","natural_enter","natural_done"):
+                continue
+            turn = marks.setdefault(first,{})
+            if stage in turn or first in visited or not 0<first<=record["frames"]:
+                raise ValueError("ambiguous decoder segment")
+            turn[stage] = stamp
+        for first,t in marks.items():
+            visited.add(first)
+            sample = owners.pop(first,{})
+            begin = t.get("natural_wait")
+            end = t.get("natural_enter")
+            if (begin is None or (end is not None and end<begin)
+                    or (sample and end is None)
+                    or (not old and "natural_done" in t and end is not None and not sample)):
+                raise ValueError("inconsistent decoder events")
+            entry = dict(version=version,session=session,sid=row["sid"],flow=row["flow"],
+                         index=row["index"],frame=first,begin_ms=begin,enter_ms=end,
+                         lock_ms=round(end-begin,2) if end is not None else None)
+            for metric in ("prior","prior_frame","depth","wait_us","overlap_us","hold_us",
+                           "thread_us","inspect_us","begin_us"):
+                entry[metric] = sample.get(metric)
+            yield entry
+    if owners:
+        raise ValueError("unmatched decoder frame")
 
 
 def checked(values,n):
@@ -117,10 +174,11 @@ def stream(version,session,record):
     return out
 
 
-def compare(args):
-    totals,details,streams = [],[],[]
+def compare(args,sets=SETS):
+    locks = sets is EXPERIMENT
+    totals,details,streams,passes = [],[],[],[]
     reference = {}
-    for version,(layout,names) in SETS.items():
+    for version,(layout,names) in sets.items():
         data = phase.read(getattr(args,version))
         index = 0
         for scenario in names.split():
@@ -133,11 +191,12 @@ def compare(args):
                 phase.digest("phase" if scenario=="held" else "flow",records,("pcm","opus"))
             key = version+"-"+scenario
             rows = []
+            offset = len(passes)
             for record,(s,i,items) in zip(records,expected,strict=True):
                 index += 1
                 if (record["scenario"]!=scenario or record["barge_primary"] is not True
                         or not record["received"]==record["decoded"]==record["frames"]
-                        or record.get("isolated_stop",False) is not (version=="isolated")
+                        or record.get("isolated_stop",False) is not (version in ("isolated","separate"))
                         or version!="original" and (record["layout"]!=layout or record["session"]!=index)):
                     raise ValueError("wrong cohort, configuration or frame loss")
                 pair = (record["pcm"],record["opus"])
@@ -150,23 +209,35 @@ def compare(args):
                         or sum(r["barge_frames"]+r["listening_frames"] for r in record["rows"])!=record["frames"]):
                     raise ValueError("inconsistent receipt or frame counts")
                 streams.append(stream(key,index,record))
+                if locks:
+                    passes.extend(waits(key,index,record))
                 details.extend(trace(key,index,record))
                 rows.extend(record["rows"])
             result = phase.summarize(key,rows,records)
             result.update(missing_reply=sum(not r["packets"] for r in rows if r["goal"] in ("greeting","status")),
                           wrong_reply=sum(bool(r["packets"]) and not r["ok"] for r in rows
                                           if r["goal"] in ("greeting","status")))
+            if locks:
+                for field in ("lock_ms","wait_us","overlap_us","hold_us","thread_us","inspect_us"):
+                    stats = distribution(r[field] for r in passes[offset:] if r[field] is not None)
+                    for part in ("n","p50","p95","worst"):
+                        result[field+"_"+part] = stats.get(part)
+                result["contended"] = (None if version=="before" else
+                                       sum(bool(r["overlap_us"]) for r in passes[offset:]))
             totals.append(result)
         if index!=len(data):
             raise ValueError("unexpected streams")
     args.output.mkdir(exist_ok=False)
-    for name,rows in (("summary",totals),("streams",streams),("turns",details)):
-        with (args.output/("clock-"+name+".csv")).open("x",newline="",encoding="utf8") as f:
+    tables = [("summary",totals),("streams",streams),("turns",details)]
+    if locks:
+        tables.append(("passes",passes))
+    for name,rows in tables:
+        with (args.output/(("lock-" if locks else "clock-")+name+".csv")).open("x",newline="",encoding="utf8") as f:
             writer = csv.DictWriter(f,fieldnames=list(rows[0]),lineterminator="\n")
             writer.writeheader()
             for row in rows:
                 for column,value in row.items():
-                    if column not in ("version","goal","path","echo","natural_result","group","sid","status"):
+                    if column not in ("version","goal","path","echo","natural_result","group","sid","status","prior"):
                         if value is not None and (type(value) not in (float,int,bool)
                                                   or not math.isfinite(value)):
                             raise ValueError("non-numeric timing field")
@@ -176,6 +247,8 @@ def compare(args):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser()
-    for flag in (*SETS,"output"):
+    parser.add_argument("--ownership",action="store_true",help="paired shared and separate decoder controls")
+    sets = EXPERIMENT if parser.parse_known_args()[0].ownership else SETS
+    for flag in (*sets,"output"):
         parser.add_argument("--"+flag,type=Path,required=True)
-    compare(parser.parse_args())
+    compare(parser.parse_args(),sets)
