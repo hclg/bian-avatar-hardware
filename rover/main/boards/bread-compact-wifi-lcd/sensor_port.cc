@@ -72,6 +72,8 @@ Observation SensorPort::sample() {
     s.front = contact(wiring_.front);
     s.counters = counters_ && pcnt_unit_get_count(left_, &s.left) == ESP_OK &&
                  pcnt_unit_get_count(right_, &s.right) == ESP_OK;
+    if (forward_) s.forward = forward_->sample(s.us);
+    if (floor_) s.floor = floor_->sample(s.us);
     uint8_t data[14]{};
     const uint8_t reg = 0x3b;
     if (imu_ && i2c_master_transmit_receive(imu_, &reg, 1, data, sizeof(data), 10) == ESP_OK)

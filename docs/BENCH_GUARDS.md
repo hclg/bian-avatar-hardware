@@ -11,6 +11,12 @@
 - [输入诊断](../rover/main/boards/bread-compact-wifi-lcd/guard.h) 每 20 ms 目标周期采样。guard_faults 位值 1 缺输入，2 倾倒，4 防坠，8 障碍，16 异常加速度，32 时间失效，64 编码器无数据，128 输出设备未知，256 未完成台架认证。各位可并存，256 不可在线解除。100 ms 过期和加速度筛选阈值仅供仿真，不作为现场指标。失败保持禁止运动。
 - [主机测试](../tests/rover_guards.cc) 中无量纲倒立摆按线性小角度方程对比开环、带反馈和失测。没有使用真车质量、质心、轮径、减速比、摩擦、供电、电流限制、采样抖动或电机响应。仿真代码不编进固件。实车是否为可倒立的双轮机构尚未确定，禁止照搬仿真参数。
 
+## 可选测距通路与模拟
+
+候选 VL53L0X 采用 [STSW-IMG005](https://www.st.com/en/embedded-software/stsw-img005.html) 与 [ST UM2039 §5.3](https://www.st.com/resource/en/user_manual/dm00279088-world-smallest-timeofflight-ranging-and-gesture-detection-sensor-application-programming-interface-stmicroelectronics.pdf) 的 API 语义。未附厂商库。[适配器](../rover/main/boards/bread-compact-wifi-lcd/range.h) 由现场适配层传入已完成身份、地址、初始化、标定及连续测量的独立设备。用返回 int 的薄包装分别调用 VL53L0X_GetMeasurementDataReady、VL53L0X_GetRangingMeasurementData、VL53L0X_ClearInterruptMask，Reading 使用 VL53L0X_RangingMeasurementData_t。绑定前向和地面两个对象到 RoverChassis::AttachRanges，必须早于 Initialize，且对象生命周期覆盖全部采样。未就绪、读取失败、状态非零、零距离和清中断失败均不可用。清中断失败需重新初始化，不沿用旧距离。当前没有默认绑定或默认测距门限。状态中的 last_front_mm 和 last_floor_mm 只是最后一帧可用时的诊断值。
+
+测试命令为 `python -m unittest discover -s tests -p test_bian_board.py`。模拟总线、距离有效性、地面窗口、触点、姿态、角速度、双轮计数差、时间、输出故障均接入内存执行器互锁。测试数值是合成样本。物理故障位 256 始终存在，任何模拟状态都无法解除。可通过 `python scripts/build_rover.py --simulation --output dist/rover-sim` 单独交叉构建，仿真采样由程序内部合成，不依赖任何传感器接线，也不能用于评定实物传感器。默认构建不启用此配置。
+
 ## 放行前的现场门槛
 
 1. 首先电机断电，确认急停可独立切断动力。核对板号、端口电压、上拉、总线负载、引脚及通道占用。不兼容或任一资料缺失则暂停。

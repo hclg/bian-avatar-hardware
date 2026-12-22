@@ -11,7 +11,7 @@ class Board(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         main = root / "rover/main"
         with tempfile.TemporaryDirectory() as tmp:
-            for source in ("rover_trial.cc", "rover_guards.cc", "rover_manual.cc"):
+            for source in ("rover_trial.cc", "rover_guards.cc", "rover_manual.cc", "rover_fixture.cc"):
                 with self.subTest(source=source):
                     binary = Path(tmp) / "test"
                     subprocess.run(

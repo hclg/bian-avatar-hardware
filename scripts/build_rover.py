@@ -83,6 +83,7 @@ def main():
     parser.add_argument(
         "--components", type=Path, default=os.getenv("BIAN_IDF_COMPONENTS")
     )
+    parser.add_argument("--simulation", action="store_true", help="enable RAM-only manual simulation")
     parser.add_argument("--verify", type=Path)
     parser.add_argument("--public-key", type=Path)
     args = parser.parse_args()
@@ -117,6 +118,9 @@ def main():
                 "lang_config.h",
             ),
         )
+        if args.simulation:
+            with (project / "sdkconfig.defaults").open("a") as cfg:
+                cfg.write("\nCONFIG_BIAN_SIM_MANUAL=y\n")
         lock = project / "dependencies.lock"
         components = project / "managed_components"
         if not args.resolve:
@@ -155,6 +159,8 @@ def main():
         ]:
             if f"CONFIG_{key}=y" not in conf:
                 raise ValueError("missing board setting " + key)
+        if ("CONFIG_BIAN_SIM_MANUAL=y" in conf) != args.simulation:
+            raise ValueError("unexpected manual simulation setting")
         if "CONFIG_SECURE_BOOT=y" in conf:
             raise ValueError("eFuse changes forbidden")
         build = project / "build"
@@ -170,7 +176,7 @@ def main():
             shutil.copy2(build / item, staged)
         sums = {p.name: sha(p) for p in staged.iterdir()}
         (staged / "unsigned.json").write_text(
-            json.dumps(dict(files=sums, sdk=SDK, components=sha(lock)), indent=2)
+            json.dumps(dict(files=sums, sdk=SDK, components=sha(lock), simulation=args.simulation), indent=2)
         )
         if args.resolve:
             shutil.move(components, staged / "managed_components")

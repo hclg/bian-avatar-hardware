@@ -51,6 +51,10 @@ class RoverChassis {
 public:
     static RoverChassis& GetInstance();
 
+    bool AttachRanges(bian::RangeBus& front, bian::RangeBus& floor) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !i2c_ready_ && sensors_.attach(front, floor);
+    }
     void Initialize(gpio_num_t sda_pin, gpio_num_t scl_pin, uint8_t pca_addr = 0x40, int pwm_freq_hz = 1000);
 
     // Core motion primitives (speed: 10..100, duration_ms: 50..10000)

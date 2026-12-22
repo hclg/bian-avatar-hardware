@@ -1,4 +1,5 @@
 #pragma once
+#include "range.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -43,6 +44,7 @@ struct Observation {
     bool imu{}, counters{};
     int left{}, right{};
     float ax{}, ay{}, az{}, gyro_y{};
+    Range forward{}, floor{};
 };
 
 inline int word(const uint8_t* p) {
