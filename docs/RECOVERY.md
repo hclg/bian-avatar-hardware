@@ -6,8 +6,8 @@
 
 ## 选择与撤回
 
-- 只用于网关的本地 Vosk 或基础只读 Paraformer。手配时在 `[asr]` 下显式设 `process_isolation = true`，见 runtime 下的两个 voice 示例。使用带摘要的 Vosk 整包则仅在顶层设 `stock_process_isolation = true`，不能再配第二个 asr 表。均要求 enforce 寻址和本地 eSpeak NG，拒绝付费云提供方。Paraformer 可选 wake_model 与 stop_guard。acoustic_v2 和依赖它的组合不能混开，不能把同进程的 isolated_stop 当进程隔离。Windows Hub 不加载这些模型。
-- 在隔离目录以该包解释器执行 `python -B server/bian_runtime.py "$CFG" --check`。配置检查实际加载子进程再关闭，stop_guard 用本机 eSpeak NG 建合成模板。缺件从可信介质恢复并重核摘要。先保留旧目录与关闭开关的配置。撤回时移除相应开关并重新检查配置，已签发的模拟许可不可沿用。没有自动切换服务、重放输入或转付费的逻辑。
+- 只用于网关的本地 Vosk 或只读 Paraformer。手配时在 `[asr]` 下显式设 `process_isolation = true`，见 runtime 下的两个 voice 示例。使用带摘要的 Vosk 整包则仅在顶层设 `stock_process_isolation = true`，不能再配第二个 asr 表。均要求 enforce 寻址和本地 eSpeak NG，拒绝付费云提供方。Paraformer 可选 wake_model 与 stop_guard。acoustic_v2 现在支持[分别监督各路解码器](MULTI.md)，需另行评估 6 至 11 个进程的内存与启动开销。同进程的 isolated_stop 无法提供进程隔离。Windows Hub 不加载这些模型。
+- 在隔离目录以该包解释器执行 `python -B server/bian_runtime.py "$CFG" --check`。配置检查实际加载子进程再关闭，stop_guard 用本机 eSpeak NG 建合成模板，acoustic_v2 也可加载已核验的本机预生成特征。缺件从可信介质恢复并重核摘要。先保留旧目录与关闭开关的配置。撤回时移除相应开关并重新检查配置，已签发的模拟许可不可沿用。没有自动切换服务、重放输入或转付费的逻辑。
 - 服务启动异步加载。检查原有 /health 的 speech_workers 与 /ready。任一路加载、退避、清理或禁用，/ready 返回 503。busy 表示已占用，额外输入直接拒绝。状态按路列出请求、拒绝、丢弃、启动、异常和回收计数及最近错误类别，不含音频、文本、标识、路径和密钥。进程启动正常不证明有上行、说话人身份、识别正确或已经停车。
 - 每路一子进程、一在途句，不为忙碌识别器追加待办。通过管道传有界 PCM，每句最多 15 秒、1500 块和 480000 字节。Vosk 按帧确认消费，只在末帧返回文本。Paraformer 和只停检测分进程，后者仅允许 stop、silence 或拒识。校验序号、类型和长度。取消只允许原响应在 100 ms 内排空，丢弃整条结果，否则关管道并回收。发出的只停请求与播报取消分离。
 - 单次启动 15 秒，整句推理或流式单帧交换取提供方超时与 2 秒的较小值，流式另有 15 秒收音上界。错误后先回收再退避 250、500 ms，连续三次短期失败后禁用该路，持续运行 60 秒重置连续计数。回收读管道及等待退出预算 1 秒，未能确认回收禁止再拉起。以上为事件循环预算，系统挂起与调度延迟另计。禁用后排查材料和资源，再由操作者决定是否重启。守护仅覆盖指定识别和只停进程，不管理外部 LLM 或整个主机。

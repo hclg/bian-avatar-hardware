@@ -279,7 +279,7 @@ def build(args):
     if role == "gateway":
         files.extend(["scripts/bian_guard_bank.py", "runtime/requirements-speech.lock", "runtime/kws.example.json", "runtime/wake.txt", "runtime/names.txt", "runtime/stop-keys.txt",
                       "runtime/voice-readonly.example.toml", "docs/SPEECH_RECHECK.md", "docs/RECOVERY.md",
-                      "docs/recovery-summary.json",
+                      "docs/recovery-summary.json", "docs/MULTI.md", "docs/multi-summary.json",
                       "docs/ACOUSTIC.md", "docs/UPLINK.md", "docs/PHASES.md",
                       "docs/phase-summary.csv", "docs/phase-trace.csv"])
         files.extend("tests/" + name for name in (

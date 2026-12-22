@@ -1,5 +1,7 @@
 # 本地中文链路
 
+[多解码器恢复与本机备料](MULTI.md)仅用于网关的可选只读实验。两个开关均默认关闭。为缩短启动和重启时间，可在获准的离线环境用随包工具生成并核验本机合成模板特征。不得写入真人录音或身份信息。
+
 [分进程复核](CLOCKS.md)含云端和 Windows 端独立离线自检。两端临时安装包均可执行 `python -I tests/clock_selftest.py`。新增本地只停独立推理会话 isolated_stop 与 Hub 时间统计 hub_timing 均默认关闭。
 
 [连续打断诊断和回退](PHASES.md)默认关闭。网关 TOML 顶层 `voice_timing = true` 可开启内存阶段计数，授权读取的快照由 `python -I server/bian_phase.py` 从标准输入离线汇总。独立实验 `[asr]` 下的 `barge_primary = true` 仅适用于本地 `acoustic_v2`，仅可提出只停请求。正式板播报期间无上行，不能依赖语音制动。
