@@ -176,7 +176,7 @@ class Hub:
             if (await self.control.call({"op": "stop"})).get("revoked"):
                 return "新板已受理撤权，请现场确认静止。"
         if clean(text) == "撤销运动授权":
-            return "没有可用运动许可，自动运动已禁用。"
+            return "新板撤权未确认，请立即现场停机。"
         if direct_stop(text):
             return "请使用桌面直达刹车，当前未确认，请现场停机。"
         if self.agent and clean(text) == "取消任务":
@@ -266,7 +266,10 @@ class Hub:
             data = await request.json(loads=record)
             if name == "revoke":
                 result = await self.control.call({"op": "stop"})
-                return web.json_response(dict(ok=True, motion=False, revoked=bool(result.get("revoked"))))
+                revoked = result.get("revoked") is True
+                return web.json_response(dict(ok=revoked, motion=False, revoked=revoked,
+                                              outcome="accepted" if revoked else "unknown",
+                                              physical_stop_verified=False))
             if name == "manual":
                 result = await self.control.call(data)
                 return web.json_response(result or dict(ok=False))

@@ -118,7 +118,12 @@ class Pressure(unittest.IsolatedAsyncioTestCase):
         for reply in (dict(ok=False,revoked=True),dict(revoked=1),
                       dict(revoked=True,ok=True,outcome="unknown")):
             with patch.object(control,"handle",AsyncMock(return_value=reply)):
-                self.assertFalse((await self.post("revoke"))["revoked"])
+                result = await self.post("revoke")
+                self.assertFalse(result["revoked"])
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["physical_stop_verified"])
+                self.assertEqual(result["outcome"],"unknown")
+                self.assertIn("未确认",await self.hub.desktop("撤销运动授权"))
 
     async def test_no_hub_timing_default_and_reconnect_starts_empty(self):
         await self.setup_car()
@@ -177,3 +182,31 @@ class Reports(unittest.TestCase):
                     dict(loop=dict(n=1,p50=3,p95=2,worst=8))):
             with self.assertRaises(ValueError):
                 aggregate(dict(t.report(),**bad))
+
+    def test_join_by_packet_and_sequence_not_local_timestamp(self):
+        import clock_compare as c
+        from bian_phase import HubProbe
+        sample = dict(gateway=dict(rx_offset=[40000.,40000.,40000.],control=[[1,2],[2,3]]),
+                      layout="split",frames=3,source=dict(skew=[1.,2.,1.]),device_skew=[20.,21.,20.],
+                      device=dict(events=[[1,2,.5],[2,3,.4]]),hub=HubProbe().report(),rows=[
+                          dict(stages=[["stop_send",1,2,5517.]]),
+                          dict(stages=[["stop_send",3,3,1300.]])])
+        self.assertEqual(c.match(sample),{1:[1,2,2,.5],3:[2,3,3,.4]})
+        for bad in (dict(device=dict(events=[[1,2,.5],[1,3,.4]])),dict(device_skew=[]),
+                    dict(rows=[dict(stages=[["stop_send",1,2,2.],["stop_send",3,2,3.]])] )):
+            with self.assertRaises(ValueError):
+                c.match(dict(sample,**bad))
+
+    def test_reporter_cli_rejects_invalid_input_without_echo(self):
+        import sys,subprocess,json
+        from pathlib import Path
+        from bian_phase import HubProbe
+        script = Path(__file__).resolve().parents[1]/"server"/"bian_phase.py"
+        args = [sys.executable,"-I",script,"--hub"]
+        valid = HubProbe().report()
+        value = subprocess.run(args,input=json.dumps(valid),capture_output=True,text=True,check=True)
+        self.assertFalse(json.loads(value.stdout)["physical_stop_verified"])
+        for snapshot in (dict(valid,token="private"),dict(valid,dispatch=dict(n="private"))):
+            proc = subprocess.run(args,input=json.dumps(snapshot),capture_output=True,text=True)
+            self.assertNotEqual(proc.returncode,0)
+            self.assertNotIn("private",proc.stdout+proc.stderr)

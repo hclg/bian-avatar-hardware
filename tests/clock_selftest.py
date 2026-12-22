@@ -56,7 +56,9 @@ async def exercise():
                     for drop in (False, True):
                         sink.drop = drop
                         response = await local.post("/api/v4/revoke",json={},headers=headers)
-                        if (await response.json())["revoked"] is not (not drop):
+                        result = await response.json()
+                        if (result["revoked"] is not (not drop) or result["ok"] is not (not drop)
+                                or result["physical_stop_verified"] is not False):
                             raise RuntimeError("wrong simulated receipt")
                     if sink.sent!=2 or (await local.get("/api/v4/timing")).status!=401:
                         raise RuntimeError("unexpected retry or unprotected diagnostics")
