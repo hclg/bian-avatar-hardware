@@ -30,6 +30,17 @@ class Probe(test_bian_manual.Manual):
     async def exercise(self):
         sock = await self.setup_car()
         totals = Counter()
+        if args.stall:
+            board = self.g.active.control
+            receive = board.receive
+
+            def pause_reader(msg):
+                # Reproduce a blocked loop with an already available ACK. Never used by the runtime.
+                receive(msg)
+                if self.ops[-1] == args.stall:
+                    time.sleep(.255)
+
+            board.receive = pause_reader
         done = asyncio.Event()
         clocks = []
         async def watchdog():
@@ -75,6 +86,9 @@ class Probe(test_bian_manual.Manual):
                     self.assertEqual(effects, 1)
                 if state in ("refused", "no_new_ticket"):
                     self.assertEqual(effects, 0)
+                if args.stall:
+                    self.assertEqual((state, effects), ("refused", 0) if args.stall == "arm" else ("unknown", 1))
+                    self.assertIn(result["reason"], ("late", "timeout"))
                 totals[state] += 1
                 totals["old_tickets"] += int(bool(old))
                 totals["effects"] += effects
@@ -95,16 +109,17 @@ class Probe(test_bian_manual.Manual):
                     if speech.returncode is None:
                         speech.kill()
                         await speech.wait()
-                if code:
-                    raise RuntimeError("concurrent speech probe failed")
         print(json.dumps(dict(n=args.count, translation_units=sum(counts), workers=args.workers,
-                              counts=totals)), flush=True)
+                              stall=args.stall, audio_exit=code if speech else None, counts=totals)), flush=True)
+        if speech and code:
+            raise RuntimeError("concurrent speech probe failed")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=30)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--stall", choices=("arm", "pulse"), help="inject 255 ms loop stall")
     parser.add_argument("--audio", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if not 1 <= args.count <= 200 or not 0 <= args.workers <= 12:

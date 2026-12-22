@@ -14,7 +14,7 @@ from speech_cases import frozen, GROUPS
 class SpeechPolicy(unittest.TestCase):
     def test_reference_cohorts(self):
         frozen()
-        self.assertEqual([len(g) for g in GROUPS.values()], [10, 16, 20])
+        self.assertEqual([len(g) for g in GROUPS.values()], [10, 16, 20, 24])
         self.assertTrue(set(x.text for x in GROUPS["holdout"]).isdisjoint(
             x.text for g in ["original", "dev"] for x in GROUPS[g]))
 

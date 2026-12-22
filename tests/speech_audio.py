@@ -18,7 +18,7 @@ async def samples(tts, case, group, index):
     else:
         cfg = tts.cfg["tts"]
         raw = await run([cfg["binary"], "--path=" + cfg["data"], "--stdout",
-                         "-v", "cmn", "-s", str(case.speed), "--stdin"],
+                         "-v", case.voice, "-s", str(case.speed), "--stdin"],
                         (case.text + "\n").encode())
         audio = array("h", mono24(raw))
     pcm = array("h", (audio[i * 3 // 2] for i in range(len(audio) * 2 // 3)))

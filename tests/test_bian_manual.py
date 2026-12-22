@@ -41,6 +41,7 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         self.delay.set()
         self.count, self.ops = 0, []
         self.replies = []
+        self.tts, self.packets = [], 0
 
         async def reply(msg):
             await self.delay.wait()
@@ -48,7 +49,12 @@ class Manual(unittest.IsolatedAsyncioTestCase):
 
         async def peer():
             async for frame in sock:
+                if frame.type == rt.WSMsgType.BINARY:
+                    self.packets += 1
+                    continue
                 msg = frame.json()
+                if msg["type"] == "tts":
+                    self.tts.append(msg)
                 if msg["type"] != "manual":
                     continue
                 op = msg["op"]
