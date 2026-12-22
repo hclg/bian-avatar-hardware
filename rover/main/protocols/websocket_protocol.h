@@ -25,6 +25,7 @@ private:
     EventGroupHandle_t event_group_handle_;
     std::shared_ptr<WebSocket> websocket_;
     int version_ = 1;
+    bool try_standby_ = false;
 
     void ParseServerHello(const cJSON* root);
     bool SendText(const std::string& text) override;

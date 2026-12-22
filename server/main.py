@@ -4,6 +4,12 @@
 端到端延迟仅 ~1.5秒！0境外代理！全中文高速网络！
 """
 
+if __name__ == "__main__":
+    import os
+    if os.environ.get("BIAN_LEGACY_OPT_IN") != "1":
+        raise SystemExit("Legacy entry disabled. Use server/bian_runtime.py and docs/OPERATIONS.md")
+
+
 import os
 import io
 import time

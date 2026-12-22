@@ -563,8 +563,7 @@ void LcdDisplay::SetupUI() {
 #endif
 void LcdDisplay::SetChatMessage(const char* role, const char* content) {
     if (!setup_ui_called_) {
-        ESP_LOGW(TAG, "SetChatMessage('%s', '%s') called before SetupUI() - message will be lost!",
-                 role, content);
+        ESP_LOGW(TAG, "Chat before SetupUI");
     }
     DisplayLockGuard lock(this);
     if (content_ == nullptr) {
@@ -1136,8 +1135,7 @@ void LcdDisplay::SetPreviewImage(std::unique_ptr<LvglImage> image) {
 
 void LcdDisplay::SetChatMessage(const char* role, const char* content) {
     if (!setup_ui_called_) {
-        ESP_LOGW(TAG, "SetChatMessage('%s', '%s') called before SetupUI() - message will be lost!",
-                 role, content);
+        ESP_LOGW(TAG, "Chat before SetupUI");
     }
     DisplayLockGuard lock(this);
     if (chat_message_label_ == nullptr) {

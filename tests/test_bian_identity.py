@@ -26,6 +26,7 @@ class Identity(unittest.IsolatedAsyncioTestCase):
         self.csv = root / "nvs"
         self.args = {
             "device": "car",
+            "ws_backup": "wss://secondary.invalid/xiaozhi/v1/",
             "client": "unit",
             "ws": "wss://own.invalid/xiaozhi/v1/",
             "ota": "https://own.invalid/xiaozhi/ota/",
@@ -36,6 +37,13 @@ class Identity(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             enroll(
                 self.db, "enroll", dict(self.args, ws="ws://plain.invalid"), self.csv
+            )
+        with self.assertRaises(ValueError):
+            enroll(
+                self.db,
+                "enroll",
+                dict(self.args, ws_backup="ws://insecure.invalid"),
+                self.csv,
             )
         self.csv.write_text("x" * 42)
         enroll(self.db, "migrate", self.args, previous=self.csv)
@@ -50,6 +58,10 @@ class Identity(unittest.IsolatedAsyncioTestCase):
         enroll(self.db, "enroll", self.args, self.csv)
         with self.csv.open() as f:
             token = next(row[3] for row in csv.reader(f) if row[0] == "token")
+        rows = list(csv.reader(self.csv.read_text().splitlines()))
+        self.assertLess(
+            [r[0] for r in rows].index("backup_url"), [r[0] for r in rows].index("bian")
+        )
         self.assertNotIn(token.encode(), self.db.read_bytes())
         if os.name == "posix":
             self.assertEqual(self.csv.stat().st_mode & 0o777, 0o600)

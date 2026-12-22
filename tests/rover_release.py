@@ -81,6 +81,7 @@ def exercise(app, root):
             ota="https://test.invalid/xiaozhi/ota/",
             ws="wss://test.invalid/xiaozhi/v1/",
             backup="https://backup.invalid/xiaozhi/ota/",
+            ws_backup="wss://backup.invalid/xiaozhi/v1/",
             release={"version": "3.2.1", "url": "https://test.invalid/image.bin"},
         ),
         csv,

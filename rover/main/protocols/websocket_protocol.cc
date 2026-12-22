@@ -1,3 +1,5 @@
+#include "opus_frame.h"
+#include "boot_policy.h"
 #include "websocket_protocol.h"
 #include "application.h"
 #include "board.h"
@@ -78,7 +80,10 @@ void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
 
 bool WebsocketProtocol::OpenAudioChannel() {
     Settings settings("websocket", false);
-    std::string url = settings.GetString("url");
+    // Retry on the next explicit session. Never replay buffered audio or commands.
+    const bool standby = try_standby_;
+    try_standby_ = false;
+    std::string url = settings.GetString(standby ? "backup_url" : "url");
     std::string token = settings.GetString("token");
     if (!url.starts_with("wss://") || token.size() < 32) return false;
     int version = settings.GetInt("version");
@@ -86,6 +91,10 @@ bool WebsocketProtocol::OpenAudioChannel() {
         version_ = version;
     }
 
+    websocket_.reset();
+    xEventGroupClearBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
+    session_id_.clear();
+    server_sample_rate_ = server_frame_duration_ = 0;
     error_occurred_ = false;
 
     auto network = Board::GetInstance().GetNetwork();
@@ -108,37 +117,14 @@ bool WebsocketProtocol::OpenAudioChannel() {
 
     websocket_->OnData([this](const char* data, size_t len, bool binary) {
         if (binary) {
-            if (on_incoming_audio_ != nullptr) {
-                if (version_ == 2) {
-                    BinaryProtocol2* bp2 = (BinaryProtocol2*)data;
-                    bp2->version = ntohs(bp2->version);
-                    bp2->type = ntohs(bp2->type);
-                    bp2->timestamp = ntohl(bp2->timestamp);
-                    bp2->payload_size = ntohl(bp2->payload_size);
-                    auto payload = (uint8_t*)bp2->payload;
-                    on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
-                        .sample_rate = server_sample_rate_,
-                        .frame_duration = server_frame_duration_,
-                        .timestamp = bp2->timestamp,
-                        .payload = std::vector<uint8_t>(payload, payload + bp2->payload_size)}));
-                } else if (version_ == 3) {
-                    BinaryProtocol3* bp3 = (BinaryProtocol3*)data;
-                    bp3->type = bp3->type;
-                    bp3->payload_size = ntohs(bp3->payload_size);
-                    auto payload = (uint8_t*)bp3->payload;
-                    on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
-                        .sample_rate = server_sample_rate_,
-                        .frame_duration = server_frame_duration_,
-                        .timestamp = 0,
-                        .payload = std::vector<uint8_t>(payload, payload + bp3->payload_size)}));
-                } else {
-                    on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
-                        .sample_rate = server_sample_rate_,
-                        .frame_duration = server_frame_duration_,
-                        .timestamp = 0,
-                        .payload = std::vector<uint8_t>((uint8_t*)data, (uint8_t*)data + len)}));
-                }
-            }
+            if (session_id_.empty() || !on_incoming_audio_) return;
+            const auto packet = bian::opus(version_, reinterpret_cast<const uint8_t*>(data), len);
+            if (!packet.size) return;
+            on_incoming_audio_(std::make_unique<AudioStreamPacket>(AudioStreamPacket{
+                .sample_rate = server_sample_rate_,
+                .frame_duration = server_frame_duration_,
+                .timestamp = packet.timestamp,
+                .payload = std::vector<uint8_t>(packet.begin, packet.begin + packet.size)}));
         } else {
             // Parse JSON data
             auto root = cJSON_ParseWithLength(data, len);
@@ -147,12 +133,14 @@ bool WebsocketProtocol::OpenAudioChannel() {
                 if (strcmp(type->valuestring, "hello") == 0) {
                     ParseServerHello(root);
                 } else {
-                    if (on_incoming_json_ != nullptr) {
+                    auto session = cJSON_GetObjectItem(root, "session_id");
+                    if (on_incoming_json_ && !session_id_.empty() &&
+                        cJSON_IsString(session) && session_id_ == session->valuestring) {
                         on_incoming_json_(root);
                     }
                 }
             } else {
-                ESP_LOGE(TAG, "Missing message type, data: %s", std::string(data, len).c_str());
+                ESP_LOGE(TAG, "Missing message type");
             }
             cJSON_Delete(root);
         }
@@ -181,7 +169,9 @@ bool WebsocketProtocol::OpenAudioChannel() {
     if (auto connected = websocket_->Connect(url.c_str()); !connected) {
         ESP_LOGE(TAG, "Failed to connect to websocket server: %s",
                  connected.error().ToString().c_str());
-        SetError(Lang::Strings::SERVER_NOT_CONNECTED, url);
+        try_standby_ = !standby && bian::unavailable(connected.error().code) &&
+                       settings.GetString("backup_url").starts_with("wss://");
+        SetError(Lang::Strings::SERVER_NOT_CONNECTED);
         return false;
     }
 
@@ -239,23 +229,22 @@ void WebsocketProtocol::ParseServerHello(const cJSON* root) {
         return;
     }
 
-    auto session_id = cJSON_GetObjectItem(root, "session_id");
-    if (cJSON_IsString(session_id)) {
-        session_id_ = session_id->valuestring;
-        ESP_LOGI(TAG, "Session ID: %s", session_id_.c_str());
-    }
-
-    auto audio_params = cJSON_GetObjectItem(root, "audio_params");
-    if (cJSON_IsObject(audio_params)) {
-        auto sample_rate = cJSON_GetObjectItem(audio_params, "sample_rate");
-        if (cJSON_IsNumber(sample_rate)) {
-            server_sample_rate_ = sample_rate->valueint;
-        }
-        auto frame_duration = cJSON_GetObjectItem(audio_params, "frame_duration");
-        if (cJSON_IsNumber(frame_duration)) {
-            server_frame_duration_ = frame_duration->valueint;
-        }
-    }
+    auto session = cJSON_GetObjectItem(root, "session_id");
+    auto audio = cJSON_GetObjectItem(root, "audio_params");
+    auto version = cJSON_GetObjectItem(root, "version");
+    if (!session_id_.empty() || !cJSON_IsString(session) || !session->valuestring[0] ||
+        !cJSON_IsObject(audio) || !cJSON_IsNumber(version) || version->valuedouble != version_) return;
+    auto rate = cJSON_GetObjectItem(audio, "sample_rate");
+    auto duration = cJSON_GetObjectItem(audio, "frame_duration");
+    auto channels = cJSON_GetObjectItem(audio, "channels");
+    auto format = cJSON_GetObjectItem(audio, "format");
+    if (!cJSON_IsString(format) || strcmp(format->valuestring, "opus") != 0 ||
+        !cJSON_IsNumber(channels) || channels->valuedouble != 1 ||
+        !cJSON_IsNumber(rate) || rate->valuedouble != 24000 ||
+        !cJSON_IsNumber(duration) || duration->valuedouble != OPUS_FRAME_DURATION_MS) return;
+    session_id_ = session->valuestring;
+    server_sample_rate_ = rate->valueint;
+    server_frame_duration_ = duration->valueint;
 
     xEventGroupSetBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
 }
