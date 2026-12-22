@@ -113,6 +113,27 @@ def copy_approved(spec, out):
     return meta
 
 
+def wheel_tags(archive, filename):
+    # The universal hash lock includes more than one platform and ABI.
+    # Verify the filename against the hashed WHEEL metadata as well.
+    tag_files = [n for n in archive.namelist() if n.endswith(".dist-info/WHEEL")]
+    if len(tag_files) != 1:
+        raise ValueError("missing or ambiguous wheel tags")
+    tags = BytesParser().parsebytes(archive.read(tag_files[0])).get_all("Tag", [])
+    def expand(tag):
+        parts = tag.split("-")
+        if len(parts) != 3:
+            raise ValueError("malformed wheel tag")
+        return {(interpreter,abi,platform_tag)
+                for interpreter in parts[0].split(".")
+                for abi in parts[1].split(".")
+                for platform_tag in parts[2].split(".")}
+    declared = set().union(*(expand(tag) for tag in tags))
+    filename_tags = expand("-".join(filename[:-4].rsplit("-",3)[1:]))
+    if not filename_tags or not filename_tags.issubset(declared):
+        raise ValueError("wheel filename differs from embedded tags")
+
+
 def wheel_inventory(folder, lock, platform_tag):
     licenses = {}
     for whl in folder.iterdir():
@@ -124,6 +145,7 @@ def wheel_inventory(folder, lock, platform_tag):
         ):
             raise ValueError("unlocked wheel")
         with zipfile.ZipFile(whl) as z:
+            wheel_tags(z, whl.name)
             data = BytesParser().parsebytes(
                 z.read(next(n for n in z.namelist() if n.endswith(".dist-info/METADATA")))
             )
@@ -161,6 +183,11 @@ def stage_speech(folder, out, target):
     for name in inventory:
         shutil.copyfile(folder / name, dest / name)
     wheel_inventory(dest, lock, tag)
+    resolve_wheels(dest, lock, tag)
+    return inventory
+
+
+def resolve_wheels(dest, lock, tag):
     command = [sys.executable, "-I", "-m", "pip", "--isolated", "--disable-pip-version-check",
                "install", "--dry-run", "--ignore-installed", "--no-index", "--no-cache-dir",
                "--only-binary=:all:", "--require-hashes", "--find-links", str(dest), "-r", str(lock)]
@@ -168,7 +195,6 @@ def stage_speech(folder, out, target):
         command += ["--platform", tag, "--implementation", "cp", "--abi", "cp312",
                     "--python-version", "3.12"]
     subprocess.run(command, check=True)
-    return inventory
 
 
 def stage_open_zh(folder, destination, record):
@@ -215,6 +241,10 @@ def check_assets(role, assets, full=False, inference=False):
 
 
 def build(args):
+    if getattr(args,"offline",False) and not args.wheels:
+        raise ValueError("offline preparation requires --wheels")
+    if args.wheels and (not args.wheels.is_dir() or args.wheels.is_symlink()):
+        raise ValueError("expected a local wheelhouse")
     out = args.folder.resolve()
     out.mkdir(parents=True, exist_ok=False)
     role = args.role
@@ -287,6 +317,7 @@ def build(args):
     else:
         wheels(out / "wheels", args.target)
     licenses = wheel_inventory(out / "wheels", ROOT / "runtime/requirements.lock", TARGETS[args.target])
+    resolve_wheels(out/"wheels",ROOT/"runtime/requirements.lock",TARGETS[args.target])
     if getattr(args, "speech_wheels", None):
         if role != "gateway" or args.target not in ("linux", "host"):
             raise ValueError("speech wheels require Linux or host gateway media")
@@ -381,6 +412,7 @@ if __name__ == "__main__":
             for flag in ("assets", "nuget", "wheels", "speech-wheels"):
                 p.add_argument("--" + flag, type=Path)
             p.add_argument("--full", action="store_true")
+            p.add_argument("--offline", action="store_true", help="require local wheelhouse, never fetch")
         else:
             p.add_argument("--digest", required=True)
         if cmd in ("install", "voice", "inference", "open-zh", "kws"):

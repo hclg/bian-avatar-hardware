@@ -88,6 +88,20 @@ class Bundle(unittest.TestCase):
                     bian_kit.stage_speech(source, Path(folder), "linux")
                 self.assertFalse((Path(folder) / "speech-wheels").exists())
 
+    def test_offline_has_no_implicit_download_and_checks_embedded_platform(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        with patch.object(bian_kit, "wheels", side_effect=AssertionError("implicit download")):
+            with self.assertRaisesRegex(ValueError,"offline"):
+                bian_kit.build(SimpleNamespace(offline=True,wheels=None))
+        archive = Mock()
+        archive.namelist.return_value = ["synthetic.dist-info/WHEEL"]
+        archive.read.return_value = b"Tag: cp312-cp312-win_amd64\n"
+        bian_kit.wheel_tags(archive,"synthetic-1-cp312-cp312-win_amd64.whl")
+        for wrong in ("cp312-cp312-manylinux_2_28_x86_64","cp310-cp310-win_amd64","py3-none-any"):
+            with self.assertRaisesRegex(ValueError,"tags"):
+                bian_kit.wheel_tags(archive,"synthetic-1-"+wrong+".whl")
+
     def test_wrong_install_target_fails_before_writing(self):
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as folder:

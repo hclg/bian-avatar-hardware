@@ -49,6 +49,26 @@ def exercise(args, temp):
         "--output", temp / "wpf")
     if (temp / "wpf/Bian_Desktop_V4.exe").read_bytes()[:2] != b"MZ":
         raise ValueError("missing desktop output")
+    if args.targets:
+        for role,target,options in (
+                ("gateway","linux",("--speech-wheels",args.targets/"speech")),
+                ("hub","windows",("--nuget",args.feed.resolve()))):
+            media = temp/target
+            run(*kit, "prepare", media, "--offline", "--role", role, "--target", target,
+                "--wheels", args.targets/target, *options)
+            digest = hashlib.sha256((media/"manifest.json").read_bytes()).hexdigest()
+            run(*kit,"verify",media,"--digest",digest)
+            print("PASS: offline CPython 3.12 dependency resolution and package integrity", target, role)
+        # The lock includes both operating systems. A renamed Windows
+        # extension retains its whitelisted digest but must fail on Linux.
+        wrong = temp/"wrong"
+        wrong.mkdir()
+        for wheel in (args.targets/"windows").glob("*.whl"):
+            shutil.copyfile(wheel,wrong/wheel.name.replace("win_amd64","manylinux_2_28_x86_64"))
+        run(*kit,"prepare",temp/"spoof","--offline","--role","gateway","--target","linux",
+            "--wheels",wrong,expected=1)
+        if (temp/"spoof/manifest.json").exists():
+            raise ValueError("relabeled binary accepted")
     for role in ("gateway", "hub"):
         media = temp / role
         install = temp / (role + "-installed")
@@ -56,7 +76,7 @@ def exercise(args, temp):
         with_speech = role == "gateway" and args.speech_wheels
         if with_speech:
             extra = ("--speech-wheels", args.speech_wheels.resolve())
-        run(*kit, "prepare", media, "--role", role, "--target", "host", "--wheels",
+        run(*kit, "prepare", media, "--offline", "--role", role, "--target", "host", "--wheels",
             args.wheels.resolve(), *extra)
         digest = hashlib.sha256((media / "manifest.json").read_bytes()).hexdigest()
         run(*kit, "verify", media, "--digest", digest)
@@ -117,7 +137,10 @@ if __name__ == "__main__":
     for name in ("wheels", "feed", "opus"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--speech-wheels", type=Path)
+    parser.add_argument("--targets",type=Path,help="offline linux, windows and speech wheel directories")
     options = parser.parse_args()
+    if options.targets:
+        options.targets = options.targets.resolve(strict=True)
     if sys.version_info[:2] != (3,12) or not shutil.which("dotnet"):
         parser.error("need Python 3.12 with locked runtime packages and a pinned dotnet SDK")
     with tempfile.TemporaryDirectory() as folder:
