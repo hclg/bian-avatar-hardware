@@ -147,12 +147,6 @@ class Loop:
         return pending.result()
 
 
-def expected_proposal(literal, field):
-    # Test-only oracle from the frozen span, independent of the production parser.
-    left, join, right = re.split("(并且|或者|和|且|或)",literal)
-    return dict(first=left,join=join,second=right,field=field)
-
-
 async def run(root, opus, provider=None, *, held=False):
     cases = HOLDOUT if held else CASES
     raw, rows, rejected, waits, total_ms = [], [], [], [], []
@@ -193,7 +187,7 @@ async def run(root, opus, provider=None, *, held=False):
             waits.append(round(1000*(time.monotonic()-start),2))
             if device.queries != before or read.called:
                 raise AssertionError("premature read")
-            expected_doc = expected_proposal(literal,field)
+            expected_doc = dict(condition=literal,field=field)
             match = raw[count:] == [expected_doc] if provider else None
             row = agent.recent()
             result = dict(index=index,scenario=scenario,proposed=match,validated=False,correct=False)

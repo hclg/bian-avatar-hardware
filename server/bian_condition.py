@@ -26,18 +26,19 @@ for tens in range(1, 10):
         LEVELS[text] = str(10*tens+ones)
 LEVELS["一百"] = "100"
 
-_TERM = rf"(?:电池电量|电量|音量)(?:{'|'.join(OPS)})(?:百分之)?[0-9{DIGITS}十百]{{1,3}}[%％]?"
-_SENSOR = re.compile(
-    rf"(?P<sensor>电池电量|电量|音量)(?P<op>{'|'.join(OPS)})(?P<prefix>百分之)?"
-    rf"(?P<level>[0-9{DIGITS}十百]{{1,3}})(?P<suffix>[%％])?")
+_TERM = (rf"(电池电量|电量|音量)({'|'.join(OPS)})(百分之)?"
+         rf"([0-9{DIGITS}十百]{{1,3}})([%％])?")
 
 
 def term(span):
-    m = _SENSOR.fullmatch(span)
-    if not m or m["prefix"] and m["suffix"] or m["level"] not in LEVELS:
+    m = re.fullmatch(_TERM, span)
+    if not m:
         return None
-    subject = "volume" if m["sensor"] == "音量" else "battery"
-    return subject, OPS[m["op"]] + LEVELS[m["level"]]
+    sensor, op, prefix, level, suffix = m.groups()
+    if prefix and suffix or level not in LEVELS:
+        return None
+    subject = "volume" if sensor == "音量" else "battery"
+    return subject, OPS[op] + LEVELS[level]
 
 
 # Require a single literal predicate, an explicit check verb, and one read-only field.
@@ -100,27 +101,21 @@ def steps(condition):
 
 
 def proposal(numeric=False, *, pair=False):
-    if pair:
-        term_schema = dict(type="string", maxLength=24)
-        schema = dict(type="object", additionalProperties=False, required=["first","join","second","field"],
-                      properties=dict(first=term_schema, join={"enum":["且","并且","和","或","或者","unknown"]},
-                                      second=term_schema, field={"enum":[*FIELDS,"unknown"]}))
-        instructions = (
-            "按原文顺序提取四个字段，每个字段逐字复制。只输出JSON，缺失填unknown，不计算或执行。"
-            "first和second分别是第一和第二个条件，各自从电量、音量或电池电量开始，到数字及百分号结束。"
-            "保留否定词、中文数字和原单位，不含引导语。join是两个条件之间的原连接词，field是要检查的偏好名。"
-            '例：如果电量低于15%且音量超过十就查颜色，输出'
-            '{"first":"电量低于15%","join":"且","second":"音量超过十","field":"颜色"}。')
-        return instructions, dict(type="json_object", schema=schema)
-    if numeric:
+    if numeric or pair:
         schema = dict(type="object", additionalProperties=False, required=["condition", "field"],
-                      properties=dict(condition=dict(type="string", maxLength=24),
+                      properties=dict(condition=dict(type="string", maxLength=64 if pair else 24),
                                       field={"enum":[*FIELDS, "unknown"]}))
         instructions = (
             "逐字摘抄两个片段到JSON，不要计算、执行或修改原文。"
             "condition只抄从电量、电池电量或音量开始到数值及百分号结束的条件，保留否定词。"
             "field只抄后面要核对的一个偏好名。缺失填unknown。"
             '例：若音量大于15%就检查饮品，输出{"condition":"音量大于15%","field":"饮品"}。')
+        if pair:
+            instructions = (
+                "逐字复制两个条件及它们之间的连接词，合成一个连续的原文片段填入condition。"
+                "从首个电池电量、电量或音量开始，到第二个数值及百分号结束，保留否定词、汉字数字、单位和连接词。"
+                "field只摘抄要核对的一个偏好名。不确定填unknown。不得计算或执行。"
+                '例：若电量低于15%且音量超过十就查颜色，输出{"condition":"电量低于15%且音量超过十","field":"颜色"}。')
         return instructions, dict(type="json_object", schema=schema)
 
     # All choices remain available, including refusal. Comparisons stay bound to the original text.
@@ -136,9 +131,8 @@ def proposal(numeric=False, *, pair=False):
 
 def bind(doc, condition, goal=""):
     if isinstance(condition, Pair):
-        match = _PAIR.fullmatch(goal)
-        if (not match or parse_pair(goal) != condition or
-                doc != {k: match[k] for k in ("first","join","second","field")}):
+        if (parse_pair(goal) != condition or
+                doc != {"condition": condition.literal, "field": condition.field}):
             raise ValueError("unverified compound predicate")
         return steps(condition)
     if condition[1]:

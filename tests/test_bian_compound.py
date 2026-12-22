@@ -41,7 +41,7 @@ class Compound(unittest.IsolatedAsyncioTestCase):
         for goal, span, a, b, join, field, *_ in CASES:
             rule = cond.parse_pair(goal)
             self.assertEqual(tuple(rule),(a,b,join,field,span))
-            actual = cond.bind(bench.expected_proposal(span,field),rule,goal)
+            actual = cond.bind(dict(condition=span,field=field),rule,goal)
             self.assertEqual(bian_plan.validate(actual,set()),actual)
             for forged in (actual[1:], actual[::-1], [*actual[:2],dict(actual[2],tool="ensure",arg="qqmusic")],
                            [actual[0],dict(actual[1],when="1:true"),actual[2]]):
@@ -54,13 +54,11 @@ class Compound(unittest.IsolatedAsyncioTestCase):
     async def test_model_may_not_drop_negate_reorder_or_add(self):
         loop = await self.start(True)
         text, span, *_ = CASES[0]
-        expected = bench.expected_proposal(span,"颜色")
-        responses = [bench.expected_proposal(x,"颜色") for x in (
-            span.replace("且","或"),span.replace("不",""),span.replace("37","38"),
-            span.replace("%",""),"且".join(reversed(span.split("且"))))]
-        responses += [dict(expected,field="称呼"),dict(expected,value=67),dict(steps=[]),
-                      {k:v for k,v in expected.items() if k!="second"},
-                      dict(expected,second="unknown"),dict(condition=span,field="颜色")]
+        expected = dict(field="颜色",condition=span)
+        responses = [dict(expected,condition=x) for x in (
+            "电量不低于37%",span.replace("且","或"),span.replace("不",""),
+            span.replace("37","38"),span.replace("%",""),"且".join(reversed(span.split("且"))))]
+        responses += [dict(expected,field="称呼"),dict(expected,value=67),dict(steps=[])]
         for doc in responses:
             raw = json.dumps(dict(choices=[dict(message=dict(content=json.dumps(doc)))]))
             with patch("bian_plan.request",return_value=raw) as request:

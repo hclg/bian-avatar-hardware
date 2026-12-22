@@ -241,12 +241,12 @@ class Planner:
         request_rule = pair or condition.parse(goal)
         if not request_rule and re.search(r"电量|电池|音量", goal):
             raise ValueError("ambiguous numeric request")
+        numeric = bool(pair or (request_rule and request_rule[1]))
         typed = bool(self.cfg.get("paired_conditions") and request_rule)
-        if request_rule and request_rule[1] and not typed:
+        if numeric and not typed:
             raise ValueError("numeric conditions disabled")
         if typed:
-            instruction, response_format = condition.proposal(
-                numeric=bool(request_rule[1]), pair=pair is not None)
+            instruction, response_format = condition.proposal(numeric=numeric, pair=pair is not None)
         elif self.cfg.get("constrained"):
             options = goal_registry(self.a.hub.allowed, payload)
             response_format = bounded_format(options)
@@ -296,7 +296,7 @@ class Planner:
                 raise ValueError()
             steps = validate(doc["steps"], self.a.hub.allowed, payload.get("goal"))
             if request_rule:
-                if (not typed and request_rule[1]) or steps != condition.steps(request_rule):
+                if steps != condition.steps(request_rule):
                     raise ValueError("condition changed")
             elif goal:
                 verify_dependencies(goal, steps)
