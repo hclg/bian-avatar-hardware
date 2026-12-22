@@ -23,12 +23,34 @@ def assert_source():
         raise ValueError("changed labels")
 
 
+def dialogue_stages(rows):
+    """Frozen dialogue only. Count observations, never export text, IDs or stage logs."""
+    result = {}
+    for goal in ("greeting","status"):
+        group = [r for r in rows if r["goal"]==goal]
+        result[goal] = dict(
+            n=len(group),during_playback=sum(r["playback_frames"]>0 for r in group),
+            listening_frames=sum(r["listening_frames"] for r in group),
+            barge_frames=sum(r["barge_frames"] for r in group),
+            absent=sum(not r["events"] for r in group),
+            routed=sum("intent" in r for r in group),
+            exact=sum(r["exact"] for r in group),
+            addressed=sum(r["raw_address_ok"] for r in group),
+            unavailable=sum(r["status"]=="unavailable" for r in group),
+            queried=sum(r["reads"]>0 for r in group),
+            with_audio=sum(r["packets"]>0 for r in group),
+            wrong_audio=sum(r["packets"]>0 and not r["ok"] for r in group),
+            correct=sum(r["ok"] for r in group))
+    return result
+
+
 def aggregate(rows):
     result = totals("v2","continuous",rows,76)
     for key in ("source_miss","source_false","ack","by_source"):
         result[key] = sum(int(r[key]) for r in rows)
     for key in ("request_ms","ack_ms","stop_ms","first_ms"):
         result[key] = distribution(r[key] for r in rows if key in r)
+    result["dialogue"] = dialogue_stages(rows)
     result["absent"] = sum(not r["events"] for r in rows)
     result["multiple"] = sum(r["events"]>1 for r in rows)
     return result

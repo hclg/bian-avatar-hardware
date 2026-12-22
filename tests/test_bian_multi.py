@@ -14,6 +14,20 @@ from worker_probe import fixture,worker,until
 
 
 class Protocol(unittest.IsolatedAsyncioTestCase):
+    def test_dialogue_diagnostics_only_expose_group_counts(self):
+        from multi_eval import dialogue_stages
+        row = dict(goal="status",playback_frames=1,listening_frames=12,barge_frames=1,
+                   events=1,status="unavailable",intent="chat",exact=True,raw_address_ok=True,
+                   reads=1,packets=2,ok=False,reply="private",speaker="private")
+        silent = dict(row,events=0,reads=0,packets=0,exact=False,raw_address_ok=False,status="no_segment")
+        del silent["intent"]
+        data = dialogue_stages([row,silent])
+        self.assertEqual(data["status"],dict(n=2,during_playback=2,listening_frames=24,
+            barge_frames=2,absent=1,routed=1,exact=1,addressed=1,unavailable=1,queried=1,
+            with_audio=1,wrong_audio=1,correct=0))
+        self.assertTrue(all(type(v) is int for group in data.values() for v in group.values()))
+        self.assertNotIn("private",json.dumps(data))
+
     def test_no_early_keyword_or_cross_role_result(self):
         for kind in KINDS:
             lane = Decoder(kind,{},2)
