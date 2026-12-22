@@ -70,6 +70,23 @@ Windows Hub 的本机偏好需要 `agent=true`、独立 profile 和本机桌面�
 
 数据库、预算、注册表及日志分别用独立文件，不得复用 SQLite 的 -wal、-shm、-journal。配置预检对已有库做只读 quick_check，损坏或重叠时停止，先在副本检查再恢复匹配版本，不能删除限额库重置额度。断线或取消时已提交的预算可能消耗一次额度，没有自动补发。预算 SQLite 和成本日志写入不再占用事件循环。语音端最多保留 64 个待写事件，超过上限或磁盘写失败时健康接口 journal_ok 为假。该字段只说明本进程观察到的写入错误，关闭日志或进程崩溃也可能缺记录。不能仅凭成本文件推断完整账单。
 
+## 代理与重连验收
+
+两端使用同版代码。仅在隔离测试目录执行。第一条命令可在网关安装包内运行，第二条在源码根目录用两份同宿主、已校验并安装的角色包运行。CADDY 指向预先核准的可执行文件，另需支持 req -addext 的 OpenSSL 与本机 Opus。测试不要求生产域名或用户凭据。网关包附带 docs/BOUNDED.md、rover/UPSTREAM.md 和许可文件，构建固件仍需完整仓库及独立 SDK。
+
+```sh
+.venv/bin/python -I -B tests/proxy_offline.py --caddy "$CADDY" --opus "$OPUS_LIBRARY"
+
+# 源码检出目录。G 和 H 分别为同宿主网关及 Hub 安装目录的绝对路径
+BIAN_TEST_OPUS="$OPUS_LIBRARY" BIAN_TEST_GATEWAY_PACKAGE="$G" BIAN_TEST_HUB_PACKAGE="$H" \
+  .venv/bin/python -I -B -W error -m unittest discover -s tests -p 'test_bian_process.py'
+BIAN_TEST_OPUS="$OPUS_LIBRARY" .venv/bin/python -I -B -W error -m unittest discover -s tests -p 'test_bian_lifecycle.py'
+```
+
+- 代理自检使用临时证书、注册库与端口。用真实 Caddy 适配随包 Caddyfile，仅将监听器限定到回环。直连部分使用 HTTP 和 WS，代理部分校验临时证书并用 HTTPS 和 WSS。两组都应返回 OTA GET/POST 各 200、设备和桥握手各 101、缺失或错用凭据及 Origin 反例 403 和四个 401。七个未公开路径一律 404。不要把健康检查或桌面接口公开。未提供 Caddy 时完整回归会单列缺验。
+- 分进程自检启动包内真实网关和 Hub。模拟设备用文字入口，模拟启动和进程查询只记本次次数，模拟记忆服务只统计 HTTP 方法并返回 503。注册表和环境令牌两种模式均须在设备主动关闭后两秒内报告离线，缺撤权回执只显示未知。设备先连时不得依赖共享查询才显示候选。跨重连的旧提案不得执行。相同 Device-Id 更换客户端并重启两端后，旧称呼须在重新配对前不可读。测试对照仅在重新授权、重新提案和确认后收到一次请求。
+- 两端升级前备份匹配的配置与数据库，保留最新吊销记录。若需回退，应先关闭共享及对照、撤销旧设备配对，避免将仍有旧授权的数据库交给早期版本。旧版网关与新 Hub 之间不能沿用旧短标识配对。重连不会恢复授权。测试不验证实际 DNS、证书链、用户登录、真实设备和机械停机。
+
 ## 两端上线前检查
 
 - 每端在版本目录运行 `.venv/bin/python server/bian_runtime.py data/gateway.toml --check` 或 Windows 对应解释器与 Hub 配置。检查配置和本地依赖，不请求外部服务。配置离线识别时会加载模型，启用[进程隔离](RECOVERY.md)还会拉起并关闭受管子进程，启用 stop_guard 会用本地 eSpeak NG 生成合成模板。网关 acoustic_v2 可选[本地特征与多进程](MULTI.md)，分包不附特征和语音资产。检查 /health、/ready 后仍要跑语音和配对验收。未启用桥和提供方时不能据此宣称链路已接通。
