@@ -41,6 +41,10 @@ def check(config):
         item = config[name]
         if name in ("asr", "tts") and role != "gateway":
             raise ValueError("speech providers belong on the gateway")
+        if name == "asr" and item.get("engine") == "paraformer-small":
+            if config.get("address", "enforce") != "enforce":
+                raise ValueError("local read-only speech requires enforced addressing")
+            continue  # Providers verifies all file digests and loads the native session.
         if "engine" in item and item["engine"] != {"asr": "vosk", "tts": "espeak-ng"}.get(name):
             raise ValueError("unsupported speech engine")
         if name == "asr" and item.get("engine") == "vosk":

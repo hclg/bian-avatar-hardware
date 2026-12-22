@@ -217,6 +217,8 @@ class Voice:
         self.session = uuid.uuid4().hex
         self.control = BoardControl(self)
         self.stops = set()
+        self.scans = set()
+        self.barge = Segment(gateway.cfg.get("threshold", 450))
         self.recognition = None
         self.segment = Segment(gateway.cfg.get("threshold", 450))
         self.codec = self.task = self.discovery = None
@@ -226,7 +228,7 @@ class Voice:
         self.history = []
         self.epoch = self.speaker = None
         self.block_shared = False
-        self.last_reply = self.wake_until = 0
+        self.last_reply = self.wake_until = self.read_until = 0
         self.manual = self.playing = self.listening = False
 
     def valid(self):
@@ -317,6 +319,7 @@ class Voice:
     def emergency(self):
         # A following abort/listen can cancel narration, never the brake itself.
         self.control.invalidate()
+        self.read_until = 0
         job = asyncio.create_task(self.brake())
         self.stops.add(job)
         job.add_done_callback(self.stops.discard)
@@ -396,6 +399,7 @@ class Voice:
         if self.task and not self.task.done():
             self.task.cancel()
         self.segment.clear()
+        self.barge.clear()
         if self.recognition:
             self.recognition.cancel()
             self.recognition = None
@@ -407,6 +411,7 @@ class Voice:
         await asyncio.gather(
             *(t for t in (self.task, self.discovery, *self.stops) if t), return_exceptions=True
         )
+        await asyncio.gather(*self.scans, return_exceptions=True)
         if self.codec:
             self.codec.close()
 
@@ -418,13 +423,41 @@ class Voice:
             await self.send("tts", state="stop")
             self.playing = False
 
+    def scan(self, audio, playback=None):
+        guard = self.g.providers.guard
+        if not guard or not audio or len(self.scans) >= 2:
+            return None
+
+        async def check():
+            cue = await asyncio.to_thread(guard.detect, audio)
+            if self.g.active is not self or self.ws.closed:
+                return None, None
+            brake = self.emergency() if cue == "stop" else None
+            if cue and playback is not None and playback is self.task and self.playing:
+                await self.interrupt()
+            return cue, brake
+
+        # Cancelling narration must not cancel the check for an already completed segment.
+        job = asyncio.create_task(check())
+        self.scans.add(job)
+        def done(task):
+            self.scans.discard(task)
+            if not task.cancelled():
+                task.exception()
+        job.add_done_callback(done)
+        return job
+
     async def read(self):
         while not self.ws.closed and self.g.active is self:
             msg = await self.ws.receive(timeout=120)
             if not self.valid():
                 return
             if msg.type == WSMsgType.BINARY:
-                if self.listening and not self.playing:
+                if self.playing and self.g.providers.guard:
+                    pcm = self.codec.decode(unframe(self.version, msg.data))
+                    if self.barge.push(pcm):
+                        self.scan(self.barge.flush(), self.task)
+                elif self.listening and not self.playing:
                     pcm = self.codec.decode(unframe(self.version, msg.data))
                     done = self.segment.push(pcm)
                     model = self.g.providers.recognizer
@@ -464,6 +497,8 @@ class Voice:
                     if state == "detect":
                         self.wake_until = time.monotonic() + 6
                 elif state == "stop":
+                    if self.playing:
+                        self.scan(self.barge.flush(), self.task)
                     await self.finish_segment()
                     self.listening = False
                 elif state == "text" and self.g.cfg.get("text_input") is True:
@@ -490,11 +525,12 @@ class Voice:
                 return
         brake = self.emergency() if text and direct_stop(text) else None
         await self.interrupt()
-        self.task = asyncio.create_task(self.process(audio, text, recognition, brake))
+        scan = self.scan(audio)
+        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
 
-    async def process(self, audio, text, recognition=None, brake=None):
+    async def process(self, audio, text, recognition=None, brake=None, scan=None):
         turn = self.g.meter.turn()
         status = "failed"
         try:
@@ -519,17 +555,43 @@ class Voice:
             if speaker:
                 self.speaker = speaker
             now = time.monotonic()
+            limited = bool(audio and self.g.providers.read_only)
+            follow = (limited and now < self.read_until and not self.block_shared
+                      and text.strip() in ("在吗", "你在吗", "你好", "系统状态", "机器人状态", "硬件状态"))
+            self.read_until = 0
             choice = route(
                 text,
-                wake=now < self.wake_until,
+                wake=now < self.wake_until or follow,
                 manual=self.manual,
                 age=now - self.last_reply,
                 mode=self.g.mode,
                 turn=turn,
                 **evidence,
-                grants={"app"} if self.g.cfg.get("app") is True else (),
+                grants={"app"} if not limited and self.g.cfg.get("app") is True else (),
             )
             self.wake_until = 0
+            if scan:
+                cue, brake = await asyncio.shield(scan)
+                if brake and choice.intent != "brake":
+                    # No acoustic rewriting or conversational authorization. Never say "stopped".
+                    key = turn.attempt("tool", "local")
+                    try:
+                        await asyncio.shield(brake)
+                        status = "ignored"  # No conversational turn from an acoustic stop.
+                    finally:
+                        turn.record(key, "local", calls=1)
+                    return
+                if cue == "silence" and choice.intent != "brake":
+                    status = "cancelled"
+                    return
+            if (limited and recognition.greeting and choice.reason == "expired"
+                    and not self.block_shared):
+                # An isolated acoustic wake + independently decoded greeting may only
+                # get a read-only reply. Never grant access or change the transcript.
+                await self.say("我在。", turn)
+                self.read_until = time.monotonic() + 6
+                status = "replied"
+                return
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
                 status = "cancelled" if choice.intent == "silence" else "ignored"
                 if choice.address == "STANDBY":
@@ -537,6 +599,11 @@ class Voice:
                     self.history.clear()
                     self.listening = False
                     await self.ws.close()
+                return
+            if limited and choice.intent == "chat" and command(text) not in (
+                "", "在吗", "在吗？", "你好", "你在吗", "系统状态", "机器人状态", "硬件状态"
+            ):
+                status = "ignored"
                 return
             reply, status = await self.respond(text, choice, turn, brake)
             if self.playing:
@@ -557,6 +624,8 @@ class Voice:
                 # A synthesis fault must not repeat an action or hide its actual result.
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
+            if limited and status in ("replied", "verified"):
+                self.read_until = self.last_reply + 6
         except asyncio.CancelledError:
             status = "cancelled"
             raise
@@ -663,6 +732,7 @@ class Voice:
         if not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
         if not self.playing:
+            self.barge.clear()
             self.playing = True
             await self.send("tts", state="start")
         await self.send("tts", state="sentence_start", text=reply)

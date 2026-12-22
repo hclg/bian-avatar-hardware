@@ -11,6 +11,7 @@ import aiohttp
 from bian_limits import DailyLimit
 from bian_media import mono24, wav
 from bian_speech import Vosk
+from bian_spot import Guard, Paraformer
 
 
 class Unavailable(Exception):
@@ -90,7 +91,21 @@ class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
         self.budget = DailyLimit(cfg)
-        self.recognizer = Vosk(cfg["asr"]) if cfg.get("asr", {}).get("engine") == "vosk" else None
+        asr = cfg.get("asr", {})
+        self.guard = None
+        self.read_only = asr.get("engine") == "paraformer-small"
+        if self.read_only:
+            if (type(asr.get("stop_guard", False)) is not bool
+                    or cfg.get("address", "enforce") != "enforce"
+                    or cfg.get("tts", {}).get("engine") != "espeak-ng"):
+                raise ValueError("read-only speech requires local TTS and enforce mode")
+            self.recognizer = Paraformer(asr)
+            if asr.get("stop_guard"):
+                self.guard = Guard(cfg["tts"])
+        else:
+            if "stop_guard" in asr or "wake_model" in asr:
+                raise ValueError("acoustic cues require read-only local ASR")
+            self.recognizer = Vosk(asr) if asr.get("engine") == "vosk" else None
         self.timeout = float(cfg.get("timeout", 10))
         if not 0 < self.timeout <= 60:
             raise ValueError("provider timeout must be in (0,60] seconds")

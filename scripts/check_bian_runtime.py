@@ -102,6 +102,9 @@ def check():
                 top = item.split(".")[0]
                 if top in declared:
                     pending.append(top)
+                elif name == "bian_spot" and top in {"numpy", "sherpa_onnx"}:
+                    # Only this explicitly selected provider may load the optional wheel set.
+                    continue
                 elif top not in sys.stdlib_module_names and top not in (
                     "aiohttp",
                     "psutil",

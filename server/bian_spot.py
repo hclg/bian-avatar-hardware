@@ -1,0 +1,200 @@
+"""Optional local acoustic cues. Never create transcripts, tool calls or grants."""
+
+from array import array
+import hashlib
+import itertools
+from pathlib import Path
+import subprocess
+import threading
+
+from bian_media import mono24
+
+
+PARA = {
+    "model_int8.onnx": "3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec",
+    "vocab.txt": "4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa",
+}
+SUFFIX = "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+KWS = {
+    "encoder" + SUFFIX: "017af32f2c0138f931d05fbc009ee864295e910aff304f77d2f563815fc834fb",
+    "decoder" + SUFFIX: "fe53b8d6a07bc5373d1770649025a5a985c8fb3dab70323386a1b73aacba0546",
+    "joiner" + SUFFIX: "431de10b554f134ef8af320feea2db337e641290449a3d3f6cb6e5f5fd2c9c3d",
+    "tokens.txt": "72316508d9119696145abc6f1f8cdc46287535c34e5ce7e595f845cb1499cf2e",
+}
+
+
+def checked(folder, hashes):
+    root = Path(folder)
+    for name, expected in hashes.items():
+        path = root / name
+        if not root.is_absolute() or path.is_symlink() or not path.is_file():
+            raise ValueError("missing offline speech file: " + name)
+        with path.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+                raise ValueError("offline speech digest mismatch: " + name)
+    return root
+
+
+class Paraformer:
+    """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
+
+    def __init__(self, cfg):
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard"}:
+            raise ValueError("unexpected local ASR option")
+        model = checked(cfg.get("model", ""), PARA)
+        wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
+        try:
+            import sherpa_onnx as so
+            import numpy
+        except ImportError as exc:
+            raise ValueError("install runtime/requirements-speech.lock offline") from exc
+        self.lock = threading.Lock()
+        self.engine = so.OfflineRecognizer.from_paraformer(
+            paraformer=str(model / "model_int8.onnx"), tokens=str(model / "vocab.txt"), num_threads=1)
+        self.kws = None
+        if wake:
+            words = Path(__file__).resolve().parents[1] / "runtime/wake.txt"
+            if words.read_text("utf8").strip() != "b ǐ àn @彼岸":
+                raise ValueError("unexpected wake token file")
+            self.kws = so.KeywordSpotter(
+                **{part: str(wake / (part + SUFFIX)) for part in ("encoder", "decoder", "joiner")},
+                tokens=str(wake / "tokens.txt"), num_threads=1, keywords_file=str(words),
+                keywords_score=1., keywords_threshold=.25)
+
+    def stream(self):
+        return Buffered(self)
+
+    def decode(self, x):
+        import numpy as np
+        # Experimental fixed pitch/tempo shift on the recognition branch only.
+        y = np.interp(np.arange(0, len(x), 1.18), np.arange(len(x)), x).astype(np.float32)
+        stream = self.engine.create_stream()
+        stream.accept_waveform(16000, np.pad(y, (2560, 1600)))
+        self.engine.decode_stream(stream)
+        return stream.result.text.strip()
+
+    def greeting(self, x):
+        import numpy as np
+        # Only an initial name, a pause and an independently decoded exact salutation.
+        if not self.kws or len(x) > 48000:
+            return False
+        frames = x[:len(x)//320*320].reshape(-1, 320)
+        loud = np.mean(frames**2, axis=1) >= .0001
+        offset = 0
+        for voiced, group in itertools.groupby(loud):
+            size = len(list(group))
+            if not voiced and size >= 4 and 10 <= offset < 50 and loud[offset+size:].sum() >= 6:
+                split = (offset + size//2)*320
+                stream = self.kws.create_stream()
+                stream.accept_waveform(16000, np.pad(x[:split], (0, 9600)))
+                stream.input_finished()
+                while self.kws.is_ready(stream):
+                    self.kws.decode_stream(stream)
+                    if self.kws.get_result(stream) == "彼岸":
+                        return self.decode(x[split:]) in ("你好", "在吗", "你在吗")
+                return False
+            offset += size
+        return False
+
+
+class Buffered:
+    def __init__(self, model):
+        self.model = model
+        self.audio = bytearray()
+        self.greeting = False
+
+    def feed(self, pcm):
+        if len(self.audio) + len(pcm) > 480000:
+            raise ValueError("local ASR over 15 seconds")
+        self.audio.extend(pcm)
+
+    def finish(self):
+        import numpy as np
+        x = np.frombuffer(self.audio, dtype=np.int16).astype(np.float32)/32768
+        with self.model.lock:
+            text = self.model.decode(x)
+            self.greeting = self.model.greeting(x)
+            return text
+
+
+def features(pcm):
+    """Whole-utterance normalized log mel spectra at a 15 ms stride."""
+    import numpy as np
+    x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)/32768
+    if len(x) < 800:
+        return None
+    frames = np.lib.stride_tricks.sliding_window_view(x, 400)[::240]
+    power = abs(np.fft.rfft(frames * np.hanning(400), 512))**2
+    edges = np.geomspace(740, 8400, 30) - 700
+    f = np.fft.rfftfreq(512, 1/16000)[:, None]
+    mel = np.maximum(0, np.minimum((f-edges[:-2]) / (edges[1:-1]-edges[:-2]),
+                                  (edges[2:]-f) / (edges[2:]-edges[1:-1])))
+    log = np.log(np.maximum(power @ mel, .0001))
+    energy = power.sum(1)
+    keep = np.flatnonzero(energy > max(1, energy.max()*.002))
+    if len(keep) < 6:
+        return None
+    log = log[keep[0]:keep[-1]+1]
+    log -= log.mean(1, keepdims=True)
+    return log / np.maximum(.001, np.linalg.norm(log, axis=1, keepdims=True))
+
+
+def distance(a, b):
+    """Dynamic time warping. Penalize skipped frames, reject implausible lengths."""
+    import numpy as np
+    if a is None or b is None or not .55 < len(a)/len(b) < 1.8:
+        return 2.
+    cost = 1. - a @ b.T
+    prev = np.full(len(b)+1, np.inf)
+    prev[0] = 0
+    for row in cost:
+        step = np.minimum(prev[:-1], prev[1:] + .04) + row
+        horizontal = (row + .04).cumsum()
+        prev[1:] = np.minimum.accumulate(step - horizontal) + horizontal
+        prev[0] = np.inf
+    return float(prev[-1] / max(len(a), len(b)))
+
+
+class Guard:
+    """Independent endpoint detector. Unknown is always possible, no positive action."""
+
+    VOCAB = {
+        "stop": "急停 停车 停下 快停下 别动 刹车 快停 停一下 停止 不要动 停",
+        "silence": "停止播报 停止朗读 别念了 停止说话 不用读了",
+        "reject": "几天 吉林 今天 几瓶 几点 电车 停电 听下 屏下 前进 听写 继续 启动",
+    }
+
+    def __init__(self, tts):
+        if (tts.get("engine") != "espeak-ng" or not Path(tts.get("binary", "")).is_absolute()
+                or not Path(tts.get("data", "")).is_absolute()):
+            raise ValueError("stop guard requires local eSpeak NG with data")
+        if not (Path(tts["data"]) / "espeak-ng-data/voices/!v/m3").is_file():
+            raise ValueError("missing eSpeak NG cmn+m3 variant")
+        self.refs = []
+        # Independent enrollment, no user audio and no fixture PCM or test lookup.
+        for category, words in self.VOCAB.items():
+            for word in words.split():
+                for rate in (128, 216):
+                    raw = subprocess.run(
+                        [tts["binary"], "--path="+tts["data"], "--stdout", "-v", "cmn+m3",
+                         "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL, check=True, timeout=3).stdout
+                    audio = array("h", mono24(raw))
+                    ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))))
+                    if ref is None:
+                        raise ValueError("empty stop guard enrollment")
+                    self.refs.append((category, ref))
+
+    def detect(self, pcm):
+        if not pcm or len(pcm) > 96000:
+            return None
+        x = features(pcm)
+        if x is None:
+            return None
+        scores = {name: 2. for name in self.VOCAB}
+        for name, ref in self.refs:
+            scores[name] = min(scores[name], distance(x, ref))
+        (best, label), (other, _), *_ = sorted((v, k) for k, v in scores.items())
+        if best < .18 and other - best > .025 and label != "reject":
+            return label
+        return None
