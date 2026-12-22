@@ -129,6 +129,9 @@ class Gateway:
             self.stop_workers.shutdown(wait=False, cancel_futures=True)
             self.stop_workers = None
 
+    async def flush_usage(self, app):
+        await self.meter.drain()
+
     def identify(self, request):
         device = request.headers.get("Device-Id", "").lower()
         client = request.headers.get("Client-Id", "")
@@ -238,6 +241,7 @@ class Gateway:
                     ok=True,
                     ready=ready,
                     voice_configured=voice,
+                    journal_ok=not self.meter.errors,
                     uplink=self.active.uplink if self.active else "disconnected",
                     voice_stop_protection=False,
                     bridge=bridge,
@@ -260,6 +264,7 @@ class Gateway:
         app.router.add_get("/ready", health)
         if side != "ota":
             app.on_cleanup.append(self.close_stop_workers)
+            app.on_cleanup.append(self.flush_usage)
             app.router.add_get("/xiaozhi/v1/", self.socket)
             if self.link.token:
                 app.router.add_get("/bian/hub", self.link.connect)
@@ -983,7 +988,7 @@ class Voice:
                 await self.send("tts", state="stop")
                 self.playing = False
         finally:
-            turn.finish(status)
+            turn.defer(status)
 
     def voice_status(self):
         if self.uplink == "button-half-v1":

@@ -3,9 +3,10 @@
 import argparse
 import asyncio
 import os
+import sqlite3
 import sys
 import tomllib
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, closing
 from pathlib import Path
 
 from aiohttp import web
@@ -14,6 +15,34 @@ from bian_assets import ASR_FILES, TTS_FILES, configure, require_files
 from bian_hub import Hub
 from bian_media import Codec
 from bian_providers import Providers
+
+
+def storage(config):
+    """Protect SQLite files and their sidecars from accidental journal appends."""
+    occupied = []
+    for key in ("registry", "database", "budget_database", "journal"):
+        value = config.get(key)
+        if value is None or (key=="database" and value==":memory:"):
+            continue
+        path = Path(value)
+        if (path.is_symlink() or not os.access(path.parent,os.W_OK)
+                or path.exists() and (not path.is_file() or key!="registry" and not os.access(path,os.W_OK))):
+            raise ValueError("missing or unusable data path")
+        path = path.resolve()
+        suffixes = ("",) if key=="journal" else ("","-wal","-shm","-journal")
+        for suffix in suffixes:
+            name = Path(str(path)+suffix)
+            if any(other==name or (name.exists() and other.exists() and name.samefile(other))
+                   for other in occupied):
+                raise ValueError("use distinct database and journal files")
+            occupied.append(name)
+        if key!="journal" and path.exists():
+            try:
+                with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=.15)) as db:
+                    if db.execute("PRAGMA quick_check(1)").fetchone()!=("ok",):
+                        raise ValueError("database integrity check failed")
+            except sqlite3.Error:
+                raise ValueError("database unavailable or damaged") from None
 
 
 def check(config):
@@ -45,9 +74,7 @@ def check(config):
         raise ValueError("automatic motion is disabled")
     if config.get("require_voice") and not (config.get("asr") and config.get("tts")):
         raise ValueError("missing ASR or TTS")
-    for key in ("journal", "database", "budget_database"):
-        if config.get(key) and not os.access(Path(config[key]).parent, os.W_OK):
-            raise ValueError("missing or read-only data directory")
+    storage(config)
     for name in ("asr", "tts", "llm", "fallback"):
         if name not in config:
             continue

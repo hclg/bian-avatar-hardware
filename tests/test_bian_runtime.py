@@ -186,6 +186,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.post("update",op="pair",value="")
         self.assertIn("有效",(await self.post("chat",message=consent))["reply"])
         self.assertIsNone(self.hub.agent.fact("饮品"))
+        await self.g.meter.drain()
         self.assertNotIn("茉莉茶",self.journal.read_text())
 
     async def test_pairing_app_dedupe_reconnect_and_forget(self):
@@ -212,6 +213,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         await self.post("update", op="pair", value="")
         await self.text(sock, "彼岸我叫什么")
         self.assertNotIn("蓝莓", await self.answer(sock))
+        await self.g.meter.drain()
         rows = self.journal.read_text()
         for value in ("蓝莓", "打开", ENV["BIAN_CLIENT_ID"], ENV["BIAN_ROVER_TOKEN"]):
             self.assertNotIn(value, rows)
@@ -356,6 +358,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
                 codec.close()
                 await sock.close()
         self.assertEqual(requests, ["asr", "tts"] * 3)
+        await self.g.meter.drain()
         stats = summarize(self.journal.read_text().splitlines())
         self.assertGreaterEqual(stats["outcomes"]["cancelled"], 3)
         self.assertEqual(stats["first_audio_samples"], 3)
@@ -516,6 +519,7 @@ class Offline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("短答", await self.answer(sock))
         self.assertIn("虚构暗号是松果", [m["content"] for m in seen[-1]])
         self.assertEqual(self.hub.session.messages[-1]["source"], "rover")
+        await self.g.meter.drain()
         self.assertNotIn("松果", self.journal.read_text())
         stats = summarize(self.journal.read_text().splitlines())
         self.assertEqual(stats["costs_and_counts"]["fallbacks"], 1)

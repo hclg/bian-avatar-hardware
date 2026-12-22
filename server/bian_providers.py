@@ -124,7 +124,7 @@ class Providers:
         if not cfg:
             raise Unavailable()
         cloud = cfg.get("cloud") is True
-        if cloud and not self.budget.reserve():
+        if cloud and not await self.budget.admit():
             raise Unavailable()
         k = turn.attempt("asr", "primary" if cloud else "local")
         seconds = len(pcm) / 32000
@@ -160,7 +160,7 @@ class Providers:
         if not cfg:
             raise Unavailable()
         cloud = cfg.get("cloud") is True
-        if cloud and not self.budget.reserve():
+        if cloud and not await self.budget.admit():
             raise Unavailable()
         k = turn.attempt("tts", "primary" if cloud else "local")
         n = sum(2 if "\u4e00" <= ch <= "\u9fff" and cfg.get("double_han") else 1 for ch in text)
@@ -203,7 +203,7 @@ class Providers:
             if not cfg:
                 continue
             cloud = cfg.get("cloud") is True
-            if cloud and not self.budget.reserve():
+            if cloud and not await self.budget.admit():
                 continue
             key = turn.attempt("llm", "fallback" if name == "fallback" else "primary")
             emitted = False

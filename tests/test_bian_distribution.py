@@ -147,3 +147,27 @@ class Bundle(unittest.TestCase):
                     dict(role="hub", bridge=True), dict(role="hub", agent="false")):
             with self.assertRaises(ValueError):
                 check(cfg)
+
+class StorageCheck(unittest.TestCase):
+    def test_corruption_collision_and_offline_recovery(self):
+        import sqlite3
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,BIAN_DESKTOP_TOKEN=uuid.uuid4().hex):
+            db = Path(d)/"state"
+            cfg = dict(role="hub",database=str(db))
+            for invalid in (dict(database=d),dict(journal=str(db)),dict(journal=str(db)+"-wal"),
+                            dict(budget_database=str(db),cloud_calls_per_day=1)):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    check(cfg | invalid)
+            db.write_bytes(b"broken database")
+            with self.assertRaises(ValueError):
+                check(cfg)
+            self.assertEqual(db.read_bytes(),b"broken database")
+            db.unlink()
+            with closing(sqlite3.connect(db)) as conn:
+                conn.execute("CREATE TABLE tmp(value)")
+            check(cfg)
+            alt = db.with_name("log")
+            os.link(db,alt)
+            with self.assertRaises(ValueError):
+                check(dict(cfg,journal=str(alt)))

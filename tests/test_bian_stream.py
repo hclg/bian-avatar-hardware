@@ -129,3 +129,73 @@ class Streaming(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decide("彼岸，能举例吗").intent, "chat")
         self.assertEqual(decide("彼岸，举例说明如何前进").address, "NO")
         self.assertEqual(decide("嗯", age=1).address, "NO")
+
+class OfflinePriority(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_budget_does_not_block_loop_or_issue_request(self):
+        import asyncio
+        import threading
+        loop = threading.get_ident()
+        entered, release, done = (threading.Event() for _ in range(3))
+        threads = []
+        def reserve():
+            threads.append(threading.get_ident())
+            entered.set()
+            if threads[-1]!=loop:
+                release.wait(3)
+            done.set()
+            return True
+        with tempfile.TemporaryDirectory() as d:
+            p = Providers(dict(llm=dict(url="https://unused.invalid",model="fixture",cloud=True),
+                               cloud_calls_per_day=1,budget_database=str(Path(d)/"q")))
+            with patch.object(p.budget,"reserve",reserve), patch("bian_providers.request",side_effect=TimeoutError) as request:
+                job = asyncio.create_task(p.chat("测试",[],Meter().turn()))
+                try:
+                    self.assertTrue(await asyncio.to_thread(entered.wait,1))
+                    self.assertNotIn(loop,threads)
+                    job.cancel()
+                    await asyncio.gather(job,return_exceptions=True)
+                    queued = [asyncio.create_task(p.chat("测试",[],Meter().turn())) for _ in range(5)]
+                    await asyncio.sleep(0)
+                    for task in queued:
+                        task.cancel()
+                    await asyncio.gather(*queued,return_exceptions=True)
+                finally:
+                    release.set()
+                    await asyncio.gather(job,return_exceptions=True)
+                self.assertTrue(await asyncio.to_thread(done.wait,1))
+                self.assertEqual(len(threads),1)
+                request.assert_not_awaited()
+
+    async def test_journal_writer_runs_outside_hub_event_loop(self):
+        from bian_hub import Hub
+        import os, threading, uuid
+        with patch.dict(os.environ,BIAN_DESKTOP_TOKEN=uuid.uuid4().hex):
+            hub = Hub(dict(database=":memory:",journal="disabled-by-test"))
+        self.addCleanup(hub.session.db.close)
+        ids = []
+        with patch.object(hub.meter,"write",lambda event: ids.append(threading.get_ident())):
+            self.assertEqual(await hub.desktop("你好"),"我在。")
+        self.assertEqual(len(ids),1)
+        self.assertNotIn(threading.get_ident(),ids)
+
+    async def test_bounded_voice_logging_with_stalled_disk(self):
+        import asyncio, threading
+        meter = Meter("disabled-by-test")
+        release = threading.Event()
+        active = threading.Event()
+        written = []
+        def blocked(event):
+            active.set()
+            release.wait(2)
+            written.append(event["turn"])
+        with patch.object(meter,"write",blocked):
+            try:
+                for _ in range(67):
+                    meter.turn().defer("ignored")
+                self.assertTrue(await asyncio.to_thread(active.wait,1))
+                self.assertEqual((len(meter.pending),meter.errors),(64,3))
+            finally:
+                release.set()
+                await meter.drain()
+        self.assertEqual(len(set(written)),64)
+        self.assertFalse(meter.pending)

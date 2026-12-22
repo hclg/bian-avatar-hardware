@@ -249,8 +249,8 @@ class Hub:
             status = "cancelled"
             raise
         finally:
-            turn.finish(status)
             self.busy = False
+            await turn.finish_async(status)
 
     async def api(self, request):
         if not authenticated(request, self.token):
@@ -311,6 +311,7 @@ class Hub:
                     ok=True,
                     ready=ready,
                     bridge=self.connected,
+                    journal_ok=not self.meter.errors,
                     agent="Bian-Hub-V4",
                     runtime="standalone",
                     launch=os.getenv("BIAN_LAUNCH_ID", ""),

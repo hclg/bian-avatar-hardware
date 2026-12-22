@@ -1,8 +1,27 @@
 """Per-installation daily cloud request ceiling. Never store request bodies."""
+import asyncio
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
+
+
+async def serialized(lock, fn, *args):
+    """One outstanding storage operation per lane, even after caller cancellation."""
+    await lock.acquire()
+    try:
+        job = asyncio.get_running_loop().run_in_executor(None,fn,*args)
+    except BaseException:
+        lock.release()
+        raise
+
+    def done(result):
+        lock.release()
+        if not result.cancelled():
+            result.exception()
+
+    job.add_done_callback(done)
+    return await asyncio.shield(job)
 
 
 class DailyLimit:
@@ -10,6 +29,7 @@ class DailyLimit:
         self.limit = cfg.get("cloud_calls_per_day", 0)
         self.path = cfg.get("budget_database")
         self.floor = {}
+        self.lock = asyncio.Lock()
         if type(self.limit) is not int or not 0 <= self.limit < 2**63:
             raise ValueError("invalid cloud call budget")
         if self.limit:
@@ -22,6 +42,10 @@ class DailyLimit:
             self.path = Path(self.path).absolute()
             if self.path.is_symlink() or self.path.exists() and not self.path.is_file():
                 raise ValueError("expected a regular cloud budget database file")
+
+    async def admit(self):
+        # A cancelled reservation can cost a credit, never authorize a later call.
+        return bool(self.limit) and await serialized(self.lock,self.reserve)
 
     def reserve(self):
         if not self.limit:

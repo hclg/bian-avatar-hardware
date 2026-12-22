@@ -1,6 +1,7 @@
 """Content-free turn journal. Rates are currency per unit (tokens per million)."""
 
 import argparse
+import asyncio
 import hashlib
 import json
 import math
@@ -63,9 +64,28 @@ class Meter:
             if not quantity(rate):
                 raise ValueError("invalid unit price")
         self.errors = 0
+        self.writer = asyncio.Lock()
+        self.pending = set()
 
     def turn(self):
         return Turn(self)
+
+    def schedule(self,event):
+        # Do not keep a voice turn alive just for logging. The number of
+        # detached events is bounded even if the disk is stalled.
+        if not self.path:
+            return
+        if len(self.pending)>=64:
+            self.errors += 1
+            return
+        from bian_limits import serialized
+        task = asyncio.create_task(serialized(self.writer,self.write,event))
+        self.pending.add(task)
+        task.add_done_callback(self.pending.discard)
+
+    async def drain(self):
+        if self.pending:
+            await asyncio.shield(asyncio.gather(*self.pending))
 
     def write(self, event):
         if not self.path:
@@ -144,7 +164,24 @@ class Turn:
         elif type(cached) is int and 0 <= cached <= total:
             self.record(key, "measured", input=total - cached, cached=cached, output=out)
 
+    def defer(self, status):
+        event = self._finish(status)
+        if event is not None:
+            self.meter.schedule(event)
+
+    async def finish_async(self, status):
+        event = self._finish(status)
+        if event is not None and self.meter.path:
+            # Legacy synchronous callers and the standalone report need no runtime imports.
+            from bian_limits import serialized
+            await serialized(self.meter.writer,self.meter.write,event)
+
     def finish(self, status):
+        event = self._finish(status)
+        if event is not None:
+            self.meter.write(event)
+
+    def _finish(self, status):
         if self.closed:
             return
         if status not in RESULTS:
@@ -153,16 +190,14 @@ class Turn:
         for event in self.events.values():
             if event["ms"] is None:
                 event["ms"] = self.elapsed() - event["start"]
-        self.meter.write(
-            dict(
-                turn=self.id,
-                at=int(time.time()),
-                status=status,
-                ms=self.elapsed(),
-                first_audio_ms=self.first_audio_ms,
-                shadow=self.shadow,
-                attempts=self.events,
-            )
+        return dict(
+            turn=self.id,
+            at=int(time.time()),
+            status=status,
+            ms=self.elapsed(),
+            first_audio_ms=self.first_audio_ms,
+            shadow=self.shadow,
+            attempts=self.events,
         )
 
 

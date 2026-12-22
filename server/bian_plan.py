@@ -297,7 +297,7 @@ class Planner:
             raise ValueError("no valid proposal") from None
         finally:
             turn.record(key, "local", **turn.events[key]["units"])
-            turn.finish(status)
+            await turn.finish_async(status)
 
     async def propose(self, goal, ident, source):
         # Explicit local mode only. An invalid model proposal can never switch
