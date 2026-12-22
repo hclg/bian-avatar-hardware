@@ -26,6 +26,13 @@ from bian_phase import distribution
 from status_peer import Device
 
 
+# Common task checkpoints, excluding extra transport and accounting assertions.
+TASKS = ("arithmetic","clarify","named_volume","correction","fresh","local_hello",
+         "implicit_private","aside","offline_memory","proposal","no_voice_approval",
+         "write","cancel","replace","plan","cancel_plan","new_task","one_launch",
+         "restart","new_math")
+
+
 async def wait_for(test):
     async with asyncio.timeout(3):
         while not test():
@@ -49,7 +56,7 @@ async def trial(root, provider, replay, opus):
         if not planning and "电脑上聊" in data["messages"][-1]["content"]:
             calls["inherited"] += int(len(data["messages"]) > 2)
         if not counted:
-            if cfg != provider and cfg.get("url") != provider["url"]:
+            if cfg.get("url") != provider["url"] or cfg.get("cloud"):
                 raise ValueError("unexpected destination")
             return await original(cfg, path, **kwargs)
         # No HTTP request for the simulated priced provider.
@@ -68,6 +75,9 @@ async def trial(root, provider, replay, opus):
     async with AsyncExitStack() as stack:
         fixture = {k:secrets.token_hex(24) for k in (
             "BIAN_ROVER_TOKEN", "BIAN_LINK_TOKEN", "BIAN_DESKTOP_TOKEN", "BIAN_DEVICE_ID", "BIAN_CLIENT_ID")}
+        for name in ("SYSTEMROOT","WINDIR"):
+            if name in os.environ:
+                fixture[name] = os.environ[name]
         if not counted:
             fixture["BIAN_LOCAL_LLM_KEY"] = os.environ["BIAN_LOCAL_LLM_KEY"]
         stack.enter_context(patch.dict(os.environ, fixture, clear=True))
@@ -234,6 +244,9 @@ async def trial(root, provider, replay, opus):
                             reservations += db.execute("select sum(calls) from usage_days").fetchone()[0]
             results["credits"] = reservations == calls["chat"]
         return dict(passed=sum(map(bool,results.values())), total=len(results),
+                    task_passed=sum(bool(results[k]) for k in TASKS), tasks=len(TASKS),
+                    model_ms=sum(g["ms"] for k,g in summary["by_stage"].items() if k.startswith("llm.")),
+                    mirror_ms=summary["by_stage"].get("tool.mirror",{}).get("ms",0),
                     failures=[k for k,v in results.items() if not v], calls=calls, metered=metered,
                     launches=len(launches), reads=device.queries, wait_ms=distribution(waits),
                     mirror_requests=summary["by_stage"].get("tool.mirror",{}).get("calls",0),
@@ -264,7 +277,10 @@ if __name__ == "__main__":
     parser.add_argument("--binary",type=Path)
     parser.add_argument("--binary-sha")
     parser.add_argument("--model",type=Path)
-    result = asyncio.run(run(parser.parse_args()))
+    args = parser.parse_args()
+    if not Path(args.opus).is_absolute() or not Path(args.opus).is_file():
+        parser.error("need absolute trusted Opus library")
+    result = asyncio.run(run(args))
     print(json.dumps(result,sort_keys=True))
     if any(result[group]["failures"] for group in ("control","replay")):
         raise SystemExit("dialogue contract failed")
