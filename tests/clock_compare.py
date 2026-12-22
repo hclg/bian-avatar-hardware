@@ -147,7 +147,7 @@ def trace(version,session,record):
                     unknown=any(k=="ack_unknown" for k,*_ in r["stages"]),
                     natural_cpu_us=cpu.get(first),natural_result=next(
                         (key for key,*_ in r["stages"] if key in
-                         ("natural_stop","natural_reject","natural_silence","natural_error")),None))
+                         ("natural_stop","natural_reject","natural_silence","natural_error","natural_retired")),None))
         for label,begin,end in (("lock_ms","natural_wait","natural_enter"),
                                 ("natural_ms","natural_enter","natural_done"),
                                 ("queue_ms","queued","finish")):

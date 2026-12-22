@@ -26,7 +26,7 @@ class Gate:
         self.active = None
 
     @contextmanager
-    def hold(self,stage,trace=None,first=0,*,urgent=False,blocking=True):
+    def hold(self,stage,trace=None,first=0,*,urgent=False,blocking=True,retired=None):
         if stage not in PASSES:
             raise ValueError("invalid decoder pass")
         line = self.priority if urgent else self.normal
@@ -42,14 +42,24 @@ class Gate:
                     raise RuntimeError("decoder queue full")
                 line.append(item)
                 try:
-                    self.changed.wait_for(lambda: self.active is None and line[0] is item
-                                          and (urgent or not self.priority))
+                    while True:
+                        # The event loop only sets a flag. It never has to acquire
+                        # a decoder condition or wait for the native owner to exit.
+                        if retired is not None and retired():
+                            available = False
+                            break
+                        if self.active is None and line[0] is item and (urgent or not self.priority):
+                            break
+                        self.changed.wait(.02 if retired is not None else None)
                 finally:
                     line.remove(item)
-                entered = time.monotonic_ns()
-                cpu = time.thread_time_ns()
-                # A waiting caller keeps this exact owner record even after release.
-                self.active = owner = [stage,trace,first,0]
+                    if not available:
+                        self.changed.notify_all()
+                if available:
+                    entered = time.monotonic_ns()
+                    cpu = time.thread_time_ns()
+                    # A waiting caller keeps this exact owner record even after release.
+                    self.active = owner = [stage,trace,first,0]
         if not available:
             yield False
             return

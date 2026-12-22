@@ -23,7 +23,7 @@ natural_wait natural_enter natural_done primary_start primary_done
 guard_submit guard_start guard_done guard_reject playback_on playback_off
 cancel_playback cut_sent stop_request stop_send stop_sent ack_ok ack_unknown
 stop_stale normal_start normal_done play_view view_reject view_stop
-natural_stop natural_reject natural_silence natural_error
+natural_stop natural_reject natural_silence natural_error natural_retired
 """.split())
 
 

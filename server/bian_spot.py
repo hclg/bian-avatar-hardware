@@ -152,8 +152,8 @@ class Paraformer(LocalDecoder):
             if not voiced and size >= 4 and 10 <= offset < 50 and loud[offset+size:].sum() >= 6:
                 split = (offset + size//2)*320
                 # The keyword engine is separate. Never hold two sessions at once.
-                with self.wake_lock.hold("wake",turn.trace,turn.first):
-                    if turn.cancelled.is_set():
+                with self.wake_lock.hold("wake",turn.trace,turn.first,retired=turn.cancelled.is_set) as ok:
+                    if not ok or turn.cancelled.is_set():
                         return False
                     stream = self.kws.create_stream()
                     stream.accept_waveform(16000, np.pad(x[:split], (0, 9600)))
@@ -186,8 +186,8 @@ class Buffered:
     def view(self,stage,*args):
         if self.cancelled.is_set():
             return ""
-        with lease(self.model.lock,stage,self.trace,self.first):
-            if self.cancelled.is_set():
+        with lease(self.model.lock,stage,self.trace,self.first,retired=self.cancelled.is_set) as ok:
+            if not ok or self.cancelled.is_set():
                 return ""
             return self.model.decode(*args)
 

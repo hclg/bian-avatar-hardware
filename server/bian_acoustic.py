@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import threading
 import time
 
 from addressee_detector import direct_stop, command, SILENCE, spoken_cue, QUOTED, SIDE
@@ -147,6 +148,7 @@ class Monitor:
         self.secondary = ""
         self.weak = None
         self.window = None
+        self.retired = threading.Event()
         self.decided = False
         self.pause_pending = self.model.manual_pause and not playback and voice.manual
         self.job = asyncio.create_task(self.run())
@@ -157,7 +159,12 @@ class Monitor:
         if self.voice.trace:
             self.voice.trace.add(stage,self.voice.rx_frames,self.first)
 
+    def obsolete(self):
+        return (self.retired.is_set() or self.capture_id != self.voice.capture_id
+                or self.brake is not None or self.voice.g.active is not self.voice)
+
     def _done(self, task):
+        self.retired.set()
         self.voice.scans.discard(task)
         if self.window and not self.window.job.done():
             self.window.job.cancel()
@@ -211,7 +218,9 @@ class Monitor:
     def partial(self, frame):
         if self.decided or self.brake:
             return False
-        with self.model.online_lock.hold("partial",self.voice.trace,self.first):
+        with self.model.online_lock.hold("partial",self.voice.trace,self.first,retired=self.obsolete) as ok:
+            if not ok or self.obsolete():
+                return False
             if self.stream is None:
                 self.stream = self.model.online.create_stream()
             return self._partial(frame)
@@ -268,10 +277,14 @@ class Monitor:
         x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
         decoder = self.model.stop_decoder or self.model
         self.mark("natural_wait")
-        with lease(decoder.lock,"natural",self.voice.trace,self.first,urgent=True):
+        with lease(decoder.lock,"natural",self.voice.trace,self.first,urgent=True,retired=self.obsolete) as ok:
+            if not ok:
+                return None
             self.mark("natural_enter")
             cues = []
             for pad in (0, 1280):
+                if self.obsolete():
+                    return None
                 value = decoder.decode(x, 1., pad)
                 cue = self.cue(value)
                 if cue == "stop":
@@ -282,7 +295,7 @@ class Monitor:
             # primary rate. A fresh, non-dominant reference permits a bounded
             # stop-only pass. Never promote a transcript or a single syllable.
             if (not cues and self.playback and self.model.barge_primary
-                    and self.echo in ("echo_near","echo_mixed") and not self.brake
+                    and self.echo in ("echo_near","echo_mixed") and not self.obsolete()
                     and self.capture_id == self.voice.capture_id):
                 self.mark("play_view")
                 value = decoder.decode(x)
@@ -370,7 +383,7 @@ class Monitor:
                         started = time.thread_time_ns()
                         try:
                             cue = fn(pcm)
-                            self.mark("natural_"+(cue or "reject"))
+                            self.mark("natural_retired" if self.obsolete() else "natural_"+(cue or "reject"))
                             return cue
                         except Exception:
                             self.mark("natural_error")

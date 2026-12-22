@@ -22,6 +22,52 @@ class Pressure(unittest.IsolatedAsyncioTestCase):
     pair = rt.Offline.pair
     post = rt.Offline.post
 
+    async def test_confirmed_stop_and_timeout_bypass_both_saturated_workers(self):
+        # The detector verdict is injected. All revocation, WS and C++ lease work is real.
+        from unittest.mock import patch
+        await self.setup_car()
+        peer = self.g.active
+        started = threading.Barrier(3)
+        release = threading.Event()
+        def stalled():
+            started.wait(3)
+            release.wait(4)
+        workers = [asyncio.create_task(self.g.stop_work(stalled)) for _ in range(2)]
+        try:
+            await asyncio.to_thread(started.wait,3)
+            for drop in (False,True):
+                key = await self.prepare()
+                self.assertTrue(self.g.stop_slots.locked())
+                before = len(self.ops)
+                receive = peer.control.receive
+                stale = []
+                def reply(msg):
+                    if drop:
+                        stale.append(msg)
+                    else:
+                        receive(msg)
+                with patch.object(peer.control,"receive",reply):
+                    job = peer.emergency()
+                    self.assertIsNone(peer.control.ticket)
+                    text,status = await asyncio.wait_for(asyncio.shield(job),1)
+                    self.assertEqual(status,"failed" if drop else "accepted")
+                if drop:
+                    self.assertIn("未确认",text)
+                    self.assertEqual(len(stale),1)
+                    receive(stale[0])
+                self.assertEqual(self.ops[before:],["stop"])
+                self.assertFalse(await self.pulse(key))
+                self.assertEqual(peer.brake_acks,1)
+                self.assertFalse(any(job.done() for job in workers))
+        finally:
+            release.set()
+            await asyncio.gather(*workers)
+        self.assertEqual(self.count,0)
+        fresh = await self.prepare()
+        self.assertTrue(await self.pulse(fresh))
+        self.assertFalse(await self.pulse(fresh))
+        self.assertEqual(self.count,1)
+
     async def test_delay_before_dispatch_cannot_restart_ack_clock(self):
         await self.setup_car()
         key = await self.prepare()

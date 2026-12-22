@@ -209,3 +209,65 @@ class Compare(unittest.TestCase):
                 list(c.waits("after-busy",1,dict(record,gateway=dict(locks=locks))))
         with self.assertRaises(ValueError):
             list(c.waits("separate-busy",1,record))
+
+class RetiredWaiters(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(importlib.util.find_spec("numpy"),"optional speech wheels")
+    async def test_two_retired_monitors_do_not_starve_new_connection(self):
+        from bian_gateway import Gateway
+        from bian_acoustic import Monitor
+        from bian_decoder import Gate
+        from unittest.mock import patch
+
+        # Real two-worker stop pool. Only the owner and decode verdict are synthetic.
+        g = Gateway.__new__(Gateway)
+        g.stop_workers = None
+        g.stop_slots = asyncio.BoundedSemaphore(2)
+        gate = Gate()
+        queued = threading.Event()
+        wait = gate.changed.wait
+        def observe_wait(*args,**kwargs):
+            if len(gate.priority)==2:
+                queued.set()
+            return wait(*args,**kwargs)
+        model = SimpleNamespace(stop_decoder=None,manual_pause=False,competitors={},
+                                lock=gate,decode=Mock(return_value=""))
+        g.providers = SimpleNamespace(recognizer=model,guard=SimpleNamespace(detect=lambda pcm:None))
+        old = g.active = SimpleNamespace(capture_id=1,trace=None,manual=False,g=g,scans=set(),
+                                         ws=SimpleNamespace(closed=False))
+        monitors = [Monitor(old),Monitor(old)]
+        try:
+            with patch.object(gate.changed,"wait",observe_wait), gate.hold("primary"):
+                pending = [m.finish(bytes(16000)) for m in monitors]
+                self.assertTrue(await asyncio.to_thread(queued.wait,2))
+                old.capture_id += 1
+                old.ws.closed = True
+                g.active = object()
+                for job in pending:
+                    job.cancel()
+                await asyncio.gather(*pending,return_exceptions=True)
+                # New connection needs its own detector while the old owner is still blocked.
+                self.assertEqual(await asyncio.wait_for(g.stop_work(lambda:42),.5),42)
+                self.assertFalse(gate.priority)
+        finally:
+            await g.close_stop_workers(None)
+        model.decode.assert_not_called()
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"),"optional speech wheels")
+    async def test_cancelled_ordinary_waiter_releases_executor_before_owner(self):
+        from bian_decoder import Gate
+        from unittest.mock import patch
+        gate = Gate()
+        entered = threading.Event()
+        wait = gate.changed.wait
+        def queued(*a,**kw):
+            entered.set()
+            return wait(*a,**kw)
+        model = SimpleNamespace(lock=gate,decode=Mock(return_value=""))
+        turn = Buffered(model)
+        turn.feed(bytes(8000))
+        with patch.object(gate.changed,"wait",queued), gate.hold("primary"):
+            work = asyncio.create_task(asyncio.to_thread(turn.finish))
+            self.assertTrue(await asyncio.to_thread(entered.wait,2))
+            turn.cancelled.set()
+            self.assertEqual(await asyncio.wait_for(work,.5),"")
+        model.decode.assert_not_called()
