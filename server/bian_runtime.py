@@ -75,8 +75,9 @@ def check(config):
         elif name == "tts" and not item.get("voice"):
             raise ValueError("missing voice")
     if role == "gateway":
-        Gateway(config)
+        gateway = Gateway(config)
         Codec(config.get("libopus"), 60).close()
+        return gateway
     else:
         if not config.get("database"):
             raise ValueError("missing database")
@@ -84,9 +85,9 @@ def check(config):
         Providers(config)
 
 
-def applications(config):
+def applications(config, gateway=None):
     if config["role"] == "gateway":
-        gateway = Gateway(config)
+        gateway = gateway or Gateway(config)
         return [
             (config.get("voice_port", 8000), gateway.application("voice")),
             (config.get("ota_port", 8003), gateway.application("ota")),
@@ -96,9 +97,9 @@ def applications(config):
     raise ValueError("unknown role")
 
 
-async def serve(config):
+async def serve(config, gateway=None):
     async with AsyncExitStack() as stack:
-        for port, app in applications(config):
+        for port, app in applications(config, gateway):
             runner = web.AppRunner(app, access_log=None, handler_cancellation=True)
             await runner.setup()
             stack.push_async_callback(runner.cleanup)
@@ -115,15 +116,15 @@ if __name__ == "__main__":
     try:
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
-        check(settings)
+        prepared = check(settings)
         if args.hub_port:
             if settings["role"] != "hub":
                 raise ValueError("wrong role")
             print(settings.get("hub_port", 8010))
         elif args.check:
-            print("configuration OK; providers not contacted")
+            print("configuration OK; local resources checked")
         else:
-            asyncio.run(serve(settings))
+            asyncio.run(serve(settings, prepared))
     except KeyboardInterrupt:
         pass
     except (ValueError, RuntimeError, TypeError, KeyError, OSError) as error:

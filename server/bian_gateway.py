@@ -423,7 +423,7 @@ class Voice:
             await self.send("tts", state="stop")
             self.playing = False
 
-    def scan(self, audio, playback=None):
+    def scan(self, audio, playback=None, stop=None):
         guard = self.g.providers.guard
         if not guard or not audio or len(self.scans) >= 2:
             return None
@@ -432,7 +432,7 @@ class Voice:
             cue = await asyncio.to_thread(guard.detect, audio)
             if self.g.active is not self or self.ws.closed:
                 return None, None
-            brake = self.emergency() if cue == "stop" else None
+            brake = (stop or self.emergency)() if cue == "stop" else None
             if cue and playback is not None and playback is self.task and self.playing:
                 await self.interrupt()
             return cue, brake
@@ -497,7 +497,7 @@ class Voice:
                     if state == "detect":
                         self.wake_until = time.monotonic() + 6
                 elif state == "stop":
-                    if self.playing:
+                    if self.barge.voice_ms:
                         self.scan(self.barge.flush(), self.task)
                     await self.finish_segment()
                     self.listening = False
@@ -525,12 +525,18 @@ class Voice:
                 return
         brake = self.emergency() if text and direct_stop(text) else None
         await self.interrupt()
-        scan = self.scan(audio)
-        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan))
+        def stop():
+            nonlocal brake
+            if brake is None:
+                brake = self.emergency()
+            return brake
+
+        scan = self.scan(audio, stop=stop)
+        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
 
-    async def process(self, audio, text, recognition=None, brake=None, scan=None):
+    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None):
         turn = self.g.meter.turn()
         status = "failed"
         try:
@@ -556,7 +562,8 @@ class Voice:
                 self.speaker = speaker
             now = time.monotonic()
             limited = bool(audio and self.g.providers.read_only)
-            follow = (limited and now < self.read_until and not self.block_shared
+            read_window = limited and now < self.read_until and not self.block_shared
+            follow = (read_window
                       and text.strip() in ("在吗", "你在吗", "你好", "系统状态", "机器人状态", "硬件状态"))
             self.read_until = 0
             choice = route(
@@ -570,7 +577,9 @@ class Voice:
                 grants={"app"} if not limited and self.g.cfg.get("app") is True else (),
             )
             self.wake_until = 0
-            if scan:
+            if scan and choice.intent == "brake":
+                brake = stop()  # First detector wins. Never wait for a second opinion.
+            elif scan:
                 cue, brake = await asyncio.shield(scan)
                 if brake and choice.intent != "brake":
                     # No acoustic rewriting or conversational authorization. Never say "stopped".
@@ -592,6 +601,18 @@ class Voice:
                 self.read_until = time.monotonic() + 6
                 status = "replied"
                 return
+            if (read_window and choice.reason in ("expired", "unrelated", "direct", "followup")
+                    and choice.intent in ("chat", "none") and not NAME.match(text.strip())
+                    and recognition.readback):
+                # A single read-only follow-up. No dispatch, no new window, no side effects.
+                if recognition.readback in ("你好", "在吗", "你在吗"):
+                    await self.say("我在。", turn)
+                    status = "replied"
+                    return
+                if recognition.readback in ("系统状态", "机器人状态", "硬件状态"):
+                    await self.say(self.voice_status(), turn)
+                    status = "verified"
+                    return
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
                 status = "cancelled" if choice.intent == "silence" else "ignored"
                 if choice.address == "STANDBY":
@@ -643,6 +664,9 @@ class Voice:
         finally:
             turn.finish(status)
 
+    def voice_status(self):
+        return "语音连接正常，" + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。")
+
     async def respond(self, text, choice, turn, brake=None):
         g = self.g
         if choice.address == "ASK":
@@ -661,11 +685,7 @@ class Voice:
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
         if cmd in ("系统状态", "机器人状态", "硬件状态"):
-            return (
-                "语音连接正常，"
-                + ("已发现底盘工具。" if self.tools else "尚未发现底盘工具。"),
-                "verified",
-            )
+            return self.voice_status(), "verified"
         state = await self.sync_hub()
         epoch = state.get("epoch") if state.get("paired") else None
         if epoch != self.epoch:

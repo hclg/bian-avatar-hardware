@@ -8,6 +8,7 @@ import subprocess
 import threading
 
 from bian_media import mono24
+from addressee_detector import BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED
 
 
 PARA = {
@@ -45,7 +46,11 @@ class Paraformer:
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
         try:
             import sherpa_onnx as so
+            from importlib.metadata import version
             import numpy
+            if (version("numpy") != "2.2.6" or version("sherpa-onnx") != "1.12.40"
+                    or version("sherpa-onnx-core") != "1.12.40"):
+                raise ValueError("version mismatch, use runtime/requirements-speech.lock")
         except ImportError as exc:
             raise ValueError("install runtime/requirements-speech.lock offline") from exc
         self.lock = threading.Lock()
@@ -64,12 +69,12 @@ class Paraformer:
     def stream(self):
         return Buffered(self)
 
-    def decode(self, x):
+    def decode(self, x, rate=1.18, padding=2560):
         import numpy as np
         # Experimental fixed pitch/tempo shift on the recognition branch only.
-        y = np.interp(np.arange(0, len(x), 1.18), np.arange(len(x)), x).astype(np.float32)
+        y = np.interp(np.arange(0, len(x), rate), np.arange(len(x)), x).astype(np.float32)
         stream = self.engine.create_stream()
-        stream.accept_waveform(16000, np.pad(y, (2560, 1600)))
+        stream.accept_waveform(16000, np.pad(y, (padding, 1600)))
         self.engine.decode_stream(stream)
         return stream.result.text.strip()
 
@@ -102,6 +107,7 @@ class Buffered:
         self.model = model
         self.audio = bytearray()
         self.greeting = False
+        self.readback = ""
 
     def feed(self, pcm):
         if len(self.audio) + len(pcm) > 480000:
@@ -113,7 +119,15 @@ class Buffered:
         x = np.frombuffer(self.audio, dtype=np.int16).astype(np.float32)/32768
         with self.model.lock:
             text = self.model.decode(x)
-            self.greeting = self.model.greeting(x)
+            if not (CONTROL.search(text) or NEGATIVE.search(text) or QUOTED.search(text)):
+                self.greeting = self.model.greeting(x)
+                # A second open-vocabulary decode may recover an exact local query.
+                # Keep both the raw transcript and addressing decision authoritative for effects.
+                allowed = {"你好", "在吗", "你在吗", "系统状态", "机器人状态", "硬件状态"}
+                if text and text not in allowed and not self.greeting and len(x) <= 48000:
+                    answers = {self.model.decode(x, 1., pad) for pad in (0, 1280)} & allowed
+                    if len(answers) == 1:
+                        self.readback = answers.pop()
             return text
 
 
@@ -159,9 +173,9 @@ class Guard:
     """Independent endpoint detector. Unknown is always possible, no positive action."""
 
     VOCAB = {
-        "stop": "急停 停车 停下 快停下 别动 刹车 快停 停一下 停止 不要动 停",
-        "silence": "停止播报 停止朗读 别念了 停止说话 不用读了",
-        "reject": "几天 吉林 今天 几瓶 几点 电车 停电 听下 屏下 前进 听写 继续 启动",
+        "stop": sorted(BRAKES),
+        "silence": sorted(SILENCE),
+        "reject": "几天 吉林 今天 几瓶 几点 电车 停电 听下 屏下 前进 听写 继续 启动".split(),
     }
 
     def __init__(self, tts):
@@ -173,12 +187,16 @@ class Guard:
         self.refs = []
         # Independent enrollment, no user audio and no fixture PCM or test lookup.
         for category, words in self.VOCAB.items():
-            for word in words.split():
+            prefixes = ("", "请", "彼岸", "马上", "赶紧") if category == "stop" else ("",)
+            for word in (p + w for p in prefixes for w in words):
                 for rate in (128, 216):
-                    raw = subprocess.run(
-                        [tts["binary"], "--path="+tts["data"], "--stdout", "-v", "cmn+m3",
-                         "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
-                        stderr=subprocess.DEVNULL, check=True, timeout=3).stdout
+                    try:
+                        raw = subprocess.run(
+                            [tts["binary"], "--path="+tts["data"], "--stdout", "-v", "cmn+m3",
+                             "-s", str(rate), "--stdin"], input=(word+"\n").encode(), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, check=True, timeout=3).stdout
+                    except subprocess.SubprocessError as exc:
+                        raise ValueError("stop guard enrollment failed") from exc
                     audio = array("h", mono24(raw))
                     ref = features(array("h", (audio[i*3//2] for i in range(len(audio)*2//3))))
                     if ref is None:
