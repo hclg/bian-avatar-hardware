@@ -89,6 +89,36 @@ class Routing(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loop.device.queries, 0)
         loop.read.assert_not_called()
 
+    async def test_available_or_spent_chat_cannot_change_conditional_admission(self):
+        from bian_meter import combined
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        loop = Comparison(root, rt.OPUS, "ordinary", None)
+        def configure(cfg):
+            cfg.update(llm=dict(url="https://count.invalid", model="count", cloud=True),
+                       budget_database=str(root/"budget"), cloud_calls_per_day=1, prices=dict(input=2, output=4))
+        loop.configure = configure
+        await self.enterAsyncContext(loop.opened())
+        # Count at the transport boundary. Never resolve a host or open a cloud socket.
+        counted = self.enterContext(patch("bian_providers.request", new_callable=AsyncMock))
+        counted.return_value = json.dumps(dict(choices=[dict(message=dict(content="本地计数替身"))],
+                                               usage=dict(prompt_tokens=10, completion_tokens=2)))
+        goal = CASES[0][0]
+        for i in range(2):
+            self.assertIn("待确认", await loop.desktop(goal))
+            self.assertIn("已取消", await loop.desktop("取消任务"))
+            self.assertIn("待确认", await loop.say("彼岸"+goal))
+            self.assertIn("已取消", await loop.desktop("取消任务"))
+            self.assertIn("明确", await loop.desktop("若电量低就核对称呼"))
+            self.assertEqual(counted.await_count, i)
+            reply = await loop.desktop("做个计算")
+            self.assertIn("本地计数替身" if i == 0 else "未配置", reply)
+        counted.assert_awaited_once()
+        await loop.gateway.meter.drain()
+        summary = combined(loop.journals)["by_stage"]
+        self.assertNotIn("llm.agent", summary)
+        self.assertEqual(summary["llm.primary"]["known_cost"], 28/1_000_000)
+        self.assertEqual(loop.device.queries, 0)
+
     async def test_no_inference_or_chat_on_either_entry(self):
         loop = await self.start()
         for channel, prefix in (("stream", False), ("gateway", False), ("stream", True), ("gateway", True)):

@@ -11,7 +11,7 @@ import time
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from compound_offline import Loop, bian_plan, combined, distribution, forbidden
+from compound_offline import Loop, bian_plan, combined, distribution, forbidden, span_issue
 from routing_cases import ASIDE, CLARIFY, CORRECT, DENY, TASKS
 
 
@@ -87,7 +87,7 @@ async def trial(root, args, provider=None):
             span = rule.literal if hasattr(rule, "literal") else bian_plan.condition.WHEN.fullmatch(goal)["span"]
             value = doc.get("condition")
             if value != span:
-                calls[-1] = "short" if value and value in span else "outside"
+                calls[-1] = span_issue(value, span, goal)
             elif doc.get("field") != rule[3]:
                 calls[-1] = "field"
             else:

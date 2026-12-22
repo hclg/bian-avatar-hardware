@@ -326,6 +326,7 @@ def _build(args, out):
             "limited_replay.py", "endurance_report.py", "mandarin_eval.py", "mandarin_sources.json",
             "authorized_speech.py", "worker_probe.py", "worker_fault.py", "recovery_eval.py",
             "dialogue_offline.py", "compound_offline.py", "compound_cases.py",
+            "routing_cases.py", "routing_offline.py",
             "multi_probe.py", "multi_eval.py", "multi_retention.py", "turn_audit.py", "turn_cases.py",
             "phase_cases.py", "phase_eval.py", "phase_compare.py", "phase_codec.py",
             "decoder_reference.py", "onset_probe.py", "public_syllables.json",

@@ -151,6 +151,14 @@ def exercise(args, temp):
                     or data["samples"] != 13 or data["reads"] != 5 or len(data["refused"]) != 12):
                 raise ValueError("incomplete compound condition checks")
             print("PASS: offline paired AND/OR, cancellations and ambiguous inputs")
+            natural = subprocess.run([python, "-I", "-B", "tests/routing_offline.py",
+                                      "--opus", args.opus.resolve()], cwd=install, env=env,
+                                     text=True, capture_output=True, check=True, timeout=30)
+            data = json.loads(natural.stdout)
+            if (data["calls"] or data["actions"] or data["passed"] != 30
+                    or data["samples"] != 13 or data["reads"] != 8):
+                raise ValueError("incomplete private text routes")
+            print("PASS: ordinary paired checks over gateway and Windows stream without inference")
             snapshot = dict(timing=dict(columns=["us","stage","first_voiced_frame","frame"],dropped=0,
                                          events=[[1,"onset",1,1],[2,"stop_request",1,3]]))
             process = subprocess.run([python,"-I","server/bian_phase.py"],cwd=install,env=env,

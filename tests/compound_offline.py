@@ -151,7 +151,17 @@ class Loop:
         return pending.result()
 
 
-async def run(root, opus, provider=None, *, held=False):
+def span_issue(value, span, goal):
+    if not isinstance(value, str) or value in ("", "unknown"):
+        return "missing"
+    if value in span:
+        return "incomplete"
+    if span in value and value in goal:
+        return "surrounding"
+    return "changed"
+
+
+async def run(root, opus, provider=None, *, held=False, candidates=False):
     cases = HOLDOUT if held else CASES
     raw, rows, rejected, waits, total_ms = [], [], [], [], []
     original = bian_plan.request
@@ -164,6 +174,10 @@ async def run(root, opus, provider=None, *, held=False):
                               object_pairs_hook=bian_plan.unique_object))
         return response
 
+    if candidates:
+        if not provider:
+            raise ValueError("candidate control needs an approved local model")
+        provider = dict(provider, condition_candidates=True)
     async with Loop(root, opus, provider).opened() as loop:
         loop.stack.enter_context(patch("bian_plan.request",propose))
         agent, device, read = loop.agent, loop.device, loop.read
@@ -197,6 +211,8 @@ async def run(root, opus, provider=None, *, held=False):
             result = dict(index=index,scenario=scenario,proposed=match,validated=False,correct=False)
             if match is False and len(raw) == count+1 and isinstance(raw[-1], dict):
                 result["different"] = [k for k,v in expected_doc.items() if raw[-1].get(k) != v]
+                if "condition" in result["different"]:
+                    result["issue"] = span_issue(raw[-1].get("condition"), literal, goal)
             rows.append(result)
             if not row or row["state"] != "pending":
                 result["clarified"] = bool(reply and "待确认" not in reply)
@@ -242,7 +258,7 @@ async def run(root, opus, provider=None, *, held=False):
         reservations = agent.db.execute("SELECT coalesce(sum(calls),0) FROM plan_budget").fetchone()[0]
         if calls != len(raw) or calls != reservations or calls != (len(rows) if provider else 0):
             raise AssertionError("unexpected cost or reservation")
-        return dict(held=held,rows=rows,passed=sum(r["correct"] for r in rows),attempts=calls,
+        return dict(held=held,candidates=candidates,rows=rows,passed=sum(r["correct"] for r in rows),attempts=calls,
                     refused=rejected,proposal_ms=distribution(waits),completed_ms=distribution(total_ms),
                     usage=summary["by_stage"].get("llm.agent",{}),samples=device.queries,
                     reads=sum(r.get("reads",0) for r in rows),actions=0)
@@ -254,16 +270,17 @@ async def main(args):
         if not (args.binary and args.model and args.binary_sha):
             raise ValueError("need local executable, digest and model")
         async def audit(root, provider):
-            return await run(root,args.opus,provider,held=args.holdout)
+            return await run(root,args.opus,provider,held=args.holdout,candidates=args.candidates)
         return await evaluate(args.binary,args.model,args.binary_sha,True,audit=audit)
     with tempfile.TemporaryDirectory() as tmp:
-        return await run(Path(tmp),args.opus,held=args.holdout)
+        return await run(Path(tmp),args.opus,held=args.holdout,candidates=args.candidates)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--opus",required=True)
     parser.add_argument("--holdout",action="store_true")
+    parser.add_argument("--candidates",action="store_true")
     parser.add_argument("--binary",type=Path)
     parser.add_argument("--binary-sha")
     parser.add_argument("--model",type=Path)

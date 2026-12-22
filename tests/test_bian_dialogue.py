@@ -61,6 +61,22 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             await first
         self.hub.provider.chat.assert_awaited_once()
 
+    async def test_unconfigured_agent_cannot_export_a_private_condition_to_chat(self):
+        await self.add_hub()
+        self.hub.provider.chat = AsyncMock(return_value="unexpected")
+        self.g.providers.chat = AsyncMock(return_value="unexpected")
+        sock = await self.connect()
+        await self.pair()
+        goal = "若电量不低于33就检查饮品"
+        result = await self.post("stream", message=goal)
+        self.assertTrue(result["private"])
+        self.assertIn("未开启", result["reply"])
+        await self.text(sock, "彼岸"+goal)
+        self.assertIn("配对", await self.answer(sock))
+        self.hub.provider.chat.assert_not_awaited()
+        self.g.providers.chat.assert_not_awaited()
+        self.assertFalse(self.hub.session.messages)
+
     async def test_implicit_question_cannot_export_desktop_history(self):
         await self.add_hub()
         sock = await self.connect()
