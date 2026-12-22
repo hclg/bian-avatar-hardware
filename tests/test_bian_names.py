@@ -132,3 +132,72 @@ class Status(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.device.queries, 1)
         self.assertEqual(self.g.active.brake_requests, 1)
         self.assertEqual(self.launches, [])
+
+    async def test_switch_invalidates_session_and_cannot_read_public_data(self):
+        await self.start()
+        async def switched(pcm, turn):
+            return "彼岸系统状态", {"speaker": "second"}
+        self.g.providers.transcribe = switched
+        peer = self.g.active
+        peer.speaker = "first"
+        peer.read_until = time.monotonic()+5
+        await peer.submit(audio=b"\0\0")
+        await peer.task
+        self.assertTrue(peer.block_shared)
+        self.assertEqual(peer.read_until, 0)
+        self.assertEqual(self.device.queries, 0)
+        self.assertNotIn("verified", self.journal.read_text())
+
+
+class Evidence(unittest.IsolatedAsyncioTestCase):
+    def test_low_scores_late_name_and_no_body(self):
+        from bian_spot import NameGate
+        data = dict(tokens=["b", "ǐ", "àn", "n", "ǐ"], timestamps=[.2, .28, .4, .58, .62],
+                    ys_probs=[-.8]*5)
+        self.assertTrue(NameGate.witness(data, 0, "彼岸"))
+        for changes in [dict(tokens=["b", "ǐ", "ān", "n", "ǐ"]),
+                        dict(tokens=["b", "ǐ", "àn"]), dict(timestamps=[1.8]*5),
+                        dict(ys_probs=[-1.4]*5), dict(ys_probs=[float("nan")]*5)]:
+            self.assertFalse(NameGate.witness(data | changes, 0, "彼岸"))
+
+    async def test_no_acoustic_route_for_side_talk_or_actions(self):
+        from unittest.mock import Mock
+        from bian_status import resolve_name
+        gate = Mock()
+        gate.match.return_value = True
+        for word in ("此岸彼岸", "彼岸花", "彼岸路", "有人问你好", "老师说你好",
+                     "比安在吗", "电视里的你好", "别动你好", "现在音量", "比按打开音乐",
+                     "你在吗", "啊安急停", "按键规划", "请问机器人状态", "‘比按’你好"):
+            self.assertFalse(await resolve_name(gate, word, b"pcm"), word)
+        gate.match.assert_not_called()
+        self.assertEqual(await resolve_name(gate, "小笔暗你好", b"pcm"), "greeting")
+        self.assertEqual(await resolve_name(gate, "小笔暗系统状态", b"pcm"), "overview")
+        gate.match.return_value = False
+        self.assertFalse(await resolve_name(gate, "小笔暗你好", b"pcm"))
+
+    def test_other_engines_fail_closed(self):
+        from bian_providers import Providers
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            Providers({"asr": {"engine": "vosk", "named_queries": True}})
+
+    def test_only_full_matching_named_brake_and_no_change_to_primary(self):
+        import threading
+        from unittest.mock import Mock
+        from bian_spot import Buffered
+        try:
+            import numpy
+        except ImportError:
+            self.skipTest("optional speech wheels")
+        for final, expected in (("彼岸停车", True), ("阿岸停车", False), ("彼岸停车场", False),
+                                ("他说彼岸停车", False), ("彼岸停止播报", False)):
+            model = Mock(online=True, lock=threading.Lock(), named_brake=True)
+            model.greeting.return_value = False
+            model.decode.side_effect = ["彼岸天气", "彼岸天齐", "彼岸天起", final]
+            stream = Buffered(model)
+            stream.feed(bytes(32000))
+            self.assertEqual(stream.finish(), "彼岸天气")
+            self.assertEqual(stream.brake, expected)
+        model.decode.side_effect = ["彼岸急停"]
+        stream = Buffered(model)
+        stream.feed(bytes(32000))
+        self.assertEqual(stream.finish(), "彼岸急停")

@@ -3,12 +3,14 @@
 from array import array
 import hashlib
 import itertools
+import json
+import math
 from pathlib import Path
 import subprocess
 import threading
 
 from bian_media import mono24
-from addressee_detector import BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED, direct_stop
+from addressee_detector import NAME, command, BRAKES, SILENCE, CONTROL, NEGATIVE, QUOTED, direct_stop
 
 
 PARA = {
@@ -40,7 +42,7 @@ class Paraformer:
     """Explicit opt-in, local, final-only decoding. Keep keyword evidence separate."""
 
     def __init__(self, cfg):
-        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", *CTC_FILES}:
+        if set(cfg) - {"engine", "model", "wake_model", "stop_guard", "acoustic_v2", "manual_pause", "named_queries", "named_brake", *CTC_FILES}:
             raise ValueError("unexpected local ASR option")
         model = checked(cfg.get("model", ""), PARA)
         wake = checked(cfg["wake_model"], KWS) if "wake_model" in cfg else None
@@ -68,6 +70,15 @@ class Paraformer:
             self.online = so.OnlineRecognizer.from_transducer(
                 **{part: str(wake / (part + SUFFIX)) for part in ("encoder", "decoder", "joiner")},
                 tokens=str(wake/"tokens.txt"), num_threads=1)
+        self.named_brake = cfg.get("named_brake", False)
+        if type(self.named_brake) is not bool or (self.named_brake and not self.online):
+            raise ValueError("named_brake requires acoustic_v2 and a boolean")
+        self.names = None
+        if "named_queries" in cfg:
+            if type(cfg["named_queries"]) is not bool or self.online is None:
+                raise ValueError("named_queries requires acoustic_v2 and a boolean")
+            if cfg["named_queries"]:
+                self.names = NameGate(so, wake)
         self.lock = threading.Lock()
         self.engine = so.OfflineRecognizer.from_paraformer(
             paraformer=str(model / "model_int8.onnx"), tokens=str(model / "vocab.txt"), num_threads=1)
@@ -121,7 +132,7 @@ class Buffered:
     def __init__(self, model):
         self.model = model
         self.audio = bytearray()
-        self.greeting = False
+        self.greeting = self.brake = False
         self.readback = ""
 
     def feed(self, pcm):
@@ -142,7 +153,17 @@ class Buffered:
                 # Keep both the raw transcript and addressing decision authoritative for effects.
                 allowed = {"你好", "在吗", "你在吗", "系统状态", "机器人状态", "硬件状态"}
                 if text and text not in allowed and not self.greeting and len(x) <= 48000:
-                    answers = {self.model.decode(x, 1., pad) for pad in (0, 1280)} & allowed
+                    variants = [self.model.decode(x, 1., pad) for pad in (0, 1280)]
+                    if (self.model.named_brake and NAME.match(text) and not direct_stop(text)
+                            and command(text) not in SILENCE and 2 <= len(command(text)) <= 5):
+                        # Require the same explicit initial address at both existing alignments.
+                        # A final full-utterance native-speed pass can only request a brake.
+                        name = NAME.match(text)[0]
+                        if all(v.startswith(name) and command(v) not in SILENCE for v in variants):
+                            final = self.model.decode(x, 1., 3200)
+                            self.brake = (final.startswith(name) and len(command(final)) >= 2
+                                          and direct_stop(final))
+                    answers = set(variants) & allowed
                     if len(answers) == 1:
                         self.readback = answers.pop()
             return text
@@ -318,3 +339,79 @@ class ChineseCTC:
         if not pcm or len(pcm) > 96000:
             return None
         return self.cue(self.decode(pcm))
+
+
+class NameGate:
+    """Rejectable onset evidence for a local question, never a transcript or wake event."""
+
+    digest = "a5325c53b9aa456b3e619bd7599fe620ee76fb7f493596976a4d0d57539c96a3"
+
+    def __init__(self, so, root):
+        words = Path(__file__).resolve().parents[1] / "runtime/names.txt"
+        if (words.is_symlink() or not words.is_file() or
+                hashlib.sha256(words.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != self.digest):
+            raise ValueError("missing or modified runtime/names.txt")
+        cfg = {k: str(root / (k+SUFFIX)) for k in ("encoder", "decoder", "joiner")}
+        cfg.update(tokens=str(root/"tokens.txt"), num_threads=1)
+        # Separate sessions from the stop monitor. These two views share weights.
+        self.spot = so.KeywordSpotter(**cfg, keywords_file=str(words))
+        self.open = so.OnlineRecognizer.from_transducer(**cfg)
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def witness(result, pad, family):
+        tokens = result["tokens"]
+        stamps = result["timestamps"]
+        scores = result["ys_probs"]
+        key = ["b", "ǐ", "àn"] if family == "彼岸" else ["ā", "àn"]
+        if len(tokens) != len(stamps) or len(tokens) != len(scores):
+            return False
+        for i in range(5):
+            end = i+len(key)
+            if tokens[i:end] != key or end >= len(tokens):
+                continue
+            start, last = stamps[i]-pad/16000, stamps[end-1]-pad/16000
+            weights = scores[i:end]
+            return (-.10 <= start <= .72 and start <= last <= 1.05
+                    and all(math.isfinite(s) and -2.4 <= s <= 0 for s in weights)
+                    and sum(weights) >= -1.3*len(weights))
+        return False
+
+    def keyword(self, x, pad):
+        import numpy as np
+        s = self.spot.create_stream()
+        s.accept_waveform(16000, np.pad(x, (pad, 9600)))
+        s.input_finished()
+        hits = []
+        while self.spot.is_ready(s):
+            self.spot.decode_stream(s)
+            key = self.spot.get_result(s)
+            if key:
+                if key not in {"彼岸", "小彼岸", "阿岸"} or hits:
+                    return None
+                hits.append(key.removeprefix("小"))
+                self.spot.reset_stream(s)
+        return hits[0] if hits else None
+
+    def match(self, pcm):
+        import numpy as np
+        if not 9600 <= len(pcm) <= 96000 or not self.lock.acquire(False):
+            return False
+        try:
+            x = np.frombuffer(pcm, dtype="<i2").astype(np.float32)/32768
+            family = self.keyword(x, 0)
+            if not family or self.keyword(x, 4800) != family:
+                return False
+            # Temporal alignment probes, not independent confidence votes.
+            for pad in (0, 1600, 4800, 8000):
+                s = self.open.create_stream()
+                s.accept_waveform(16000, np.pad(x, (pad, 8000)))
+                s.input_finished()
+                while self.open.is_ready(s):
+                    self.open.decode_stream(s)
+                result = json.loads(self.open.get_result_as_json_string(s))
+                if self.witness(result, pad, family):
+                    return True
+            return False
+        finally:
+            self.lock.release()

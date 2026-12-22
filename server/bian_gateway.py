@@ -254,6 +254,7 @@ class Voice:
         self.block_shared = False
         self.last_reply = self.wake_until = self.read_until = 0
         self.manual = self.playing = self.listening = False
+        self.manual_until = 0
 
     def valid(self):
         return not self.g.registry or self.proof == identity.active(
@@ -567,6 +568,7 @@ class Voice:
                 ):
                     future.set_result(data.get("result", {}))
             elif kind == "abort":
+                self.read_until = self.manual_until = self.wake_until = 0
                 await self.interrupt()
             elif kind == "listen":
                 state = obj["state"]
@@ -574,8 +576,8 @@ class Voice:
                     await self.interrupt()
                     self.listening = True
                     self.manual = state == "start" and obj.get("mode") == "manual"
-                    if state == "detect":
-                        self.wake_until = time.monotonic() + 6
+                    self.manual_until = time.monotonic() + 6 if self.manual else 0
+                    self.wake_until = time.monotonic() + 6 if state == "detect" else 0
                 elif state == "stop":
                     if self.barge.voice_ms:
                         self.finish_playback_input()
@@ -609,10 +611,10 @@ class Voice:
                 return
         brake = self.emergency() if text and direct_stop(text) else None
         await self.interrupt()
-        def stop():
+        def stop(source="primary"):
             nonlocal brake
             if brake is None:
-                brake = monitor.stop() if monitor else self.emergency()
+                brake = monitor.stop(source) if monitor else self.emergency()
             return brake
 
         scan = monitor.job if monitor else self.scan(audio, stop=stop)
@@ -636,6 +638,11 @@ class Voice:
                     raise ValueError()
             elif audio:
                 text, evidence = await self.g.providers.transcribe(audio, turn)
+            if recognition and getattr(recognition, "brake", False) is True and stop:
+                brake = stop("named_brake")
+                await asyncio.shield(brake)
+                status = "ignored"
+                return
             speaker = evidence.pop("speaker", None)
             if speaker and self.speaker and speaker != self.speaker:
                 self.history.clear()
@@ -646,14 +653,16 @@ class Voice:
                 self.speaker = speaker
             now = time.monotonic()
             limited = bool(audio and self.g.providers.read_only)
+            gate = getattr(self.g.providers.recognizer, "names", None) if limited else None
             read_window = limited and now < self.read_until and not self.block_shared
             follow = (read_window and not NAME.match(compact(text))
-                      and (text.strip() in ("在吗", "你在吗", "你好") or status_question(text)))
+                      and (text.strip() in ("在吗", "你在吗", "你好") or status_question(text)
+                           or (gate and bian_status.greeting(text))))
             self.read_until = 0
             choice = route(
                 text,
                 wake=now < self.wake_until or follow,
-                manual=self.manual,
+                manual=self.manual and (not gate or now < self.manual_until),
                 # In local read-only mode only one bounded follow-up can inherit a call.
                 age=float("inf") if limited else now - self.last_reply,
                 mode=self.g.mode,
@@ -677,6 +686,19 @@ class Voice:
                     return
                 if cue == "silence" and choice.intent != "brake":
                     status = "cancelled"
+                    return
+            # The brake and playback paths above have already had priority. Never
+            # promote acoustic evidence into a wake, transcript, grant or agent input.
+            if gate and not self.block_shared and choice.reason == "expired":
+                kind = await bian_status.resolve_name(gate, text, audio)
+                if kind and self.valid() and self.g.active is self and not self.block_shared:
+                    if kind == "greeting":
+                        reply, status = "我在。", "replied"
+                    else:
+                        reply, status = await bian_status.query(self, kind, turn)
+                    await self.say(reply, turn)
+                    if status in ("verified", "replied"):
+                        self.read_until = time.monotonic() + 6
                     return
             if (limited and recognition.greeting and choice.reason == "expired"
                     and not self.block_shared):
@@ -716,6 +738,17 @@ class Voice:
                 if limited and not follow and status == "verified":
                     self.read_until = time.monotonic() + 6
                 return
+            if gate and choice.intent == "chat" and choice.reason == "direct":
+                if bian_status.greeting(text):
+                    await self.say("我在。", turn)
+                    status = "replied"
+                    if not follow:
+                        self.read_until = time.monotonic() + 6
+                    return
+                if command(text).rstrip("?？") in ("状态", "怎么样", "还有多少"):
+                    await self.say("想查询音量还是电量？", turn)
+                    status = "clarify"
+                    return
             if limited and choice.intent == "chat" and command(text) not in (
                 "", "在吗", "在吗？", "你好", "你在吗", "系统状态", "机器人状态", "硬件状态"
             ):

@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from addressee_detector import NAME, compact
+from addressee_detector import NAME, CONTROL, NEGATIVE, QUOTED, SIDE, compact
 
 TOOL = "self.get_device_status"
 MAX_AGE = 2.0
@@ -19,6 +19,43 @@ def question(text):
     if re.fullmatch(r"(?:电池电量|电量|电池|音量)(?:是|有|还有|还剩|剩余|为)?(?:多少|几|多大)?", body):
         return "volume" if body.startswith("音量") else "battery"
     return ""
+
+
+def greeting(text):
+    body = NAME.sub("", compact(text)).rstrip("?？")
+    return bool(re.fullmatch(r"(?:你好|您好|你?在(?:吗|不在)|你?能听(?:到|见)(?:我说话|我)?吗)[啊呀吗]?", body))
+
+
+def candidate(text):
+    """Classify a complete low-risk suffix. An unrecognized prefix alone means nothing."""
+    raw = compact(text)
+    if (NAME.match(raw) or any(p.search(raw) for p in (QUOTED, SIDE, CONTROL, NEGATIVE))
+            or re.search(r"说|喊|旁白|电视|老师|问候|此岸|花|路|小区|地名|同学|朋友|转告|比安|彼安", raw)):
+        return ""
+    # Prefer the longest body. Never elide an arbitrary middle, address or quote.
+    for cut in range(min(len(raw), 8)):
+        prefix, body = raw[:cut], raw[cut:]
+        if NAME.match(body):
+            continue
+        kind = "greeting" if greeting(body) else question(body)
+        if not kind:
+            continue
+        units = re.sub("[a-zA-Z]{1,5}", "英", prefix)
+        if not re.fullmatch("[一-鿿]{2,4}", units) or "问" in prefix:
+            return ""
+        return kind
+    return ""
+
+
+async def resolve_name(gate, text, audio):
+    kind = candidate(text)
+    if not kind:
+        return ""
+    try:
+        async with asyncio.timeout(.6):
+            return kind if await asyncio.to_thread(gate.match, audio) else ""
+    except (TimeoutError, RuntimeError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def _unique(pairs):

@@ -39,6 +39,14 @@ def settings(args):
         cfg["asr"]["stop_guard"] = True
     if args.mode == "candidate":
         cfg["asr"]["acoustic_v2"] = True
+    if getattr(args, "named_brake", False):
+        if args.mode != "candidate":
+            raise ValueError("named brake requires candidate mode")
+        cfg["asr"]["named_brake"] = True
+    if getattr(args, "named_queries", False):
+        if args.mode != "candidate":
+            raise ValueError("named queries require candidate mode")
+        cfg["asr"]["named_queries"] = True
     for key in ("ctc_offline", "ctc_stream"):
         path = getattr(args, key, None)
         if path:
@@ -51,6 +59,8 @@ def settings(args):
 def ctc_options(parser):
     parser.add_argument("--ctc-offline", type=Path)
     parser.add_argument("--ctc-stream", type=Path)
+    parser.add_argument("--named-queries", action="store_true")
+    parser.add_argument("--named-brake", action="store_true")
 
 
 async def connect(client, gateway, manual=None, telemetry=None):
@@ -200,6 +210,8 @@ async def evaluate(args):
     cpu = time.process_time()
     synth = 0
     result["paired"] = args.telemetry
+    result["named_queries"] = args.named_queries
+    result["named_brake"] = args.named_brake
     async with (TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client,
                 status_peer.paired(client, gateway, args.telemetry)):
         for name, cases in groups.items():
@@ -239,6 +251,7 @@ async def evaluate(args):
                     if (phrase.goal == "status" and not row["readings"]) or row["wrong_read"]:
                         row["ok"] = row["effective"] = False
                     row["goal"] = phrase.goal
+                    row["family"] = getattr(phrase, "family", "legacy")
                     row["segment"] = row["status"] != "no_segment"
                     row["reply_expected"] = phrase.goal in {"greeting", "status", "deny", "interrupt"}
                     row["missing_reply"] = row["reply_expected"] and not row["packets"]
@@ -264,6 +277,9 @@ async def evaluate(args):
             result["groups"][name] = report(batch)
     result["intents"] = {goal: report([r for r in rows if r["goal"] == goal])
                          for goal in sorted({r["goal"] for r in rows})}
+    if args.phase == "names":
+        result["families"] = {k: report([r for r in rows if r["family"] == k])
+                              for k in sorted({r["family"] for r in rows})}
     result.update(total=report(rows), inputs=digest.hexdigest(),
                   cpu_s=round(time.process_time()-cpu, 2), input_synthesis_cpu_s=round(synth, 2),
                   wall_s=round(time.monotonic()-started, 2))

@@ -32,6 +32,17 @@ def stages(recognizer, guard, pcm, chunks, manual):
     if not rx:
         return result
     x = vector(rx)
+    if recognizer.names:
+        from bian_status import candidate
+        from addressee_detector import NAME
+        value = recognizer.decode(x)
+        raw, wire = recognizer.decode(vector(pcm)), recognizer.decode(vector(b"".join(chunks)))
+        result.update(raw_name=bool(NAME.match(raw)), wire_name=bool(NAME.match(wire)),
+                      primary_name=bool(NAME.match(value)), codec_changed=raw != wire,
+                      vad_changed=wire != value, suffix=bool(candidate(value)),
+                      keyword=bool(recognizer.names.keyword(x, 0)),
+                      repeat=bool(recognizer.names.keyword(x, 4800)),
+                      acoustic=recognizer.names.match(rx))
     result.update(primary=direct_stop(recognizer.decode(x)),
                   natural=any(direct_stop(recognizer.decode(x, 1., pad)) for pad in (0, 1280)),
                   spectral=guard.detect(rx) == "stop")
@@ -74,6 +85,9 @@ async def probe(args):
             raise ValueError("need --vits")
         source = Source(args.vits)
         ids, cases = (DEV_IDS, DEV) if args.phase == "development" else (TEST_IDS, TEST)
+        if args.phase == "held":
+            from uplink_cases import SPEAKERS, HELD
+            ids, cases = SPEAKERS, HELD
         groups = {str(i): cases for i in ids}
     digest = hashlib.sha256()
     counts = {"brake": Counter(), "other": Counter()}
@@ -123,7 +137,7 @@ async def probe(args):
 if __name__ == "__main__":
     parser = arguments()
     ctc_options(parser)
-    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind"))
+    parser.add_argument("--phase", required=True, choices=("regression", "development", "blind", "held"))
     parser.add_argument("--vits", type=Path)
     try:
         asyncio.run(probe(parser.parse_args()))

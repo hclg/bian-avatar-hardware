@@ -12,7 +12,7 @@ class PendingSpeech:
 
     def __init__(self, model):
         # At most 15 seconds with the shortest supported frame, and a final sentinel.
-        self.greeting = False
+        self.greeting = self.brake = False
         self.readback = ""
         self.frames = asyncio.Queue(maxsize=1501)
         self.worker = asyncio.create_task(self._decode(model))
@@ -27,6 +27,7 @@ class PendingSpeech:
             await asyncio.to_thread(stream.feed, pcm)
         text = await asyncio.to_thread(stream.finish)
         self.greeting = getattr(stream, "greeting", False) is True
+        self.brake = getattr(stream, "brake", False) is True
         self.readback = getattr(stream, "readback", "")
         return text
 
