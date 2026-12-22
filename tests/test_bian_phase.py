@@ -204,6 +204,9 @@ class Phase(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("missing competing decoder")
             return "stop"
 
+        from bian_phase import Timeline
+        voice.rx_frames = 17
+        voice.trace = Timeline()
         self.g.providers.guard = Mock(detect=fast)
         self.g.providers.recognizer = Mock(competitors={},manual_pause=False,open_zh=None)
         task = Monitor(voice)
@@ -216,6 +219,8 @@ class Phase(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.ops[before:],["stop"])
                 self.assertFalse(voice.control.ticket)
                 self.assertIs(task.stop("other"),brake)
+                triggers = [(s,f,n) for _,s,f,n in voice.trace.report()["events"] if s.startswith("via_")]
+                self.assertEqual(triggers,[("via_spectral",1,17)])
         finally:
             release.set()
         self.assertEqual((voice.brake_requests,voice.brake_acks),(1,1))

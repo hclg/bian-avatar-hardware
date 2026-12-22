@@ -13,7 +13,10 @@ if __name__=="__main__" and __package__ is None:
 from bian_decoder import KINDS, PASSES
 
 origin = ContextVar("first_voiced_frame", default=0)
-STAGES = frozenset("""
+TRIGGERS = frozenset("via_"+name for name in (
+    "primary","named_brake","natural","barge_primary","keyword","stream","manual_pause",
+    "weak","open_zh","ctc_stream","ctc_offline","spectral","residual"))
+STAGES = TRIGGERS | frozenset("""
 listen abort rx decoded onset overlap edge queued stream finish
 echo_missing echo_stale echo_near echo_mixed echo_dominant echo_error
 natural_wait natural_enter natural_done primary_start primary_done
@@ -191,7 +194,7 @@ def aggregate(report):
             observed[stage] += 1
         if first:
             row = turns.setdefault(first,{})
-            if stage in {"stop_request","ack_ok","ack_unknown"} and stage in row:
+            if stage in TRIGGERS|{"stop_request","ack_ok","ack_unknown"} and stage in row:
                 raise ValueError("duplicate response")
             row.setdefault(stage,stamp)
     intervals = {}
@@ -209,6 +212,9 @@ def aggregate(report):
                 samples.append(round((row[end]-row[begin])/1000,3))
         intervals[key] = distribution(samples)
     for row in turns.values():
+        sources = TRIGGERS.intersection(row)
+        if len(sources)>1 or sources and "stop_request" not in row:
+            raise ValueError("inconsistent stop source")
         if (("ack_ok" in row or "ack_unknown" in row) and "stop_request" not in row
                 or "ack_unknown" in row and row["ack_unknown"]<row["stop_request"]
                 or "ack_ok" in row and ("ack_unknown" in row or row["ack_ok"]<row["stop_request"])):

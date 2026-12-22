@@ -172,6 +172,9 @@ class Monitor:
             token = origin.set(self.first)
             try:
                 self.brake = self.voice.emergency()
+                # The receive watermark can already belong to the next utterance.
+                # Attribute this one winning detector only after revocation.
+                self.mark("via_"+source)
             finally:
                 origin.reset(token)
         elif self.brake is None:

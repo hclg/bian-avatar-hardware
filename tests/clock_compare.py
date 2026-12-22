@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 import phase_compare as phase
-from bian_phase import STAGES, decoder_summary, distribution, hub_report, summary
+from bian_phase import STAGES, TRIGGERS, decoder_summary, distribution, hub_report, summary
 
 # Full and held are distinct cohorts. Every other control uses exactly the same
 # 76 stop flow. Never pool repeated audio with the independent denominators.
@@ -23,6 +23,8 @@ EXPERIMENT = {
     "before": ("split","full held busy congest slow"),
     "after": ("split","full held busy congest slow"),
     "separate": ("split","busy focus"),
+    "baseline": ("split","busy focus"),
+    "current": ("split","busy focus"),
 }
 
 
@@ -36,7 +38,14 @@ def ownership(report,separate):
         if (first in leases or first<=0 or kind!=("isolated" if separate else "shared")
                 or (separate and prior not in ("free","natural"))):
             raise ValueError("ambiguous owner or incorrect session")
-        leases[first] = dict(prior=prior,prior_frame=other,depth=depth,wait_us=wait,
+        # Same-connection owner only. Depending on the scheduling of a snapshot
+        # its completed sample may not yet have been appended. Leave that blank.
+        held = [r for r in report["locks"] if other and r[0]==kind and r[1]==prior and r[2]==other
+                and abs((r[11]+r[6]+r[8])-(offset+inspect+overlap))<=3]
+        if len(held)>1:
+            raise ValueError("ambiguous holder timing")
+        leases[first] = dict(owner_wall_us=held[0][8] if held else None,
+                             owner_cpu_us=held[0][9] if held else None,prior=prior,prior_frame=other,depth=depth,wait_us=wait,
                              overlap_us=overlap,hold_us=wall,thread_us=cpu,inspect_us=inspect,
                              begin_us=offset)
     return leases
@@ -44,7 +53,7 @@ def ownership(report,separate):
 
 def waits(version,session,record):
     """One row per decoder invocation, including multiple segments within one utterance."""
-    old = version.startswith("before-")
+    old = version.startswith(("before-","baseline-"))
     owners = {} if old else ownership(record["gateway"],version.startswith("separate-"))
     visited = set()
     for row in record["rows"]:
@@ -69,7 +78,7 @@ def waits(version,session,record):
                          index=row["index"],frame=first,begin_ms=begin,enter_ms=end,
                          lock_ms=round(end-begin,2) if end is not None else None)
             for metric in ("prior","prior_frame","depth","wait_us","overlap_us","hold_us",
-                           "thread_us","inspect_us","begin_us"):
+                           "thread_us","inspect_us","begin_us","owner_wall_us","owner_cpu_us"):
                 entry[metric] = sample.get(metric)
             yield entry
     if owners:
@@ -128,8 +137,7 @@ def trace(version,session,record):
         seq,sent,latest,ack = pairs.get(sid,[None]*4)
         if sid and g and sid!=first:
             raise ValueError("source does not match first voiced frame")
-        if data["path"] not in (None,"stream","natural","primary","barge_primary","spectral",
-                                "open_zh","named_brake","keyword","ctc_offline","weak","residual"):
+        if data["path"] is not None and "via_"+data["path"] not in TRIGGERS:
             raise ValueError("unrecognized stop path")
         if r["status"] not in ("no_segment","ignored","replied","failed","verified","accepted",
                                "cancelled","denied","unavailable"):
@@ -211,7 +219,14 @@ def compare(args,sets=SETS):
                 streams.append(stream(key,index,record))
                 if locks:
                     passes.extend(waits(key,index,record))
-                details.extend(trace(key,index,record))
+                for detail,row in zip(trace(key,index,record),record["rows"],strict=True):
+                    if locks:
+                        sources = [(k,f) for k,f,_,_ in row["stages"] if k in TRIGGERS]
+                        if len(sources)>1 or sources and (sources[0][1]!=detail["first_frame"]
+                                                         or not row["by_source"]):
+                            raise ValueError("ambiguous trigger")
+                        detail["trigger"] = sources[0][0] if sources else None
+                    details.append(detail)
                 rows.extend(record["rows"])
             result = phase.summarize(key,rows,records)
             result.update(missing_reply=sum(not r["packets"] for r in rows if r["goal"] in ("greeting","status")),
@@ -222,7 +237,7 @@ def compare(args,sets=SETS):
                     stats = distribution(r[field] for r in passes[offset:] if r[field] is not None)
                     for part in ("n","p50","p95","worst"):
                         result[field+"_"+part] = stats.get(part)
-                result["contended"] = (None if version=="before" else
+                result["contended"] = (None if version in ("before","baseline") else
                                        sum(bool(r["overlap_us"]) for r in passes[offset:]))
             totals.append(result)
         if index!=len(data):
@@ -237,7 +252,7 @@ def compare(args,sets=SETS):
             writer.writeheader()
             for row in rows:
                 for column,value in row.items():
-                    if column not in ("version","goal","path","echo","natural_result","group","sid","status","prior"):
+                    if column not in ("version","goal","path","echo","natural_result","group","sid","status","prior","trigger"):
                         if value is not None and (type(value) not in (float,int,bool)
                                                   or not math.isfinite(value)):
                             raise ValueError("non-numeric timing field")
