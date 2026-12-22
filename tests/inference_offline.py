@@ -99,7 +99,7 @@ async def trial(root, provider, constrained):
     return result
 
 
-async def evaluate(binary, model, binary_sha, constrained, conditions=False, held=False, numbers=False):
+async def evaluate(binary, model, binary_sha, constrained, conditions=False, held=False, numbers=False, *, audit=None):
     if not binary.is_absolute() or binary.is_symlink() or not binary.is_file() or binary_sha != digest(binary):
         raise ValueError("unapproved local executable")
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
@@ -123,7 +123,9 @@ async def evaluate(binary, model, binary_sha, constrained, conditions=False, hel
         try:
             await ready(proc, cfg, secret)
             cold = round(1000*(time.monotonic()-start))
-            if conditions or held or numbers:
+            if audit:
+                result = await audit(root, cfg)
+            elif conditions or held or numbers:
                 from condition_eval import trial as condition_trial
                 result = await condition_trial(root, cfg, held, numbers)
             else:
