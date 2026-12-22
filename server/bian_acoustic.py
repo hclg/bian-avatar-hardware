@@ -180,7 +180,7 @@ class Monitor:
         # Full, never partial, endpoint result. No cue may issue a positive command.
         engine = self.model.open_zh
         result = engine.decode(pcm)
-        if engine.confident(result):
+        if engine.confident(result) and engine.covers(result, pcm):
             value = result["text"]
             if direct_stop(value) and len(command(value)) > 1:
                 return "stop"

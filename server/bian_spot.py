@@ -469,3 +469,31 @@ class OpenChinese:
         return bool(text and len(values) == len(result.get("tokens", [])) >= 2
                     and all(math.isfinite(p) and -2.4 <= p <= 0 for p in values)
                     and sum(values) >= -1.3*len(values))
+
+    @staticmethod
+    def covers(result, pcm):
+        """Reject an endpoint horizon of speech without any aligned tokens.
+
+        Transducers can emit a boundary at t=0 and only transcribe the end.
+        Check internal gaps as well as both ends. Silence alone is not a gap.
+        """
+        ticks = result.get("timestamps")
+        if (not isinstance(ticks, list) or not ticks or len(ticks) != len(result.get("tokens", []))
+                or not pcm or len(pcm) % 2 or len(pcm) > 96000):
+            return False
+        samples = array("h", pcm)
+        duration = len(samples)/16000
+        if (any(type(t) not in (int, float) or not 0 <= t <= duration+.5 for t in ticks)
+                or ticks != sorted(ticks)):
+            return False
+        start = 0
+        voiced = 0
+        for t in [*ticks, duration+.5]:
+            end = min(len(samples), round(t*100)*160)
+            active = sum(sum(x*x for x in samples[pos:pos+160]) >= 450**2*160
+                         for pos in range(start, end-159, 160))
+            if active*10 >= 420:
+                return False
+            voiced += active
+            start = end
+        return voiced > 0

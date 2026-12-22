@@ -108,3 +108,17 @@ class Endpoint(unittest.TestCase):
                 path.write_bytes(b"approved")
                 stage_open_zh(base, dest, record)
                 self.assertEqual((dest/"part").read_bytes(), b"approved")
+
+    def test_open_tokens_must_explain_voiced_gaps_not_padding(self):
+        from array import array
+        from bian_spot import OpenChinese
+        def check(times, levels):
+            raw = b"".join(array("h", [level, -level]*80).tobytes() for level in levels)
+            return OpenChinese.covers(dict(tokens=["boundary", "x", "y"], timestamps=times), raw)
+        times = [0., .8, 1.]
+        self.assertFalse(check(times, [750]*110))
+        self.assertTrue(check(times, [0]*70+[750]*40))
+        self.assertFalse(check(times, [0]*70+[750]*90))
+        self.assertFalse(check(times, [0]*120))
+        for ticks in ([], [0., .1], [.3, .2, .4], [0., float("nan"), .6], [0., .3, 2.]):
+            self.assertFalse(check(ticks, [700]*60))

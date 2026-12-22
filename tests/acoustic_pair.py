@@ -2,10 +2,13 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 
 # SHA of ordered PCM and framed-Opus SHA pairs. These are not recognizer inputs.
 REFERENCE = {
+    "short": ("842e29dfe4be739eb85e0ebb4b951a91a69b6943070970dc28bb9d28afa606ff", 72, 18, 24),
+    "stress": ("46db404255e87e2101183f7027325e2de89284f51009f08d25972b9b766c5345", 24, 6, 12),
     "names": ("01940415df86467cf75e18bda813cc7ddf3ca27f727db105830027fb96789704", 90, 15, 42),
     "held": ("d5620db19ce52187d84782f5f9f5779df3d0d7bf2f3c1d47198086bcbee5b35f", 84, 30, 36),
     "regression": ("853ea1a192ec2b64496861f7b4959445b5fb759dfd47b9a3c901de2eb4e30c44", 70, 18, 27),
@@ -28,6 +31,17 @@ def freeze_labels():
 
 
 def dimensions(phase):
+    if phase == "short":
+        return 30, dict(groups={"12":24, "72":24, "155":24},
+                        intents=dict(brake=18, deny=3, greeting=12, ignore=21, silence=3, status=15),
+                        families=dict(address=6, address_stop=6, button=6, bystander=3, charge=3,
+                                      deny=3, follow=6, homophone=6, mute=3, place=3, postfix=3,
+                                      quote=6, request=3, short=6, spent=3, volume=3, warning=3))
+    if phase == "stress":
+        return 6, dict(groups={"12":8, "72":8, "155":8},
+                       intents=dict(brake=6, greeting=3, ignore=9, silence=3, status=3),
+                       families=dict(address=3, address_stop=3, bystander=3, follow=3,
+                                     homophone=3, mute=3, quote=3, short=3))
     if phase == "held":
         return 18, dict(groups={"46": 28, "91": 28, "163": 28},
                         intents=dict(brake=30, ignore=30, silence=6, deny=6, greeting=6, status=6))
@@ -56,16 +70,25 @@ def compare(left, right):
             raise ValueError("invalid count")
         if total["stops"] != stops-total["miss"]+total["false_stop"] or total["effects"]:
             raise ValueError("inconsistent brake count or unexpected effect")
-        if phase in ("held", "names"):
+        if phase in ("held", "names", "short", "stress"):
             expected, tables = dimensions(phase)
             extra = ("uplink", "segment", "reply_expected", "missing_reply", "wrong_reply", "decoded")
-            if phase == "names":
+            if phase in ("short", "stress"):
+                extra += ("split_turn",)
+                if (total["split_turn"] > total["segment"]
+                        or total["ok"] + total["split_turn"] > n
+                        or total["effective"] + total["split_turn"] > n):
+                    raise ValueError("split turns cannot count as successes")
+                if phase == "stress" and (type(row["load_cpu_s"]) not in (int, float)
+                        or not math.isfinite(row["load_cpu_s"]) or row["load_cpu_s"] <= 0):
+                    raise ValueError("missing background pressure")
+            if phase != "held":
                 if row.get("paired") is not True or row.get("cloud_limit") != 0:
                     raise ValueError("need local synthetic paired Hub and device")
                 extra += ("queries", "readings", "wrong_read", "unavailable", "historical")
                 if (total["readings"] != row["intents"]["status"]["ok"]
                         or total["queries"] < total["readings"]+total["wrong_read"]
-                        or total["readings"] > 18):
+                        or total["readings"] > tables["intents"]["status"]):
                     raise ValueError("missing or inconsistent status evidence")
             if (any(type(total[k]) is not int or total[k] < 0 for k in extra)
                     or total["reply_expected"] != expected

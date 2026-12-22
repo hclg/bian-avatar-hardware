@@ -75,7 +75,7 @@ def probe(args):
                                     x = np.frombuffer(clip, dtype="<i2").astype(np.float32)/32768
                                     decoded = other.decode(clip)
                                     memo[clip] = (engine.decode(x), decoded.get("text", ""),
-                                                  other.confident(decoded))
+                                                  other.confident(decoded) and other.covers(decoded, clip))
                             for j, name in enumerate(("primary", "open")):
                                 key = stage+"_"+name
                                 texts = [memo[x][j] for x in clips]
