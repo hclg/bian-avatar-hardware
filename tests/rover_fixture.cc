@@ -1,4 +1,5 @@
 #include "fixture.h"
+#include "speaker_status.h"
 #include "manual.h"
 #include <cassert>
 #include <climits>
@@ -16,6 +17,20 @@ struct Fake {
 using Sensor = Vl53l0x<Fake*, Reading>;
 
 int main() {
+    struct Codec {
+        int level;
+        int output_volume() const { return level; }
+    } codec{35};
+    assert(SpeakerStatus(&codec) == R"({"audio_speaker":{"volume":35}})");
+    for (int volume : {0, 100}) {
+        codec.level = volume;
+        assert(SpeakerStatus(&codec) == R"({"audio_speaker":{"volume":)" + std::to_string(volume) + "}}");
+    }
+    for (int volume : {-1, 101}) {
+        codec.level = volume;
+        assert(SpeakerStatus(&codec) == R"({"available":false})");
+    }
+    assert(SpeakerStatus<Codec>(nullptr) == R"({"available":false})");
     Fake front{{100, 0}}, floor{{50, 0}};
     Sensor a(&front, Fake::poll, Fake::read, Fake::clear);
     Sensor b(&floor, Fake::poll, Fake::read, Fake::clear);

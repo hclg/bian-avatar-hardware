@@ -1,6 +1,7 @@
 #include "wifi_board.h"
 #include "voice_path.h"
 #include "codecs/no_audio_codec.h"
+#include "speaker_status.h"
 #include "display/lcd_display.h"
 #include "application.h"
 #include "button.h"
@@ -283,6 +284,11 @@ private:
             ROVER_PCA9685_ADDR, ROVER_PCA9685_PWM_HZ);
 
         auto& mcp = McpServer::GetInstance();
+
+        mcp.AddTool("self.get_device_status", "Read only the current speaker volume setting (0-100)",
+            PropertyList(), [this](const PropertyList&) -> ReturnValue {
+                return bian::SpeakerStatus(GetAudioCodec());
+            });
 
         mcp.AddTool("self.chassis.move", "Brake or stop only",
             PropertyList({Property("action", kPropertyTypeString)}),
