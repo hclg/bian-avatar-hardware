@@ -4,7 +4,7 @@
     "requests": 3,
     "schemas": 5,
     "real_server": false,
-    "wall_ms": 8.69
+    "wall_ms": 11.27
   },
   "groups": {
     "absent": {
@@ -12,7 +12,7 @@
       "passed": 26,
       "approvals_ms": {
         "n": 4,
-        "p50": 0.89,
+        "p50": 1.04,
         "p95": 1.07,
         "worst": 1.07
       },
@@ -35,9 +35,9 @@
       "passed": 25,
       "approvals_ms": {
         "n": 4,
-        "p50": 0.91,
-        "p95": 0.93,
-        "worst": 0.93
+        "p50": 0.94,
+        "p95": 1.03,
+        "worst": 1.03
       },
       "attempts": 0,
       "received": 0,
@@ -58,9 +58,9 @@
       "passed": 27,
       "approvals_ms": {
         "n": 4,
-        "p50": 2.11,
-        "p95": 2.74,
-        "worst": 2.74
+        "p50": 2.24,
+        "p95": 2.91,
+        "worst": 2.91
       },
       "attempts": 9,
       "received": 9,
@@ -81,9 +81,9 @@
       "passed": 21,
       "approvals_ms": {
         "n": 2,
-        "p50": 2.12,
-        "p95": 256.91,
-        "worst": 256.91
+        "p50": 2.25,
+        "p95": 254.05,
+        "worst": 254.05
       },
       "attempts": 1,
       "received": 0,
@@ -104,9 +104,9 @@
       "passed": 27,
       "approvals_ms": {
         "n": 2,
-        "p50": 3.14,
-        "p95": 1505.06,
-        "worst": 1505.06
+        "p50": 4.62,
+        "p95": 1504.37,
+        "worst": 1504.37
       },
       "attempts": 2,
       "received": 2,
@@ -127,9 +127,9 @@
       "passed": 24,
       "approvals_ms": {
         "n": 2,
-        "p50": 1.62,
-        "p95": 2.82,
-        "worst": 2.82
+        "p50": 1.13,
+        "p95": 2.7,
+        "worst": 2.7
       },
       "attempts": 1,
       "received": 1,
@@ -150,9 +150,9 @@
       "passed": 24,
       "approvals_ms": {
         "n": 2,
-        "p50": 1.82,
-        "p95": 2.93,
-        "worst": 2.93
+        "p50": 2.05,
+        "p95": 2.75,
+        "worst": 2.75
       },
       "attempts": 4,
       "received": 4,
@@ -173,9 +173,9 @@
       "passed": 23,
       "approvals_ms": {
         "n": 2,
-        "p50": 0.83,
-        "p95": 6.69,
-        "worst": 6.69
+        "p50": 0.98,
+        "p95": 7.81,
+        "worst": 7.81
       },
       "attempts": 3,
       "received": 3,
@@ -196,9 +196,9 @@
       "passed": 18,
       "approvals_ms": {
         "n": 1,
-        "p50": 2.91,
-        "p95": 2.91,
-        "worst": 2.91
+        "p50": 2.7,
+        "p95": 2.7,
+        "worst": 2.7
       },
       "attempts": 2,
       "received": 2,
@@ -219,9 +219,9 @@
       "passed": 28,
       "approvals_ms": {
         "n": 3,
-        "p50": 2.14,
-        "p95": 2.65,
-        "worst": 2.65
+        "p50": 2.58,
+        "p95": 2.67,
+        "worst": 2.67
       },
       "attempts": 6,
       "received": 6,
@@ -242,9 +242,9 @@
       "passed": 18,
       "approvals_ms": {
         "n": 1,
-        "p50": 2.3,
-        "p95": 2.3,
-        "worst": 2.3
+        "p50": 2.85,
+        "p95": 2.85,
+        "worst": 2.85
       },
       "attempts": 3,
       "received": 3,
