@@ -21,7 +21,7 @@ TASKS = (
     ("gateway", False, "若电量不超过百分之七十且音量小于15就核对音乐",
      ("battery<=70","volume<15"), "all", "音乐", 71, 14, (False,True)),
     ("stream", False, "如果音量至多为十九或电量小于十六，就帮我核对一下是否保存了颜色",
-     ("volume<=19","battery<16"), "any", "颜色", 20, 15, (False,True)),
+     ("volume<=19","battery<16"), "any", "颜色", 20, 15, (True,False)),
     ("gateway", True, "若电池电量不高于44％就查饮品",
      ("battery<=44",), "single", "饮品", 44, 23, (True,)),
     ("stream", True, "假如音量超过百分之七十四则检查称呼",
