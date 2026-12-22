@@ -1,6 +1,7 @@
 """Cross-process safety gate. No installed Hub, WPF UI or physical device."""
 
 import unittest
+from unittest.mock import AsyncMock
 from desktop_fixture import build_client, run_client
 
 from aiohttp import web
@@ -32,9 +33,12 @@ class DesktopStop(runtime.Offline):
         app.router.add_get("/api/status", car)
         rover = await self.client(app)
 
+        self.hub.delivery.admit = AsyncMock(wraps=self.hub.delivery.admit)
         result = await run_client(binary, str(self.pc.port), BIAN_ROVER_URL=str(rover.make_url("/")),
                                   BIAN_HUB_PORT=str(self.pc.port))
         self.assertEqual(calls, ["brake", "read"])
+        self.hub.delivery.admit.assert_awaited_once()
+        self.assertRegex(self.hub.delivery.admit.await_args.args[0], r"^[0-9a-f]{32}$")
         self.assertIn("输出均为零", result)
         await self.text(sock, "彼岸前进")
         event = await sock.receive_json(timeout=3)

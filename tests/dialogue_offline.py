@@ -236,6 +236,7 @@ async def trial(root, provider, replay, opus):
         return dict(passed=sum(map(bool,results.values())), total=len(results),
                     failures=[k for k,v in results.items() if not v], calls=calls, metered=metered,
                     launches=len(launches), reads=device.queries, wait_ms=distribution(waits),
+                    mirror_requests=summary["by_stage"].get("tool.mirror",{}).get("calls",0),
                     turns=summary["turns"], units=summary["units"],
                     simulated_cost=round(summary["costs_and_counts"].get("known_cost",0),8) if counted else None,
                     unpriced=summary["costs_and_counts"].get("unpriced_attempts",0))

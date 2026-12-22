@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import aiohttp
 import bian_apps
 import bian_plan
+from bian_meter import current
 
 FIELDS = r"饮品|颜色|称呼|音乐"
 WRITE = re.compile(
@@ -76,12 +77,23 @@ class Mirror:
     async def request(self, bank, suffix, data=None):
         if not self.url:
             return None
+        turn = current.get()
+        key = turn.attempt("tool", "mirror") if turn else None
+        try:
+            return await self._request(bank, suffix, data)
+        finally:
+            # A loopback request does not tell us what an optional service
+            # used upstream. Keep its calls visible and its cost unknown.
+            if turn:
+                turn.record(key, "missing", calls=1)
+
+    async def _request(self, bank, suffix, data):
         endpoint = f"{self.url}/v1/default/banks/{bank}{suffix}"
         try:
             async with aiohttp.ClientSession(
                 trust_env=False,
                 headers=self.headers,
-                timeout=aiohttp.ClientTimeout(total=1.5),
+                timeout=aiohttp.ClientTimeout(total=1.5, connect=.25),
             ) as http:
                 async with http.request(
                     "DELETE" if data is None else "POST",

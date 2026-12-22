@@ -196,6 +196,51 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
             self.assertIn("已清除", await h.desktop("清除对照副本"))
             self.assertFalse(h.agent.setting()["dirty"])
 
+    async def test_mirror_stalled_connection_is_bounded_and_counted_without_content(self):
+        from bian_meter import combined
+        journal = Path(self.tmp.name) / "usage"
+        h = self.hub(hindsight="http://127.0.0.1:9",journal=str(journal))
+        await h.desktop("开启记忆对照")
+        entered = asyncio.Event()
+        async def stall(*args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+        with patch("aiohttp.TCPConnector._create_connection", stall):
+            task = asyncio.create_task(self.approve(h,"记住我的饮品是豆浆并核对"))
+            await asyncio.wait_for(entered.wait(),2)
+            done,_ = await asyncio.wait([task],timeout=.8)
+            self.assertIn("本机记忆仍可用",await task)
+            self.assertIn(task,done)
+        self.assertEqual(h.agent.fact("饮品"),"豆浆")
+        self.assertTrue(h.agent.setting()["dirty"])
+        self.assertNotIn("豆浆",journal.read_text())
+        stats = combined([journal])
+        self.assertEqual(stats["by_stage"]["tool.mirror"]["calls"],1)
+        self.assertEqual(stats["costs_and_counts"]["unpriced_attempts"],1)
+        self.assertIsNone(stats["cost_per_verified"])
+
+    async def test_mirror_connected_service_can_still_answer(self):
+        from bian_meter import combined
+        journal = Path(self.tmp.name) / "usage"
+        async def local(req):
+            if req.method=="DELETE":
+                return web.json_response(dict(success=True))
+            if req.path.endswith("/recall"):
+                return web.json_response({"results":[{"text":"颜色是红"}]})
+            await asyncio.sleep(.4)  # response may exceed the local connect budget
+            return web.json_response(dict(success=True))
+        api = web.Application()
+        api.router.add_route("*", "/{tail:.*}", local)
+        async with TestServer(api,host="127.0.0.1") as server:
+            h = self.hub(hindsight=str(server.make_url("/")).rstrip("/"),journal=str(journal))
+            await h.desktop("开启记忆对照")
+            await self.approve(h, "记住我的颜色是红并核对")
+            self.assertEqual(h.agent.setting()["hits"],1)
+            self.assertIn("已清除",await h.desktop("清除对照副本"))
+        stats = combined([journal])
+        self.assertEqual(stats["by_stage"]["tool.mirror"]["calls"],3)
+        self.assertEqual(stats["costs_and_counts"]["unpriced_attempts"],3)
+
     async def test_timeout_shutdown_and_recovery_preserve_delete_debt(self):
         started, resume = asyncio.Event(), asyncio.Event()
         deletes = []

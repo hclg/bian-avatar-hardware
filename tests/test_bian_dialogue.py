@@ -128,6 +128,21 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
                 db.execute("UPDATE delivered SET expires=unixepoch()-1")
         self.assertEqual(await guard.admit("two"),"new")
 
+    async def test_rewrapped_cancel_cannot_target_another_task(self):
+        await self.add_hub(agent=True,profile="test")
+        await self.connect()
+        await self.pair()
+        async def command(cmd,trace):
+            return await self.g.link.call(self.g.alias,"agent",epoch=self.hub.session.epoch,
+                                          cmd=cmd,trace=trace*32)
+        self.assertEqual((await command("安排听歌并核对","a"))["outcome"],"accepted")
+        self.assertEqual((await command("取消任务","b"))["outcome"],"cancelled")
+        self.assertEqual((await command("安排听歌并核对","c"))["outcome"],"accepted")
+        repeated = await command("取消任务","b")
+        self.assertNotEqual(repeated.get("outcome"),"cancelled")
+        self.assertEqual(self.hub.agent.recent()["state"],"pending")
+        self.assertEqual(self.launches,[])
+
     async def test_same_provider_is_not_a_backup(self):
         provider = dict(url="https://count.invalid/api/",model="test",cloud=True)
         cfg = dict(llm=provider,fallback=dict(provider,url="https://count.invalid/api"),
@@ -146,5 +161,6 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row["failures"],[])
             self.assertEqual((row["reads"],row["launches"],row["metered"]),(3,1,3))
             self.assertEqual(row["simulated_cost"],.000066)
+            self.assertEqual((row["unpriced"],row["mirror_requests"]),(2,2))
         for field in ("turns","calls","units"):
             self.assertEqual(report["control"][field],report["replay"][field])

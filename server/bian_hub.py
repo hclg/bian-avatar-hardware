@@ -14,7 +14,7 @@ from bian_manual import DesktopControl
 from addressee_detector import direct_stop
 from aiohttp import ClientError, ClientSession, TraceConfig, WSMsgType, web
 from bian_link import authenticated, record, secret
-from bian_meter import Meter
+from bian_meter import Meter, current
 from bian_limits import Deliveries
 from bian_phase import HubProbe
 from bian_providers import Providers, Unavailable
@@ -63,6 +63,9 @@ class Hub:
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
         self.seen = {}
+        # A bridge trace is a turn, independent of the transport envelope ID.
+        # A restarted Hub generates a fresh session epoch before accepting work.
+        self.traces = Deliveries(None, "agent")
         self.delivery = Deliveries(config["database"], "desktop:" + config.get("profile", ""))
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"))
@@ -91,7 +94,10 @@ class Hub:
         if not device or device != session.prefs["paired"] or data.get("epoch") != session.epoch:
             return {}
         if op == "agent" and self.agent and isinstance(data.get("cmd"), str) and isinstance(data.get("trace"), str):
-            reply, outcome = await self.agent.handle(data["cmd"], data.get("trace",""), device)
+            if (not re.fullmatch("[0-9a-f]{32}", data["trace"])
+                    or await self.traces.admit(data["trace"]) != "new"):
+                return {}
+            reply, outcome = await self.agent.handle(data["cmd"], data["trace"], device)
             return dict(reply=reply, outcome=outcome)
         if op == "app" and data["app"] in self.allowed:
             _, result = await asyncio.to_thread(self.launch, data["app"])
@@ -197,10 +203,12 @@ class Hub:
                     status = "denied"
                     return "本机任务与记忆未开启。"
                 key = turn.attempt("tool", "local")
+                token = current.set(turn)
                 try:
                     reply, status = await self.agent.handle(cmd, turn.id)
                     return reply
                 finally:
+                    current.reset(token)
                     turn.record(key, "local", calls=1)
             if cmd in ("在吗", "你好", "你在吗"):
                 status = "replied"
