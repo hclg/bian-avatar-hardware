@@ -1,5 +1,6 @@
 """Guarded speech on one WS with a real Hub, RAM-only C++ peer and no desktop actions."""
 import asyncio
+import json
 import os
 import sys
 import time
@@ -20,9 +21,11 @@ class Dialogue(manual.Manual):
         env = patch.dict(os.environ, manual.rt.ENV)
         env.start()
         self.addCleanup(env.stop)
+        self.timeline = {}
+        self.origin = time.monotonic()
         def observe(text, **kwargs):
             decision = route(text, **kwargs)
-            print("ASR route", decision.reason, decision.intent, flush=True)
+            self.timeline["route_ms"] = round((time.monotonic()-self.origin)*1000)
             return decision
         self.enterContext(patch.object(bian_gateway, "route", observe))
         self.g = Gateway(dict(config, bridge=True))
@@ -37,7 +40,13 @@ class Dialogue(manual.Manual):
         for word in ("彼岸，你好", "机器人状态", "停止播报", "你好", "急停", "前进"):
             clips[word] = await samples(self.g.providers, Case(word, "", 175), "dialogue", 0)
 
+        def first_packet(_packet):
+            self.timeline.setdefault("first_packet_ms", round((time.monotonic()-self.origin)*1000))
+        self.on_packet = first_packet
+
         async def send(word, mode="auto"):
+            self.origin = time.monotonic()
+            self.timeline = dict(wait_jitter_ms=0)
             if mode:
                 await ws.send_json(dict(type="listen", state="start", mode=mode))
             for packet in codec.encode(clips[word]):
@@ -45,9 +54,24 @@ class Dialogue(manual.Manual):
             await ws.send_json(dict(type="listen", state="stop"))
 
         async def until(condition, seconds=2):
-            async with asyncio.timeout(seconds):
-                while not condition():
-                    await asyncio.sleep(.005)
+            last = time.monotonic()
+            try:
+                async with asyncio.timeout(seconds):
+                    while not condition():
+                        await asyncio.sleep(.005)
+                        now = time.monotonic()
+                        self.timeline["wait_jitter_ms"] = max(
+                            self.timeline["wait_jitter_ms"], round((now-last)*1000)-5)
+                        last = now
+            except TimeoutError:
+                self.timeline["timeout"] = True
+                raise
+            finally:
+                elapsed = round((time.monotonic()-self.origin)*1000)
+                peer = self.g.active
+                print(json.dumps(dict(self.timeline, elapsed_ms=elapsed, deadline_s=seconds,
+                                      playing=peer.playing if peer else None,
+                                      pending_scans=len(peer.scans) if peer else None)), flush=True)
 
         # Paused greeting, then an unaddressed read-only follow-up, both over real Opus.
         await send("彼岸，你好")

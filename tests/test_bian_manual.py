@@ -34,9 +34,18 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         hello = await sock.receive_json(timeout=2)
         self.assertEqual(hello["manual"], "sim-v1")
         session = hello["session_id"]
-        proc = await asyncio.create_subprocess_exec(str(self.binary), "peer",
+        proc = await asyncio.create_subprocess_exec(str(self.binary), "peer", "ready",
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        # Connect the RAM peer before starting any live 250 ms ACK timer. An
+        # absent board is a setup failure, never a successful negative test.
         proc.stdin.write((session + "\n").encode())
+        try:
+            self.assertEqual(await asyncio.wait_for(proc.stdout.readline(), 2), b"ready\n")
+        except BaseException:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+            raise
         self.armed, self.delay = asyncio.Event(), asyncio.Event()
         self.delay.set()
         self.count, self.ops = 0, []
@@ -87,7 +96,34 @@ class Manual(unittest.IsolatedAsyncioTestCase):
         return sock
 
     async def prepare(self):
-        return (await self.post("manual", op="prepare"))["ticket"]
+        result = await self.post("manual", op="prepare")
+        if not result.get("ticket"):
+            control = self.g.active.control if self.g.active else None
+            event = control.events[-1] if control and control.events else {}
+            self.fail(f"prepare failed: {result.get('outcome')}/{result.get('reason')}, "
+                      f"peer={event.get('phase')}, elapsed_ms={event.get('elapsed_ms')}")
+        return result["ticket"]
+
+    async def test_late_prepare_does_not_issue_ticket_or_retry(self):
+        await self.setup_car()
+        control = self.g.active.control
+        now = 0
+        control.clock = lambda: now
+        receive = control.receive
+
+        def late(msg):
+            nonlocal now
+            receive(msg)
+            if self.ops[-1] == "prepare":
+                now += .25
+
+        control.receive = late
+        result = await self.post("manual", op="prepare")
+        self.assertEqual((result["outcome"], result["reason"]), ("refused", "late"))
+        self.assertNotIn("ticket", result)
+        self.assertIsNone(control.ticket)
+        self.assertEqual(self.ops.count("prepare"), 1)
+        self.assertEqual(self.count, 0)
 
     async def pulse(self, ticket):
         return (await self.post("manual", op="pulse", ticket=ticket, action="turn_right"))["ok"]
