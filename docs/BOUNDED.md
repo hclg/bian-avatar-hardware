@@ -1,6 +1,6 @@
 # 有界负载、取消和普通话录音复验
 
-[当前验收索引](ACCEPTANCE.md) · [前次持锁实验](LOCKS.md) · [修复前](bounded-before.csv) · [修复后](bounded-after.csv) · [真人录音匿名汇总](mandarin-summary.json)
+[当前验收索引](ACCEPTANCE.md) · [后续原生进程回收与复验](RECOVERY.md) · [前次持锁实验](LOCKS.md) · [修复前](bounded-before.csv) · [修复后](bounded-after.csv) · [真人录音匿名汇总](mandarin-summary.json)
 
 **语音未通过。** 沿用原车手控、独立急停和限时撤权。正式板播放时仍无语音上行，新路径实物运动与主动平衡仍关闭。没有在目标端安装或运行，所有请求都止于内存设备。以下三类证据分开计数。
 
