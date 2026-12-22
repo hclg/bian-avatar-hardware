@@ -135,7 +135,7 @@ def exercise(args, temp):
             for tool in ("acoustic_eval", "short_probe", "factor_eval", "factor_playback", "factor_compare",
                          "detection_eval", "detection_compare", "noise_probe", "native_probe",
                          "decoder_reference", "onset_probe", "flow_eval", "flow_compare",
-                         "phase_eval", "phase_compare"):
+                         "phase_eval", "phase_compare", "phase_codec"):
                 subprocess.run([python, "-B", "tests/"+tool+".py", "--help"],
                                cwd=install, env=env, check=True)
         env["BIAN_TEST_" + role.upper() + "_PACKAGE"] = str(install)

@@ -99,8 +99,11 @@ def compare(args):
     digest("phase",held,("pcm","opus"))
     reference = {(r["rows"][0]["sid"],r["rows"][0]["flow"]):(r["pcm"],r["opus"]) for r in legacy+held}
     runs = [("legacy",baseline,legacy)]
-    for path,enabled,scenarios in ((args.controls,False,("brakes","off","stall","shift")),
-            (args.held,False,("held",)),(args.candidate,True,("full","held"))):
+    groups = [(args.controls,False,("brakes","off","stall","shift")),
+              (args.held,False,("held",)),(args.candidate,True,("full","held"))]
+    if args.repeat:
+        groups.append((args.repeat,True,("brakes",)))
+    for path,enabled,scenarios in groups:
         dataset = read(path)
         if {r["scenario"] for r in dataset}!=set(scenarios):
             raise ValueError("missing or extra control")
@@ -123,6 +126,7 @@ def compare(args):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
+    parser.add_argument("--repeat",type=Path,help="additional independent replay of the original stop streams")
     for flag in ("legacy","controls","held","candidate","summary","trace"):
         parser.add_argument("--"+flag,type=Path,required=True)
     compare(parser.parse_args())
