@@ -120,7 +120,7 @@ class Routing(unittest.IsolatedAsyncioTestCase):
             self.assertIn("明确", await loop.desktop("若电量低就核对称呼"))
             self.assertEqual(counted.await_count, i)
             reply = await loop.desktop("做个计算")
-            self.assertIn("本地计数替身" if i == 0 else "未配置", reply)
+            self.assertIn("本地计数替身" if i == 0 else "额度", reply)
         counted.assert_awaited_once()
         await loop.gateway.meter.drain()
         summary = combined(loop.journals)["by_stage"]

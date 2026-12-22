@@ -1305,6 +1305,8 @@ class Voice:
             else:
                 reply = await g.providers.chat(text, history, turn)
         except Unavailable:
+            if turn.budget_denied:
+                return "本端外部请求额度不足或无法核验，仍可用本地指令。", "unavailable"
             return "暂时只能使用本地指令。", "unavailable"
         if "history" in shared:
             saved = await g.link.call(

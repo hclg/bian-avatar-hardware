@@ -143,6 +143,17 @@ def exercise(args, temp):
                         or row["launches"] != 1 or row["reads"] != 3 for row in groups.values())):
                 raise ValueError("incomplete packaged dialogue controls")
             print("PASS: text-only paired dialogue controls and repeated delivery")
+            audit = subprocess.run([python, "-I", "-B", "tests/dialogue_offline.py", "--reconcile",
+                                    "--opus", args.opus.resolve()], cwd=install, env=env,
+                                   text=True, capture_output=True, check=True, timeout=45)
+            costs = json.loads(audit.stdout)
+            for group in ("control", "replay"):
+                row = costs[group]
+                if (row["failures"] or row["received"] != dict(gateway=1, hub=2, planner=1)
+                        or row["budget"]["matched"] != 3 or row["recorded_cost"] is not None
+                        or row["by_stage"]["tool.mirror"]["not_sent"] != 1):
+                    raise ValueError("incomplete two-ledger comparison")
+            print("PASS: two-role credit and request reconciliation under replay")
             conditions = subprocess.run([python, "-I", "-B", "tests/compound_offline.py",
                                          "--opus", args.opus.resolve()], cwd=install, env=env,
                                         text=True, capture_output=True, check=True, timeout=30)

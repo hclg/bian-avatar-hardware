@@ -230,7 +230,9 @@ class Hub:
             return "请使用桌面直达刹车，当前未确认，请现场停机。"
         if self.agent and clean(text) == "取消任务":
             return (await self.agent.handle("取消任务", "0"*32))[0]
-        parallel = self.agent and self.agent.during_mirror(clean(text))
+        cmd = clean(text)
+        greeting = cmd in ("在吗", "你好", "你在吗")
+        parallel = greeting or (self.agent and self.agent.during_mirror(cmd))
         if not parallel:
             if self.busy:
                 return "上一句话还没结束。"
@@ -240,7 +242,6 @@ class Hub:
         turn = self.meter.turn()
         status = "failed"
         try:
-            cmd = clean(text)
             if bian_agent.matches(cmd):
                 if not self.agent:
                     status = "denied"
@@ -253,7 +254,7 @@ class Hub:
                 finally:
                     current.reset(token)
                     turn.record(key, "local", calls=1)
-            if cmd in ("在吗", "你好", "你在吗"):
+            if greeting:
                 status = "replied"
                 return "我在。"
             if cmd.startswith("仅授权一次"):
@@ -290,6 +291,10 @@ class Hub:
             return reply
         except Unavailable:
             status = "unavailable"
+            if turn.budget_denied:
+                return "本端外部请求额度不足或无法核验，本机功能仍可用。"
+            if self.provider.cfg.get("llm") or self.provider.cfg.get("fallback"):
+                return "对话服务未确认，本机功能仍可用。"
             return "本机未配置可用对话模型。"
         except asyncio.CancelledError:
             status = "cancelled"

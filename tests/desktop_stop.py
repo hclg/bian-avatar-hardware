@@ -1,7 +1,7 @@
 """Cross-process safety gate. No installed Hub, WPF UI or physical device."""
 
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from desktop_fixture import build_client, run_client
 
 from aiohttp import web
@@ -9,6 +9,46 @@ import test_bian_runtime as runtime
 
 
 class DesktopStop(runtime.Offline):
+    async def test_desktop_cost_is_owned_by_hub(self):
+        from bian_meter import budget_snapshot, combined
+
+        binary = await build_client(self)
+        arrivals = []
+
+        async def count(req):
+            self.assertNotIn("Authorization", req.headers)
+            arrivals.append(req.path)
+            return web.json_response(dict(choices=[dict(message=dict(content="5"))],
+                                          usage=dict(prompt_tokens=4, completion_tokens=1,
+                                                     prompt_tokens_details=dict(cached_tokens=1))))
+        app = web.Application()
+        app.router.add_post("/chat/completions", count)
+        fixture = await self.client(app)
+        quota = self.journal.with_name("desktop-quota")
+        log = self.journal.with_name("desktop-usage")
+        await self.add_hub(journal=str(log), budget_database=str(quota), cloud_calls_per_day=1,
+                           llm=dict(cloud=True, url="https://count.invalid", model="test"),
+                           prices=dict(input=2, cached=.5, output=4))
+        self.hub.delivery.admit = AsyncMock(wraps=self.hub.delivery.admit)
+        port = str(self.pc.port)
+        with patch("bian_providers.endpoint", return_value=str(fixture.make_url("/")).rstrip("/")):
+            result = await run_client(binary, port, "meter", BIAN_HUB_PORT=port,
+                                      BIAN_ROVER_URL=str(self.server.make_url("/")))
+            event = self.hub.delivery.admit.await_args_list[0].args[0]
+            repeat = await self.pc.post("/api/v4/chat", headers=runtime.DESKTOP,
+                                        json=dict(message="算一下二加三", event_id=event))
+        self.assertEqual(repeat.status,409)
+        self.assertEqual(result.splitlines()[0], "5")
+        self.assertIn("额度",result)
+        self.assertIn("我在。",result)
+        self.assertEqual(arrivals, ["/chat/completions"])
+        report = combined([log], budgets=[budget_snapshot(quota)])
+        self.assertEqual(report["turns"],3)
+        self.assertEqual(report["budget"]["matched"],1)
+        self.assertEqual(report["by_role"]["hub"]["budget_denied"],1)
+        self.assertAlmostEqual(report["recorded_cost"],.0000105)
+        self.assertFalse(self.launches)
+
     async def test_private_condition_and_cancel_have_distinct_delivery_ids(self):
         binary = await build_client(self)
         self.g.cfg.update(condition_reads=True, agent=True)
@@ -80,4 +120,5 @@ class DesktopStop(runtime.Offline):
 
 if __name__ == "__main__":
     unittest.main(defaultTest=["DesktopStop.test_desktop_stop_fences_voice",
+                               "DesktopStop.test_desktop_cost_is_owned_by_hub",
                                "DesktopStop.test_private_condition_and_cancel_have_distinct_delivery_ids"])

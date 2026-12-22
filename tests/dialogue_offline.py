@@ -14,6 +14,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,7 +22,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "server"), str(ROOT / "scripts")
 import bian_runtime
 import bian_providers
 from bian_hub import Hub
-from bian_meter import combined
+from bian_meter import budget_snapshot, combined
 from bian_phase import distribution
 from status_peer import Device
 
@@ -39,7 +40,7 @@ async def wait_for(test):
             await asyncio.sleep(.005)
 
 
-async def trial(root, provider, replay, opus):
+async def trial(root, provider, replay, opus, *, reconcile=False):
     """The only difference between cohorts is redelivery of the original IDs."""
     root.mkdir()
     results, waits, launches = {}, [], []
@@ -59,7 +60,7 @@ async def trial(root, provider, replay, opus):
             if cfg.get("url") != provider["url"] or cfg.get("cloud"):
                 raise ValueError("unexpected destination")
             return await original(cfg, path, **kwargs)
-        # No HTTP request for the simulated priced provider.
+        # The old control stops here. --reconcile calls this from the receiving HTTP handler.
         content = json.dumps(dict(steps=[dict(tool="remembered",arg="饮品",when="always")])) if planning else "5"
         return json.dumps(dict(choices=[dict(message=dict(content=content))],
                                usage=dict(prompt_tokens=12, completion_tokens=3,
@@ -81,8 +82,34 @@ async def trial(root, provider, replay, opus):
         if not counted:
             fixture["BIAN_LOCAL_LLM_KEY"] = os.environ["BIAN_LOCAL_LLM_KEY"]
         stack.enter_context(patch.dict(os.environ, fixture, clear=True))
-        stack.enter_context(patch("bian_providers.request", request))
-        stack.enter_context(patch("bian_plan.request", request))
+        if reconcile:
+            if not counted:
+                raise ValueError("reconciliation uses only its own synthetic counter")
+            received = dict(gateway=0, hub=0, planner=0)
+
+            async def counter(req):
+                role = req.match_info["role"]
+                data = await req.json()
+                if ("Authorization" in req.headers or role not in received
+                        or ("response_format" in data) != (role == "planner")):
+                    raise web.HTTPBadRequest()
+                received[role] += 1
+                return web.Response(text=await request({}, req.path, json=data),
+                                    content_type="application/json")
+
+            service = web.Application()
+            service.router.add_post("/{role}/chat/completions", counter)
+            local = await stack.enter_async_context(TestServer(service, host="127.0.0.1"))
+            # Keep the production cloud flag, pricing, quota and POST implementation.
+            # Only the test maps these three fixed placeholders to our own server.
+            endpoints = {"https://count.invalid/"+role:role for role in ("hub","gateway")}
+            endpoints["http://127.0.0.1:1"] = "planner"
+            def address(cfg):
+                return str(local.make_url("/" + endpoints[cfg["url"]]))
+            stack.enter_context(patch("bian_providers.endpoint", address))
+        else:
+            stack.enter_context(patch("bian_providers.request", request))
+            stack.enter_context(patch("bian_plan.request", request))
         reserved = stack.enter_context(socket.socket())
         reserved.bind(("127.0.0.1", 0))  # no memory service
         common = dict(agent=True, move=False, share_context=True, llm=provider or
@@ -92,6 +119,11 @@ async def trial(root, provider, replay, opus):
             if counted:
                 cfg.update(cloud_calls_per_day=2 if role=='hub' else 4, budget_database=str(root / (role + ".quota")),
                            prices=dict(input=2, cached=.5, output=4))
+            if reconcile:
+                cfg["llm"] = dict(cfg["llm"], url="https://count.invalid/"+role)
+                if role == "gateway":
+                    cfg["cloud_calls_per_day"] = 1
+                    del cfg["prices"]  # service reports usage, but this role lacks a rate card
             return cfg
 
         gw = dict(config("gateway"), text_input=True, bridge=True, libopus=opus,
@@ -225,12 +257,33 @@ async def trial(root, provider, replay, opus):
             results["late_http"] = await desktop(math,"math") == "duplicate"
         results["new_math"] = await desktop(math,"math2") == "5"
         if counted:
-            results["limit"] = "未配置" in await desktop(math,"over")
+            results["limit"] = "额度" in await desktop(math,"over")
+        if reconcile:
+            question = "彼岸，二加三等于几"
+            results["gateway_chat"] = await voice(question,"math") == "5"
+            if replay:
+                await ws.send_json(dict(type="listen", state="text", text=question, event_id="math"))
+            results["gateway_limit"] = "额度" in await voice(question, "over")
+            results["local_after_limit"] = await voice("彼岸你好") == "我在。"
+            results["wire"] = received == dict(gateway=1,hub=2,planner=1)
         await ws.close()
         await gateway.meter.drain()
         results["no_side_effect"] = len(launches)==1 and calls["inherited"]==0
-        results["no_unnecessary_inference"] = calls["chat"]==2 and calls["planner"]==1
-        summary = combined([root/"gateway.jsonl",root/"hub.jsonl"])
+        results["no_unnecessary_inference"] = calls["chat"] == (3 if reconcile else 2) and calls["planner"]==1
+        snapshots = [budget_snapshot(root/(r+".quota")) for r in ("gateway","hub")] if reconcile else None
+        summary = combined([root/"gateway.jsonl",root/"hub.jsonl"], budgets=snapshots)
+        audit = dict(recorded_cost=summary["recorded_cost"])
+        if reconcile:
+            tickets, roles = summary["budget"], summary["by_role"]
+            results["accounting"] = (tickets["ledgers"] == 2 and
+                tickets["reserved"] == tickets["matched"] == tickets["logged"] == 3 and
+                not tickets["unlinked"] and not tickets["conflicts"] and
+                roles["gateway"]["cloud_attempts"] == 1 and roles["hub"]["cloud_attempts"] == 2 and
+                roles["hub"]["budget_denied"] == roles["gateway"]["budget_denied"] == 1 and
+                summary["costs_and_counts"]["unpriced_attempts"] == 2 and
+                summary["recorded_cost"] is None and
+                round(summary["costs_and_counts"]["known_cost"],8) == .000066)
+            audit.update(received=received, budget=tickets, by_role=roles, by_stage=summary["by_stage"])
         metered = summary["costs_and_counts"].get("llm_attempts",0)
         results["meter"] = metered == calls["planner"] + calls["chat"]
         if counted:
@@ -243,7 +296,10 @@ async def trial(root, provider, replay, opus):
                         if db.execute("select 1 from sqlite_master where type='table' and name='usage_days'").fetchone():
                             reservations += db.execute("select sum(calls) from usage_days").fetchone()[0]
             results["credits"] = reservations == calls["chat"]
-        return dict(passed=sum(map(bool,results.values())), total=len(results),
+        # Preserve the historical control's key but label partial pricing in the new panel.
+        audit["simulated_known_cost" if reconcile else "simulated_cost"] = (
+            round(summary["costs_and_counts"]["known_cost"],8) if counted else None)
+        return dict(**audit, passed=sum(map(bool,results.values())), total=len(results),
                     task_passed=sum(bool(results[k]) for k in TASKS), tasks=len(TASKS),
                     model_ms=sum(g["ms"] for k,g in summary["by_stage"].items() if k.startswith("llm.")),
                     mirror_ms=summary["by_stage"].get("tool.mirror",{}).get("ms",0),
@@ -251,12 +307,11 @@ async def trial(root, provider, replay, opus):
                     launches=len(launches), reads=device.queries, wait_ms=distribution(waits),
                     mirror_requests=summary["by_stage"].get("tool.mirror",{}).get("calls",0),
                     turns=summary["turns"], units=summary["units"],
-                    simulated_cost=round(summary["costs_and_counts"].get("known_cost",0),8) if counted else None,
                     unpriced=summary["costs_and_counts"].get("unpriced_attempts",0))
 
 
-async def compare(opus, root, provider=None):
-    return {label:await trial(root/label,provider,label=="replay",opus) for label in ("control","replay")}
+async def compare(opus, root, provider=None, *, reconcile=False):
+    return {label:await trial(root/label,provider,label=="replay",opus,reconcile=reconcile) for label in ("control","replay")}
 
 
 async def run(args):
@@ -268,7 +323,7 @@ async def run(args):
             return await compare(args.opus, root, provider)
         return await evaluate(args.binary,args.model,args.binary_sha,True,audit=audit)
     with tempfile.TemporaryDirectory() as tmp:
-        return await compare(args.opus,Path(tmp))
+        return await compare(args.opus,Path(tmp),reconcile=args.reconcile)
 
 
 if __name__ == "__main__":
@@ -277,7 +332,10 @@ if __name__ == "__main__":
     parser.add_argument("--binary",type=Path)
     parser.add_argument("--binary-sha")
     parser.add_argument("--model",type=Path)
+    parser.add_argument("--reconcile", action="store_true", help="local HTTP counters and distinct quota snapshots")
     args = parser.parse_args()
+    if args.reconcile and (args.binary or args.binary_sha or args.model):
+        parser.error("reconciliation accepts no external model")
     if not Path(args.opus).is_absolute() or not Path(args.opus).is_file():
         parser.error("need absolute trusted Opus library")
     result = asyncio.run(run(args))

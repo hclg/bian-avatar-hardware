@@ -9,6 +9,13 @@ if (!rover.IsLoopback || !DesktopClient.ScopedHub) throw new InvalidOperationExc
 if (port.ToString() != Environment.GetEnvironmentVariable("BIAN_HUB_PORT")) throw new Exception();
 var state = await DesktopClient.Get("state");
 if (state?["local"]?.GetValue<bool>() != true) throw new InvalidOperationException();
+if (args.Length == 2 && args[1] == "meter") {
+    foreach (var question in new[] {"算一下二加三", "再算一次", "你好"}) {
+        Console.WriteLine(await DesktopClient.Chat(question, true, "", "talk",
+            Array.Empty<Turn>(), _ => {}, CancellationToken.None));
+    }
+    return;
+}
 if (args.Length == 2 && args[1] == "routing") {
     var sensitive = false;
     var offer = await DesktopClient.Chat("若音量低于38且电量不超过六十才查称呼", true, "", "talk",
