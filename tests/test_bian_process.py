@@ -36,7 +36,7 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
             root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         )
         folder = base / role
-        folder.mkdir()
+        folder.mkdir(exist_ok=True)
         path = folder / "settings.toml"
         path.write_text(config, encoding="utf8")
         system = {
@@ -78,6 +78,54 @@ class SplitRuntime(unittest.IsolatedAsyncioTestCase):
 
         self.addAsyncCleanup(cleanup)
         return proc
+
+    async def test_hub_without_bridge_or_optional_memory_survives_restart(self):
+        # Reserve but never listen on the optional service port. No user service.
+        temp = self.enterContext(tempfile.TemporaryDirectory())
+        reserved = self.enterContext(socket.socket())
+        reserved.bind(("127.0.0.1",0))
+        port,_,_ = three_ports()
+        auth = secrets.token_urlsafe(32)
+        config = (f'role="hub"\nprofile="offline"\nagent=true\ndatabase="facts.db"\nhub_port={port}\n'
+                  f'hindsight="http://127.0.0.1:{reserved.getsockname()[1]}"\n')
+        async with aiohttp.ClientSession(trust_env=False,headers={"Authorization":"Bearer "+auth},
+                timeout=aiohttp.ClientTimeout(total=4)) as http:
+            async def boot():
+                proc = await self.start("hub", Path(temp), config,dict(BIAN_DESKTOP_TOKEN=auth))
+                async with asyncio.timeout(8):
+                    while proc.returncode is None:
+                        try:
+                            async with http.get(f"http://127.0.0.1:{port}/api/v4/state") as response:
+                                if response.status==200:
+                                    return proc
+                        except aiohttp.ClientConnectionError:
+                            pass
+                        await asyncio.sleep(.03)
+                self.fail("packaged hub failed to start")
+
+            async def chat(message):
+                async with http.post(f"http://127.0.0.1:{port}/api/v4/chat",json=dict(message=message)) as r:
+                    self.assertEqual(r.status,200)
+                    return (await r.json())["reply"]
+
+            async def approve(task):
+                self.assertIn("待确认",await chat(task))
+                code = (await chat("查看任务")).split("确认任务")[1][:6]
+                return await chat("确认任务"+code)
+
+            first = await boot()
+            self.assertIn("已开启",await chat("开启记忆对照"))
+            self.assertIn("本机记忆仍可用",await approve("记住我的颜色是紫色并核对"))
+            self.assertEqual("紫色",await chat("我的颜色是什么"))
+            first.terminate()
+            await asyncio.wait_for(first.wait(),4)
+            await boot()
+            self.assertEqual("紫色",await chat("我的颜色是什么"))
+            self.assertIn("待清理",await approve("更正我的颜色是蓝色并核对"))
+            self.assertEqual("蓝色",await chat("我的颜色是什么"))
+            self.assertIn("待清理",await approve("忘记我的颜色"))
+            self.assertIn("未保存",await chat("我的颜色是什么"))
+            self.assertIn("未确认清除",await chat("记忆对照结果"))
 
     async def test_packaged_roundtrip_and_unpair(self):
         tmp = tempfile.TemporaryDirectory()

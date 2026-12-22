@@ -1,5 +1,6 @@
 """Deterministic provider contracts. No cloud, binaries or models."""
 
+from contextlib import closing
 import json
 import sys
 import tempfile
@@ -64,6 +65,33 @@ class Streaming(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(Unavailable):
                         await Providers(cfg).chat("测试", [], Meter().turn())
                 self.assertEqual(call.await_count, 1)
+
+    def test_cloud_quota_rejects_volatile_database_or_reset(self):
+        from bian_limits import DailyLimit
+        import sqlite3
+        for path in (":memory:", "file::memory:?cache=shared", " ", True, "bad\x00name"):
+            with self.assertRaises(ValueError):
+                DailyLimit(dict(cloud_calls_per_day=1,budget_database=path))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"limit.db"
+            budget = DailyLimit(dict(cloud_calls_per_day=2,budget_database=path))
+            self.assertTrue(budget.reserve())
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE usage_days SET calls=0")
+            self.assertFalse(budget.reserve())
+            path.unlink()
+            self.assertFalse(budget.reserve())
+            self.assertFalse(path.exists())
+
+    async def test_fallback_shares_last_credit_on_timeout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cloud = dict(url="https://unused.invalid",model="fixture",cloud=True)
+            cfg = dict(cloud_calls_per_day=1,budget_database=str(Path(tmp)/"counter"),
+                       llm=cloud,fallback=cloud)
+            with patch("bian_providers.request",side_effect=TimeoutError) as call:
+                with self.assertRaises(Unavailable):
+                    await Providers(cfg).chat("测试",[],Meter().turn())
+                self.assertEqual(call.await_count,1)
 
     async def test_mandarin_input(self):
         with patch("bian_providers.run", return_value=wav(bytes(1600))) as run:

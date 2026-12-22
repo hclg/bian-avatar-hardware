@@ -234,6 +234,45 @@ class Tasks(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(deletes), 1)
             self.assertFalse(again.agent.setting()["dirty"])
 
+    async def test_ambiguous_mirror_delete_cannot_clear_debt(self):
+        responses = iter((b'{"success":false,"success":true}',
+                          b'{"success":true,"error":"offline"}', b'{"success":true}'))
+
+        async def fake(req):
+            if req.method=="DELETE":
+                return web.Response(body=next(responses),content_type="application/json")
+            return web.json_response({"success":True,"results":[]})
+
+        api = web.Application()
+        api.router.add_route("*","/{tail:.*}",fake)
+        async with TestServer(api,host="127.0.0.1") as server:
+            h = self.hub(hindsight=str(server.make_url("/")).rstrip("/"))
+            await h.desktop("开启记忆对照")
+            await self.approve(h,"记住我的颜色是橙并核对")
+            for _ in range(2):
+                self.assertIn("未确认",await h.desktop("清除对照副本"))
+                self.assertTrue(h.agent.setting()["dirty"])
+            self.assertIn("已清除",await h.desktop("清除对照副本"))
+            self.assertFalse(h.agent.setting()["dirty"])
+            self.assertEqual(h.agent.fact("颜色"),"橙")
+
+    async def test_exit_while_purging_cannot_retain_new_value(self):
+        h = self.hub(hindsight="http://127.0.0.1:9")
+        await h.desktop("开启记忆对照")
+        seen = []
+        async def compare(bank, suffix, data=None):
+            seen.append(suffix)
+            if data is None:
+                h.agent.shutdown()
+                return True
+            return dict(success=True,results=[])
+        h.agent.mirror.request = compare
+        await self.approve(h,"记住我的饮品是水并核对")
+        self.assertIn("已中断",await self.approve(h,"更正我的饮品是茶并核对"))
+        self.assertEqual(seen,["/memories","/memories/recall",""])
+        self.assertEqual(h.agent.fact("饮品"),"茶")
+        self.assertFalse(h.agent.setting()["dirty"])
+
     async def test_cancelled_retain_and_oversized_delete_reply(self):
         started, resume = asyncio.Event(), asyncio.Event()
         async def local(req):

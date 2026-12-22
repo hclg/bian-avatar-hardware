@@ -96,7 +96,9 @@ class Mirror:
                         body.extend(chunk)
                         if len(body) > 65536:
                             return None
-                    reply = json.loads(body)
+                    reply = json.loads(body, object_pairs_hook=bian_plan.unique_object)
+                    if not isinstance(reply, dict) or reply.get("error") is not None:
+                        return None
                     if data is None:
                         return isinstance(reply, dict) and reply.get("success") is True
                     if isinstance(reply, dict):
@@ -234,6 +236,10 @@ class Agent:
             return "对照副本清理未确认，请重试清除。"
         if value is None:
             return ""
+        # An awaited DELETE can outlive the user's consent or this process.
+        # Do not submit a replacement (or recall) after shutdown.
+        if not self.setting()["enabled"] or self.fact(field) != value:
+            return "对照已中断，本机记忆仍可用。"
         with self.db:
             self.db.execute(
                 "UPDATE mirror_state SET dirty=1,origin=? WHERE who=?",
@@ -249,7 +255,8 @@ class Agent:
             },
         )
         recall = None
-        if ret and ret.get("success") is True:
+        if (ret and ret.get("success") is True and self.setting()["enabled"]
+                and self.fact(field) == value):
             recall = await self.mirror.request(
                 self.bank(), "/memories/recall", {"query": field, "max_tokens": 128}
             )
