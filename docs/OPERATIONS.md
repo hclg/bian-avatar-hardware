@@ -11,6 +11,24 @@
 
 分端轮包备料、离线核对及失联重启演练见[交付复验](STREAM.md#分端交付)。
 
+## 离线自检
+
+在已校验的新安装目录、无生产环境变量的临时环境执行。只允许本机回环。下列命令运行后退出，不读取现用 TOML 或账户，不创建常驻服务。只选择本端对应的两条。
+
+```sh
+.venv/bin/python -I tests/defaults_offline.py gateway --opus "$OPUS_LIBRARY"
+.venv/bin/python -I tests/clock_selftest.py
+```
+
+```powershell
+.\.venv\Scripts\python.exe -I tests\defaults_offline.py hub
+.\.venv\Scripts\python.exe -I tests\clock_selftest.py
+```
+
+第一项只取原始角色样例，临时凭据和空白目录。网关要提供已核准 Opus 绝对路径。旧车模式凭设备标识可发现地址和时间，不能获得固件或令牌，建立 WS 仍需凭据。Hub 验证未认证拒绝、问候、无模型与任务关闭提示、偏好跨重启读回与清除、无桥撤权未知。第二项见[匿名时序诊断](CLOCKS.md#目标端最小自检)，只用内存执行器。二者都不表示已经接入真实设备。
+
+数据库、预算、注册表及日志分别用独立文件，不得复用 SQLite 的 -wal、-shm、-journal。配置预检对已有库做只读 quick_check，损坏或重叠时停止，先在副本检查再恢复匹配版本，不能删除限额库重置额度。断线或取消时已提交的预算可能消耗一次额度，没有自动补发。预算 SQLite 和成本日志写入不再占用事件循环。语音端最多保留 64 个待写事件，超过上限或磁盘写失败时健康接口 journal_ok 为假。该字段只说明本进程观察到的写入错误，关闭日志或进程崩溃也可能缺记录。不能仅凭成本文件推断完整账单。
+
 ## 两端上线前检查
 
 - 每端在版本目录运行 `.venv/bin/python server/bian_runtime.py data/gateway.toml --check` 或 Windows 对应解释器与 Hub 配置。只检查静态材料，不主动调用模型。检查 /health、/ready 后仍要跑语音和配对验收。未启用桥和提供方时不能据此宣称链路已接通。
