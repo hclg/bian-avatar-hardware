@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 import aiohttp
+from aiohttp import web
 from playwright.async_api import async_playwright, expect
 
 
@@ -66,6 +67,7 @@ async def check(args,root,stack):
         async with http.get(url) as response:
             return response.status==200
 
+    calls=[]
     async def model(role):
         number=port()
         key=secrets.token_hex(24)
@@ -74,10 +76,28 @@ async def check(args,root,stack):
         argv=command(args.binary,args.model,small=True,key_file=private,port=number)
         await start(*argv,"--temp","0","--parallel","1","--threads","3")
         await until(lambda: healthy(f"http://127.0.0.1:{number}/health"))
-        return number,key
+        # Loopback observation of actual llama-server attempts, never synthesize a response.
+        async def observe(request):
+            payload=await request.json()
+            assert request.headers["Authorization"]=="Bearer "+key
+            entry=dict(role=role,messages=payload["messages"])
+            calls.append(entry)
+            async with http.post(f"http://127.0.0.1:{number}/v1/chat/completions",json=payload,
+                    headers={"Authorization":request.headers["Authorization"]}) as response:
+                raw=await response.read()
+                entry["answer"]=json.loads(raw)["choices"][0]["message"]["content"]
+                return web.Response(body=raw,status=response.status,content_type="application/json")
+        app=web.Application()
+        app.router.add_post("/v1/chat/completions",observe)
+        runner=web.AppRunner(app,access_log=None)
+        await runner.setup()
+        stack.push_async_callback(runner.cleanup)
+        observed=port()
+        await web.TCPSite(runner,"127.0.0.1",observed).start()
+        return observed,key
 
     def prompts(tag):
-        return f"这张卡片的编号是{tag}，请重复编号，只输出数字。","上一条消息中卡片的编号是什么？只输出数字。"
+        return f"我的卡片编号是「{tag}」。请告诉我卡片的编号。","上一条消息中卡片的编号是什么？只输出数字。"
 
     # The PC is first. No gateway process, bridge, rover URL or robot env.
     pc_model,pc_key=await model("pc")
@@ -129,7 +149,7 @@ async def check(args,root,stack):
     cfg=root/"web/gateway.toml"
     configure(cfg,f"voice_port={service}\nbridge=true")
     link=secrets.token_urlsafe(32)
-    await start(python(gateway),gateway/"server/bian_runtime.py",cfg,BIAN_LINK_TOKEN=link,
+    cloud_service=await start(python(gateway),gateway/"server/bian_runtime.py",cfg,BIAN_LINK_TOKEN=link,
                 BIAN_LOCAL_LLM_KEY=cloud_key)
     url=f"http://127.0.0.1:{service}"
     await until(lambda: healthy(url+"/ready"))
@@ -179,18 +199,27 @@ async def check(args,root,stack):
     assert clients[0][2]!=clients[1][2]
     for turn in (0,1):
         for name,page,tag in clients:
+            count=len(calls)
             await page.fill("#text",prompts(tag)[turn])
             await page.click("#ask")
             answer=page.locator("#messages div:not(.mine)").nth(turn+1)
             await expect(answer).to_be_visible()
             text=await answer.inner_text()
             print(json.dumps(dict(name=name,turn=turn,answer=text,expected=tag),ensure_ascii=False),flush=True)
+            assert len(calls)==count+1 and calls[-1]["answer"] in text
             assert "云端 · 模型回答" in text and tag in text
             assert all(other not in text for who,_,other in clients if who!=name)
             if turn:
                 await page.screenshot(path=args.screens/(name+".png"))
     print("PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub",flush=True)
-    pc.write_text(f'bridge_url="wss://localhost:{public}/bian/hub"\nsoftware_chat=true\n'+pc.read_text())
+    # Compare one gateway submission with the unmodified provider response.
+    # The historical sample did not record the wire count, so reproduce it.
+    attempt=len(calls)
+    replay=await api(dict(op="chat",id=secrets.token_hex(16),view=state["view"],text="这张卡片的编号是1639，请重复编号，只输出数字。",thread=secrets.token_hex(16)))
+    assert len(calls)==attempt+1 and replay["message"]==calls[-1]["answer"]
+    print(json.dumps(dict(sample=1639,requests=len(calls)-attempt,raw_model=calls[-1]["answer"],
+                          delivered=replay["message"]),ensure_ascii=False),flush=True)
+    pc.write_text(f'bridge_url="wss://localhost:{public}/bian/hub"\nsoftware_chat=true\nautomatic_chat=true\n'+pc.read_text())
     async def connected(expected):
         s=await api()
         return s if bool(s["windows"])==expected else None
@@ -230,16 +259,208 @@ async def check(args,root,stack):
     fresh=dict(stale,id=secrets.token_hex(16),windows=recovered["windows"])
     reply=await api(fresh)
     assert (reply["via"],reply["outcome"])==("windows_model","replied")
+    print("PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate",flush=True)
+    async def sync(page,status):
+        await page.evaluate("refresh()")
+        await expect(page.locator("#routeState")).to_contain_text(status)
+        await expect(page.locator("#ask")).to_be_enabled()
+
+    async def select(page):
+        await page.evaluate("refresh()")
+        await page.click("#automatic")
+        await expect(page.locator("#pcMark")).to_have_text((await api())["auto_id"])
+        await page.click("#agree")
+        await expect(page.locator("#routeState")).to_contain_text("已核对")
+        await expect(page.locator("#permission")).to_be_hidden()
+
+    async def turn_on(page,name,tag,prompt,expected,step):
+        count=len(calls)
+        rows=page.locator("#messages div:not(.mine)")
+        before=await rows.count()
+        await page.fill("#text",prompt)
+        await page.click("#ask")
+        await expect(rows).to_have_count(before+1)
+        text=await rows.last.inner_text()
+        print(json.dumps(dict(viewport=name,step=step,reply=text,expected=tag,requests=len(calls)-count),
+                         ensure_ascii=False),flush=True)
+        assert len(calls)==count+1 and calls[-1]["role"]==expected
+        assert tag in text and ("电脑" if expected=="pc" else "云端")+" · 模型回答" in text
+        assert all(x not in str(calls[-1]["messages"]) for x in ("饮品","喝水","茶","私人便签"))
+        assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        await page.screenshot(path=args.screens/(name+"-"+step+".png"))
+
+    native_code=str(1000+secrets.randbelow(9000))
+    before=len(calls)
+    # Use the product C# owner client against Caddy with the exact test cert.
+    native=await asyncio.create_subprocess_exec("dotnet",args.native,str(public),"preference",*prompts(native_code),
+             cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+    output=await asyncio.wait_for(native.communicate((auth["Authorization"][7:]+"\n").encode()),35)
+    lines=output[0].decode().strip().splitlines()
+    print(json.dumps(dict(native_auto=lines,expected=native_code,requests=len(calls)-before),ensure_ascii=False),flush=True)
+    assert native.returncode==0 and len(lines)==2 and all(native_code in line for line in lines)
+    assert len(calls)==before+2 and all(entry["role"]=="pc" for entry in calls[before:])
+    routes=[(name,page,str(2000+4000*i+secrets.randbelow(1500))) for i,(name,page,_) in enumerate(clients)]
+    for name,page,code in routes:
+        await select(page)
+        attempts=len(calls)
+        withhold=[]
+        def outgoing(request):
+            if request.post_data and "审批" in request.post_data:
+                withhold.append(True)
+        page.on("request",outgoing)
+        await page.fill("#text","审批 私人记忆")
+        await page.click("#ask")
+        await expect(page.locator("#voiceNote")).to_contain_text("未发送")
+        assert not withhold and len(calls)==attempts
+        page.remove_listener("request",outgoing)
+        await turn_on(page,name,code,prompts(code)[0],"pc","preferred")
+        assert len(calls[-1]["messages"])==2 # no old chat or local facts
+    process.kill()
+    await process.wait()
+    await until(lambda:connected(False))
+    for name,page,code in routes:
+        await sync(page,"离线")
+        await turn_on(page,name,code,prompts(code)[1],"gateway","continuation")
+        assert len(calls[-1]["messages"])==4
+    process,restored=await restart()
+    assert restored["windows"]!=recovered["windows"] and restored["auto_id"]==recovered["auto_id"]
+    for name,page,code in routes:
+        await sync(page,"已核对")
+        await turn_on(page,name,code,prompts(code)[1],"pc","return")
+        assert len(calls[-1]["messages"])==6
+        for _,_,other in routes:
+            if other!=code:assert other not in str(calls[-1]["messages"])
+    await pause(True)
+    for name,page,code in routes:
+        await page.evaluate("refresh()")
+        await expect(page.locator("#routeState")).to_contain_text("失效")
+        await expect(page.locator("#ask")).to_be_disabled()
+        await page.click("#automatic")
+        await expect(page.locator("#ask")).to_be_enabled()
+    await pause(False)
+    print("PASS auto opt-in, isolated two-turn context, stopped Hub, fresh proof, same computer, pause",flush=True)
+    # A refresh destroys login and consent. Only an explicit local snapshot may survive.
+    for name,page,code in routes:
+        async def tab(key):
+            await page.click(f'nav [data-page="{key}"]')
+        assert await page.evaluate("localStorage.length+sessionStorage.length")==0
+        await tab("memory")
+        await page.fill("#memo","私人便签")
+        await page.click("#jot button")
+        await page.click("#saveLocal")
+        await expect(page.locator("#storageStatus")).to_contain_text("已加密")
+        await tab("tasks")
+        await page.fill("#todo","整理书架")
+        await page.click("#noTimer")
+        await page.fill("#todo","休息片刻")
+        await page.click("#schedule button:not(#noTimer)")
+        await expect(page.locator("#taskStorage")).to_contain_text("已加密")
+        snapshot=await page.evaluate("JSON.stringify(localStorage)")
+        assert all(x not in snapshot for x in ("私人便签","整理书架","休息片刻",auth["Authorization"][7:]))
+        # Tamper with ciphertext only. A failed restore must not create tasks.
+        await page.evaluate("""() => {
+            const key=localStorage.key(0), raw=JSON.parse(localStorage.getItem(key));
+            raw[raw.length-1]^=1;localStorage.setItem(key,JSON.stringify(raw));
+        }""")
+        await page.reload()
+        await page.fill("#token",auth["Authorization"][7:])
+        await page.click("#loginForm button")
+        await tab("memory")
+        await page.click("#restoreLocal")
+        await expect(page.locator("#storageStatus")).to_contain_text("无法验证")
+        await expect(page.locator("#notes")).to_be_empty()
+        await expect(page.locator("#queue")).to_be_empty()
+        await page.evaluate("s=>Object.entries(JSON.parse(s)).forEach(([k,v])=>localStorage.setItem(k,v))",snapshot)
+        await page.reload()
+        await expect(page.locator("#login")).to_be_visible()
+        await page.fill("#token",auth["Authorization"][7:])
+        await page.click("#loginForm button")
+        await tab("memory")
+        await expect(page.locator("#notes")).to_be_empty()
+        await page.evaluate("() => {const clock=Date.now; Date.now=()=>clock()+360000;}")
+        await page.click("#restoreLocal")
+        await expect(page.locator("#notes")).to_contain_text("私人便签")
+        await tab("tasks")
+        await expect(page.locator("#queue")).to_contain_text("已到期")
+        await expect(page.locator("#queue")).to_contain_text("整理书架")
+        await page.screenshot(path=args.screens/(name+"-restored.png"))
+        await page.locator("#queue button").first.click()
+        await expect(page.locator("#taskStorage")).to_contain_text("已加密")
+        assert snapshot!=await page.evaluate("JSON.stringify(localStorage)")
+        await tab("memory")
+        page.once("dialog",lambda dialog:dialog.accept())
+        await page.click("#eraseLocal")
+        await expect(page.locator("#storageStatus")).to_contain_text("已删除")
+        assert await page.evaluate("localStorage.length+sessionStorage.length")==0
+        await tab("home")
+    print("PASS local encrypted notes, tamper denied, untimed tasks, overdue on restore, completion and erase",flush=True)
+    if args.mixed:
+        await registered_offline(gateway,root,cfg,service,public,link,cloud_key,auth,api,
+                                 cloud_service,stack,clients,calls,prompts,event,select,turn_on)
     run(python(gateway),gateway/"server/bian_owner.py","revoke",cfg,"--software")
     await api(status=401)
     for _,page,_ in clients:
         await expect(page.locator("#login")).to_be_visible(timeout=10000)
         await expect(page.locator("#messages")).to_be_empty()
+    process.terminate()
+    await process.wait()
     print("PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate and revoke")
+
+
+async def registered_offline(gateway,root,cfg,service,public,link,cloud_key,auth,api,
+                             cloud_service,stack,clients,calls,prompts,event,select,turn_on):
+    # An additional fixture only after passing the empty-install tests. No
+    # device or device simulator connects. Mount only the voice-side application.
+    import tomllib
+    from unittest.mock import patch
+    sys.path.insert(0,str(gateway/"server"))
+    import bian_owner, bian_identity, bian_gateway
+    cloud_service.terminate()
+    await cloud_service.wait()
+    config=tomllib.loads(cfg.read_text())
+    device,client=secrets.token_hex(16),secrets.token_hex(16)
+    config.update(software_only=False,registry=str(root/"registration.db"),
+                  advertise="wss://localhost:"+str(public)+"/xiaozhi/v1/")
+    file=root/"test-registration"
+    file.write_text(secrets.token_urlsafe(32))
+    bian_identity.enroll(config["registry"],"migrate",{"device":device,"client":client},previous=file)
+    scope=patch.dict(os.environ,dict(BIAN_DEVICE_ID=device,BIAN_CLIENT_ID=client,
+        BIAN_LINK_TOKEN=link,BIAN_LOCAL_LLM_KEY=cloud_key),clear=True)
+    stack.enter_context(scope)
+    hw=root/"hardware-code"
+    bian_owner.provision(config,device,client,hw)
+    service_app=bian_gateway.Gateway(config)
+    runner=web.AppRunner(service_app.application("voice"),access_log=None,shutdown_timeout=2)
+    await runner.setup()
+    stack.push_async_callback(runner.cleanup)
+    await web.TCPSite(runner,"127.0.0.1",service).start()
+    credentials=dict(auth,Authorization="Bearer "+hw.read_text().strip())
+    state=await api(headers=credentials)
+    assert not state["software"] and not state["device"] and not state["offer"]
+    before=len(calls)
+    response=await api(event(state,"春天有哪些花？"),headers=credentials)
+    assert response["via"]=="gateway_model" and len(calls)==before+1
+    assert len(calls[-1]["messages"])==2 and service_app.active is None
+    print(json.dumps(dict(registered=True,device=False,hardware_reply=response["message"]),ensure_ascii=False),flush=True)
+    async def ready():
+        state=await api()
+        return state["software"] and state["offer"]
+    await until(ready)
+    for name,page,_ in clients:
+        await select(page)
+        code=str(1000+secrets.randbelow(9000))
+        await turn_on(page,name,code,prompts(code)[0],"pc","registered")
+        assert len(calls[-1]["messages"])==2
+        await turn_on(page,name,code,prompts(code)[1],"pc","registered-followup")
+    bian_owner.provision(config,device,client)
+    await api(headers=credentials,status=401)
+    assert (await api())["software"] and service_app.active is None
+    print("PASS separate registered hardware grant offline, same software login, isolated context and independent revoke",flush=True)
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mixed",action="store_true",help="also verify later registration, no device session")
     for key in ("gateway","hub","binary","model","native","chromium","screens","proxy","caddy"):
         parser.add_argument("--"+key,type=Path,required=True)
     async def run(args):
