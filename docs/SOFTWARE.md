@@ -63,6 +63,8 @@ umask 077
 
 用受信精确 HTTPS 源替换示例，不带路径或尾斜线。只在本机读取 private-web/owner-once.txt，安全交付后删除文件。访问码默认 24 小时，可重复登录直至轮换、撤销或过期。只存摘要和时限。勿放入 URL、启动参数或日志。网页使用 /companion/。Windows 在启动前设 BIAN_OWNER_ORIGIN 为相同来源，然后到「云端」。代理只放行运行包中列明的静态文件和 /companion/api。Caddyfile.software 仅供本机回环验收，真实代理接入另行评审。
 
+**换码前请本人先[保护每个浏览器的本页数据](CREDENTIAL_REPLAY.md#换码前先保护本页数据)。** 同库新签普通、个人接续或联网软件码都会替换旧码。撤销或换码后旧页面核验失败会清空临时项，旧加密副本不能用新码恢复。单独检查模型凭据不需要换码。
+
 ```sh
 .venv/bin/python server/bian_owner.py revoke private-web/gateway.toml --software
 .venv/bin/python server/bian_owner.py grant private-web/gateway.toml --software --output private-web/new.txt

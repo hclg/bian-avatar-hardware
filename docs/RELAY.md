@@ -1,6 +1,8 @@
 # 软件码双模型接入与隔离复验
 
-代码和测试可固定到 `6fabae2caf4a70442c0f0d6cfcf31d6c30b4e90d`，基线 `f0842e871e563334daad920d50556b78cd6ed84b` 可独立取回。原本地配置、软件码和旧网页不会自动获得外发能力。**本轮只验证了真实离线 Qwen 和合成的回环 HTTPS 中转。没有访问真实 AG，未验证 Gemini 的回答、速度、可用别名、计费、目标机或部署。**
+代码和测试请固定到 `32e4e5469e8fb4bfdc0df9eb0e8911633d3e0a7e`，包含原生凭据 ACL 修复和隔离探针。基线 `f0842e871e563334daad920d50556b78cd6ed84b` 可独立取回。原本地配置、软件码和旧网页不会自动获得外发能力。**只验证了真实离线 Qwen 和合成的回环 HTTPS 中转。没有访问真实 AG，未验证 Gemini 的回答、速度、可用别名、计费、目标机或部署。**
+
+**先做[只用假凭据的启动复验](CREDENTIAL_REPLAY.md)，无需换码。** 任何计划性换码或撤销前，先由用户[保护本页数据](CREDENTIAL_REPLAY.md#换码前先保护本页数据)。旧码会失效，新码无法恢复旧码加密的便签和待办。
 
 ## 历史证据与新入口
 
@@ -29,7 +31,7 @@
 1. 使用上方固定提交的全套网关和网页。参考[软件安装](SOFTWARE.md)和[禁用状态的示例](../runtime/relay.example.toml)建立受保护的新目录。不要复用生产身份、数据库、地址或凭据。保留原本机 Qwen 的专用密钥引用与回环端口，按已核对文件填写 display_name。网页展示该配置值，不自动识别权重。开发机未测目标 2 核 3.8 GiB 资源余量，建议从现有本机 0.5B 的同配置单实例验证，不并行加载候选模型。
 2. 独立获准后，由运维在受保护的配置副本中填写经核实的 HTTPS v1 基址、单个已核准 Gemini ID 与正整数 cloud_calls_per_day，使用独立持久 budget_database。确认出口仅放行已批准中转。不要同时启用新的付费选项、主备别名或设备入口。网关采用原 25 秒预算，联网上限取本地文字预算和 25 秒的较小值，反代测试预算 40 秒。max_tokens 必须在 64 到 1024，示例 256 需据截断率和实际用量另验。
 3. 由服务端运维使用 systemd 的 `LoadCredential=BIAN_AG_KEY:/protected/source` 注入单独密钥。进程只从 `$CREDENTIALS_DIRECTORY/BIAN_AG_KEY` 读取，要求普通独占文件、16 到 4096 个可打印无空格 ASCII 字符。不要复制到浏览器、命令行、版本库、配置正文、日志或其他服务。不得以软件码或旧本地模型密钥替代。配置缺件时启用会失败。服务端在受控的同一凭据上下文中做 `--check`，它仅检查配置和本机资源，不能证明上游可用。
-4. 启用 `ag.enabled` 后还需在独立副本为获准的个人新签联网软件码。签发会轮换该库现有码。以下仅供独立测试库，三个路径均由运维指定，输出文件必须尚不存在。不要在真实服务上复用测试步骤。
+4. 启用 `ag.enabled` 后还需在独立副本为获准的个人新签联网软件码。签发会轮换该库现有码，原个人接续授权不会自动保留。以下仅供独立测试库，路径均由运维指定，输出文件必须尚不存在。不要在真实服务上复用测试步骤。
 
 ```sh
 umask 077
@@ -46,6 +48,7 @@ python server/bian_owner.py grant "$TEST_CONFIG" --software --online-chat --outp
 ```sh
 out=$(mktemp -d)
 python -m unittest discover -s tests -p 'test_bian_relay.py'
+python -m unittest discover -s tests -p 'test_bian_credentials.py'
 python tests/relay_browser.py "$out/desktop"
 python tests/relay_browser.py "$out/mobile" --sse
 ```
@@ -56,7 +59,9 @@ python tests/relay_browser.py "$out/mobile" --sse
 
 ## 撤销与回退
 
-先停用独立测试身份，按需签发新的普通软件码。关闭 `ag.enabled` 或移除整节，保留既有本机配置，使用原程序版本与同版静态文件启动新的隔离进程。撤销不会收回已发出的内容或费用。保留预算和去重库，不重置账本。联网授权仅增加一张绑定当前软件码摘要的表，旧程序不读取该表。重新启用时要另签新码。若需完整回退可单独取回 `git worktree add --detach ../prior-software f0842e871e563334daad920d50556b78cd6ed84b`。不强推，不合并。
+仅回退凭据补丁时按[本地模式回退](CREDENTIAL_REPLAY.md#开发机证据与回退)操作，无需重签。完整回退双模型功能时，关闭 `ag.enabled` 或移除整节，保留既有本机配置，使用原程序版本与同版静态文件启动新的隔离进程。撤销不会收回已发出的内容或费用。保留预算和去重库，不重置账本。联网授权仅增加一张绑定当前软件码摘要的表，旧程序不读取该表。若需完整回退可单独取回 `git worktree add --detach ../prior-software f0842e871e563334daad920d50556b78cd6ed84b`。不强推，不合并。
+
+以下只对一次性测试身份演练撤销后重新签发。撤销后要再使用联网功能须另行获准并新签联网码。
 
 ```sh
 python server/bian_owner.py revoke "$TEST_CONFIG" --software
