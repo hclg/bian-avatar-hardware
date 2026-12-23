@@ -22,7 +22,7 @@ async function send(data,controller=new AbortController()) {
 }
 function logout(note="") {
     finishWait();
-    localDraft="";
+    localDraft=appliedDraft="";
     resetPage();
     token=""; generation++; poll++; sequence++; pending=false; state=null;
     for (const name of ["text","words","token"]) el(name).value="";
@@ -118,7 +118,7 @@ async function exchange(op,fields={}){
         }else if(op==="take"){
             if(!/^[a-f0-9]{32}$/.test(data.thread))throw Error();
             const pair=offeredPair.pair;
-            thread=data.thread;poll++;
+            thread=data.thread;poll++;bookFocus=null;
             resetTopic();
             stopListening();window.speechSynthesis?.cancel();
             el("messages").replaceChildren();el("text").value="";
@@ -374,6 +374,10 @@ async function action(op,text) {
     if(op==="chat"){
         stopListening();
         if(changing||permit&&!state.route)return;
+        if(appliedDraft===text){
+            voiceNote("本页已更改，未重复执行。请到记忆页重试保存。");
+            return;
+        }
         const intent=bookIntent(text);
         if(!intent&&(localDraft===text||book.some(row=>row.text.length>=4&&text.includes(row.text)))){
             voiceNote("含本页内容，未发送。请明确指定便签或待办操作。");
@@ -488,7 +492,7 @@ for(const button of document.querySelectorAll(".handoff"))button.onclick=()=>{
 
 // No account or storage lookup before successful login. Encrypt only local
 // notes and deadlines with a per-grant key, never credentials or dialogue.
-let book=[], bookFocus=null, localDraft="", vault=null, writing=Promise.resolve();
+let book=[], bookFocus=null, localDraft="", appliedDraft="", vault=null, writing=Promise.resolve();
 const timers=new Set(), encode=s=>new TextEncoder().encode(s);
 // Only the user's current form submission enters this parser. The resulting
 // plan is scoped to this document, never inferred from model text or history.
@@ -548,11 +552,16 @@ function bookIntent(input){
         if(/全部|所有|都|和|或者|以及|不要|别|不是/.test(target))return hint;
         const scope=kind||recent.kind;
         if(!scope)return hint;
-        const implicit=!target&&(!kind||/刚才|上一个|上一条|这条|这个|它/.test(text));
+        const implicit=!target&&(!kind||/刚才|上一个|上一条|这条|这个|它/.test(edit?edit[1]:remove[2]));
         if(implicit&&(!recent||scope!==recent.kind))return hint;
+        const timer=edit?.[2].match(/^([一二两三四五六七八九十\d]+)分钟后(?:提醒我(.+))?$/);
+        if(scope==="queue"&&edit&&/分钟后|提醒我/.test(edit[2])&&!timer)
+            return no("未更改。请指定 1 至 99 分钟后的提醒。");
+        const delay=scope==="queue"&&timer?minutes(timer[1]):null;
+        if(delay!==null&&(delay<1||delay>99))return no("仅支持 1 至 99 分钟后的本页提醒，未更改。");
         return {op:edit?"edit":"remove",kind:scope,match:ordinal?"":target,
             index:ordinal?minutes(ordinal[1]):undefined,choices:implicit?recent.rows:null,
-            text:edit?.[2],complete:remove?.[1]==="完成",timed:named?.[0]==="提醒"};
+            delay,text:delay?timer[2]:edit?.[2],complete:remove?.[1]==="完成",timed:named?.[0]==="提醒"};
     }
     if(kind&&/^(?:我|有|还|看|列|读|查|显示|说说|刚才|我的|给我|哪|之前|所有|全部|都)/.test(text)
         ||kind&&/(?:有哪些|有什么|是什么|几条|有多少|列表|有哪些事)[？?]?$/.test(text)
@@ -575,8 +584,8 @@ function planBook(plan){
     const summary=items=>items.map((r,i)=>(i+1)+". "+label(r)).join("\n");
     if(plan.message)return plan;
     if(op==="list")return {message:rows.length?"本页"+name+"共 "+rows.length+" 条\n"+summary(rows):"本页没有"+name+"。",rows};
-    const text=plan.text?.trim();
-    if(op!=="remove"&&(!text||text.length>(kind==="notes"?120:80)))
+    let text=plan.text?.trim();
+    if(op!=="remove"&&!(op==="edit"&&delay&&!text)&&(!text||text.length>(kind==="notes"?120:80)))
         return {message:"内容为空或过长，未更改。请缩短后重发。",recover:true};
     if(text&&/然后|并且|顺便|再帮我|或者|还是|[？?]$/.test(text))
         return {message:"请每次明确提供一项内容。未更改。",recover:true};
@@ -596,7 +605,8 @@ function planBook(plan){
         if(!rows.includes(row)||complete&&kind!=="queue")return {message:"条目不匹配，未更改。"};
         if(op==="remove")return {next:book.filter(r=>r!==row),receipt:"本页已"+(complete?"完成":"移除")+name+"「"+row.text+"」。"};
     }
-    if(rows.some(r=>r.text===text))return {message:"已有同名"+name+"，未重复写入。"};
+    if(!text&&row&&delay)text=row.text;
+    if(book.some(r=>r.kind===kind&&r.text===text&&(!delay||r!==row)))return {message:"已有同名"+name+"，未重复写入。"};
     const item={text,kind,due:delay?Date.now()+delay*60000:row?.due??null};
     const next=row?book.map(r=>r===row?item:r):[...book,item];
     return {next,rows:[item],receipt:"本页"+name+(row?"已改为":"已添加")+"「"+label(item)+"」。"+
@@ -631,6 +641,7 @@ async function localTurn(intent,text){
             }
             const status=saved==="saved"?"已加密保存在此浏览器。":
                 saved==="page"?"仅本页保留，刷新会丢失。":"保存失败，更改仅在本页。请到记忆页检查保存状态。";
+            if(saved==="failed")appliedDraft=text;
             bubble(result.receipt+status,"本页工具",saved==="failed"?text:null);
         }else bubble(result.message,"本页工具",result.recover?text:null);
         if(result.rows?.length)bookFocus={kind:intent.kind,rows:result.rows,plan:result.plan,
@@ -690,7 +701,7 @@ function persist(){
         if(conflict(store)||!store.active)return "failed";
         localStorage.setItem(store.slot,copy);
         if(localStorage.getItem(store.slot)!==copy)throw Error();
-        store.copy=copy;store.retry=false;
+        store.copy=copy;store.retry=false;appliedDraft="";
         storageStatus("已加密保存在此浏览器，更改将自动保存。");
         return "saved";
     }).catch(()=>{

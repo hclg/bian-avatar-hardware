@@ -405,6 +405,28 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertIn("没有工具回执",result["message"])
         self.assertFalse(self.g.software.threads)
 
+    async def test_software_consumes_complete_sse_and_never_stores_partial(self):
+        await self.individual(False)
+        calls=[]
+        async def stream(request):
+            payload=await request.json()
+            calls.append(payload)
+            self.assertIs(payload["stream"],True)
+            body='data: {"choices":[{"delta":{"content":"山"}}]}\n\n'
+            if len(calls)>1:
+                body+='data: {"choices":[{"delta":{"content":"水"}}]}\n\ndata: [DONE]\n\n'
+            return web.Response(text=body,content_type="text/event-stream")
+        app=web.Application()
+        app.router.add_post("/chat/completions",stream)
+        service=await self.client(app)
+        self.g.cfg["llm"].update(stream=True,url=str(service.make_url("/")).rstrip("/"))
+        thread=secrets.token_hex(16)
+        for expected in ("unknown","replied"):
+            result=await self.act(await self.event("chat",thread=thread,text="写两个字"))
+            self.assertEqual(result["outcome"],expected)
+        self.assertEqual(result["message"],"山水")
+        self.assertEqual([len(call["messages"]) for call in calls],[2,2])
+
     async def test_text_budget_timeout_is_not_history_or_retry(self):
         await self.individual(False)
         self.assertEqual(self.g.providers.timeout,10)
