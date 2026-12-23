@@ -778,7 +778,9 @@ class Console:
         def allowed():
             return valid() and self.online(key[0])
 
-        if not allowed() or not relay_safe(text):
+        facts = self.facts.get(key)
+        repeated = facts and any(value and value in text for pair in facts.values.values() for value in pair)
+        if not allowed() or not relay_safe(text) or repeated:
             return reply("未外发。请核对联网授权，私密内容请留在本地。","denied")
         use_local = data["ag"] == "task" and not reasoning_task(text)
         if not use_local:

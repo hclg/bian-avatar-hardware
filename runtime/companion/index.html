@@ -44,6 +44,17 @@
         <div id="waiting" hidden><span id="progress" role="status"></span><button id="endWait">停止等待</button></div>
         <div class="routing"><button id="automatic" hidden>自动切换</button><span id="routeState" role="status"></span></div>
         <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 只转本题，基础问答仍由网关处理</label>
+        <div id="onlineChoice" hidden>
+          <label>文字模型
+            <select id="onlineMode">
+              <option value="" id="localName">本地模型</option>
+              <option value="once">联网 Gemini · 仅本题</option>
+              <option value="start">联网 Gemini · 连续对话</option>
+              <option value="task" id="taskMode" hidden>按任务选择 · 仅本题</option>
+            </select>
+          </label>
+          <div id="onlineNote" role="status"></div>
+        </div>
         <form id="question" class="composer">
           <button id="more" type="button" aria-label="打开设备">＋</button>
           <input id="text" required maxlength="180" placeholder="和彼岸说点什么…" aria-label="文字问题" autocomplete="off">

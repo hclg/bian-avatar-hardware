@@ -387,6 +387,9 @@ class Providers:
         finally:
             if event["ms"] is None:
                 turn.record(key,"missing")
+            # Generic primary rates may describe a different provider. This
+            # opt-in relay has no verified unit price, even when usage is known.
+            event["cost"] = None
 
     async def transcribe(self, pcm, turn):
         cfg = self.cfg.get("asr")

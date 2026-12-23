@@ -75,6 +75,9 @@ dialog::backdrop{background:#10254f50}
 #messages .recover{font-size:14px;margin-top:6px;display:block}
 #storageStatus,#taskStorage{color:var(--blue);margin-bottom:14px}
 #permission{display:flex;align-items:center;font-size:14px;gap:5px}
+#onlineChoice{font-size:13px;line-height:1.45}
+#onlineChoice select{font:inherit;color:var(--blue);background:white;border:1px solid currentColor;border-radius:8px;padding:5px;max-width:76%}
+#onlineNote{margin:4px 0}
 #usePc{min-height:auto;width:17px;height:17px}
 .composer{border-radius:34px;background:#fffffff2;border:1px solid #fff;box-shadow:0 8px 32px #4c75a024;padding:7px;gap:2px}
 .composer input{flex:1;border:none;background:none;padding:6px 9px}

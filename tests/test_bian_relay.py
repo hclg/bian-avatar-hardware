@@ -132,7 +132,7 @@ class Relay(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.chat("聊聊晚风","task"))["via"],"local_task")
         self.assertEqual((await self.chat("我的水壶颜色是深蓝色。"))["source"],"fact")
         self.assertEqual((await self.chat("水壶是什么颜色？"))["source"],"fact")
-        for text in ("记一条便签：秘密","添加待办：图书","帮我打开电脑","我的访问码是甲乙丙","bearer ABC"):
+        for text in ("记一条便签：秘密","添加待办：图书","帮我打开电脑","我的访问码是甲乙丙","bearer ABC","用深蓝色造句"):
             self.assertEqual((await self.chat(text))["outcome"],"denied")
         self.assertFalse(self.upstream)
         self.assertEqual((await self.chat("怎么判断湿度？","task"))["via"],"gemini")
@@ -164,6 +164,7 @@ class Relay(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.upstream),2)
 
     async def test_real_usage_without_double_counting_or_body_logging(self):
+        self.g.meter.prices=dict(input=0,cached=0,output=0)
         visible="一二三四五六"*100
         self.result=frame(visible,"length",reasoning_content="思考不可见")
         result=await self.chat("提问标记","start")

@@ -3,7 +3,9 @@ const el = id => document.getElementById(id);
 const pcNames = {ready:"本机模型可选", restricted:"未授权", offline:"离线", disabled:"未启用", incompatible:"需要升级", unknown:"未核实",
     unpaired:"未配对", paired:"已配对", no_device:"桥在线"};
 const modelLabel = " · 模型回答 · 只读对话，看不到屏幕，不能执行任务";
-const labels = {gateway:"云端 · 本地规则", gateway_model:"云端"+modelLabel, windows_model:"电脑"+modelLabel};
+const labels = {gateway:"云端 · 本地规则", gateway_model:"云端"+modelLabel, windows_model:"电脑"+modelLabel,
+    gemini:"联网 Gemini"+modelLabel, gemini_partial:"联网 Gemini · 正文未完，未加入历史",
+    local_task:"日常问答 · 本地模型，未外发",local_limit:"联网额度不足或无法核验 · 本地模型，未外发"};
 let thread="", token = "", state = null, generation = 0, poll = 0, pending = false, sequence = 0, brakeSequence = 0;
 const failures = {400:"请求格式有误。",401:"访问码无效、已过期或已撤销。请核对软件码或向维护者领取新码，重新连接。",
     403:"访问来源不匹配。",409:"连接已变化或请求重复，未重发。请刷新核对。",
@@ -119,6 +121,7 @@ async function exchange(op,fields={}){
         }else if(op==="take"){
             if(!/^[a-f0-9]{32}$/.test(data.thread))throw Error();
             const pair=offeredPair.pair;
+            endOnline();
             thread=data.thread;poll++;bookFocus=null;
             resetTopic();
             stopListening();window.speechSynthesis?.cancel();
@@ -167,6 +170,7 @@ el("topicClose").onclick=()=>{
 topic.oncancel=e=>{e.preventDefault();if(!topicBusy)el("topicClose").click();};
 
 function switchOff(){
+    endOnline();
     bookFocus=null;
     finishWait();
     withdraw();
@@ -182,7 +186,35 @@ function switchOff(){
     thread=crypto.randomUUID().replaceAll("-","");
     poll++;
 }
+let onlineRef="";
+function onlineChoice(){
+    const online=state?.online;
+    const choice=el("onlineMode").value;
+    el("onlineChoice").hidden=!online||!!permit||el("usePc").checked;
+    el("taskMode").hidden=!online?.task_mode;
+    el("localName").textContent="本地 · "+(online?.local||"本地主模型");
+    const hint=choice==="start"?"本次连续对话会外发当前问题和开启后最近两轮 Gemini 问答，切回本地即结束。":
+        choice==="task"?"日常问答留在本地。长问题、分析和解释等会把本题发给 Gemini。":
+        choice==="once"?"仅向 Gemini 发送本题，不带历史。":"仅本地处理，不发给 Gemini。";
+    el("onlineNote").textContent=hint+(choice?" 联网可能计费，请勿输入隐私。"+
+        (online?.local_on_limit?"本地额度检查未通过时改用本地单题。":""):"");
+}
+function endOnline(){
+    if(onlineRef&&token)send({op:"end_online",thread,ref:onlineRef}).catch(()=>{});
+    onlineRef="";
+    el("onlineMode").value="";
+    onlineChoice();
+}
+el("onlineMode").onchange=()=>{
+    const mode=el("onlineMode").value;
+    endOnline();
+    el("onlineMode").value=mode;
+    onlineChoice();
+};
+el("usePc").onchange=endOnline;
 function routing(s){
+    if(permit||!s?.online||el("usePc").checked)endOnline();
+    onlineChoice();
     const why={pc:"电脑优先 · 已核对",offline:"电脑离线 · 网关接续",
         model_offline:"电脑模型未连接 · 网关接续",expired:"授权已失效 · 请关闭后重新选择"};
     const button=el("automatic");
@@ -238,6 +270,8 @@ el("agree").onclick=async()=>{
 el("routeHome").onclick=()=>openPage("home");
 
 function controls() {
+    el("onlineMode").disabled=pending||changing;
+    el("usePc").disabled=pending||changing;
     el("topicOpen").disabled=changing||pending;
     for(const op of ["volume","battery","speak","silence","stop","chat"]){
         const button=el(op==="chat"?"ask":op);
@@ -250,12 +284,14 @@ function controls() {
     for(const b of document.querySelectorAll(".chips button")) b.disabled=el("ask").disabled;
 }
 function render(s) {
+    if(!s||s.view!==state?.view)endOnline();
     if (!s || s.windows!==state?.windows) el("usePc").checked=false;
     if (state && (!s || state.view!==s.view)) badge("receipt","设备会话已变化，先前的读数已失效。");
     if(topic.open&&(!s||s.view!==state?.view||!s.continuation&&state?.continuation))withdraw();
     state=s;
     const u=s?.usage;
-    el("cost").textContent=u?`${u.turns} 轮 · ${u.calls} 次调用 · 已知费用 ${u.known}（含 ${u.estimated} 次估算），未定价 ${u.unpriced} 次。`:"当前统计不可用。";
+    el("cost").textContent=u?`${u.turns} 轮 · ${u.calls} 次调用 · 已知费用 ${u.known}（含 ${u.estimated} 次估算），未定价 ${u.unpriced} 次。`+
+        (u.unpriced?"未定价调用可能产生费用。":""):"当前统计不可用。";
     badge("cloud",s?"在线":"失联",s?"online":"warn");
     badge("robot",!s?"未知":s.device?"在线":"离线",s?.device?"online":"");
     badge("pc",s?pcNames[s.computer]:"未知",s?.computer==="paired"?"online":
@@ -300,6 +336,11 @@ function bubble(text,source,draft) {
     if(text.length>40)div.classList.add("long");
     const msg=document.createElement("span");
     msg.textContent=text;div.append(msg);
+    if(source===labels.gemini_partial){
+        const end=document.createElement("small");
+        end.textContent="回答未完，可能已计费。本轮未加入历史，未重试。";
+        div.append(end);
+    }
     if(draft){
         const recover=document.createElement("button");
         recover.className="recover";
@@ -326,11 +367,11 @@ function finishWait(){
     el("waiting").hidden=true;
     el("progress").textContent="";
 }
-function beginWait(){
+function beginWait(online){
     const since=performance.now();
     const update=()=>{
         const seconds=Math.floor((performance.now()-since)/1000);
-        badge("progress","正在等待回复 · "+seconds+" 秒"+(el("text").value?
+        badge("progress",(online?"正在等待答复 · 可能计费 · ":"正在等待回复 · ")+seconds+" 秒"+(el("text").value?
             " · 草稿未发送、未排队":seconds>=8?" · 无需重复发送":""));
     };
     waiting={controller:new AbortController(),timer:setInterval(update,1000)};
@@ -342,7 +383,7 @@ function beginWait(){
 el("endWait").onclick=()=>{
     if(!waiting)return;
     switchOff();
-    bubble("已停止等待并开始新对话。网关可能仍在处理，迟到回复不会显示。草稿未发送。","本页");
+    bubble("已停止等待并开始新对话。网关可能仍在处理，联网请求可能已计费。迟到回复不会显示。草稿未发送。","本页");
     render(state);
 };
 async function refresh(login=false) {
@@ -380,11 +421,14 @@ async function action(op,text) {
             return;
         }
         const intent=bookIntent(text);
-        if(!intent&&(localDraft===text||book.some(row=>row.text.length>=4&&text.includes(row.text)))){
+        const online=state.software&&state.online&&!permit&&!el("usePc").checked&&el("onlineMode").value;
+        if(!intent&&(localDraft===text||book.some(row=>row.text.length>=(online?1:4)&&text.includes(row.text)))){
+            if(online)endOnline();
             voiceNote("含本页内容，未发送。请明确指定便签或待办操作。");
             return;
         }
         if(intent){
+            if(online&&online!=="start")endOnline();
             const separate=permit||el("usePc").checked;
             el("usePc").checked=false;
             if(separate||!state.software){
@@ -400,6 +444,11 @@ async function action(op,text) {
         }
         if(permit){voiceNote("只聊天，不执行操作");Object.assign(data,{permit,thread,route:state.route});}
         else if(el("usePc").checked && state.windows)data.windows=state.windows;
+        else if(online){
+            data.ag=online;
+            if(online==="start"&&onlineRef){data.ag="follow";data.ref=onlineRef;onlineRef="";}
+            if(online!=="start")endOnline();
+        }
         if(state.software)data.thread=thread;
         el("usePc").checked=false;
         bubble(text);
@@ -410,15 +459,20 @@ async function action(op,text) {
     } else badge("receipt","正在处理…");
     if(!urgent){pending=true;controls();}
     try {
-        const result=await send(data,op==="chat"?beginWait():undefined);
+        const result=await send(data,op==="chat"?beginWait(data.ag):undefined);
         if(start!==generation)return;
         if(op==="chat"){
             if(session!==thread)return;
             if(data.view!==state?.view||typeof result?.message!=="string"||!result.message.trim()||
                 !Object.hasOwn(labels,result.via)||!["replied","denied","unknown","unavailable"].includes(result.outcome))throw Error();
             const ok=result.outcome==="replied";
-            const source=result.source==="fact"?"会话事实 · 仅当前会话":labels[result.via];
-            bubble(result.message,ok?source:result.outcome==="denied"?"未执行":"未确认 · 未补发",
+            if(data.ag&&el("onlineMode").value==="start"){
+                if(ok&&result.via==="gemini"&&/^[0-9a-f]{32}$/.test(result.online_ref||""))onlineRef=result.online_ref;
+                else endOnline();
+            }
+            const source=result.source==="fact"?"会话事实 · 仅当前会话":
+                state.online&&result.via==="gateway_model"?"本地 · "+state.online.local+modelLabel:labels[result.via];
+            bubble(result.message,ok||result.via==="gemini_partial"?source:result.outcome==="denied"?"未执行":"未确认 · 未补发",
                 ok?null:text);
         }
         else if(op==="stop"){
@@ -430,6 +484,7 @@ async function action(op,text) {
         const note=failures[code]||"未获得结果，不会自动重发。请核对设备。";
         if(op==="chat"){
             if(session!==thread)return;
+            if(data.ag)endOnline();
             if(!failures[code]){
                 switchOff();
                 render(state);
