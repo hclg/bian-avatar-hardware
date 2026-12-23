@@ -223,3 +223,28 @@ class Relay(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await sending).status,401)
         self.assertEqual(len(self.upstream),1)
         self.assertFalse(self.g.software.online_pairs)
+
+    async def test_cancel_after_dispatch_consumes_one_slot_and_fences_replay(self):
+        self.block=asyncio.Event()
+        event=await self.event("chat",text="普通问题",ag="start",thread=self.thread)
+        console=self.g.software
+        pending=asyncio.create_task(console.command(event,console.account))
+        await asyncio.wait_for(self.called.wait(),2)
+        pending.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await pending
+        self.assertEqual((await self.raw(event)).status,409)
+        self.assertFalse(console.busy or console.online_pairs or self.hits)
+        self.assertEqual(len(self.upstream),1)
+        self.assertEqual(sum(self.g.providers.budget.floor.values()),1)
+
+    async def test_revocation_during_budget_reservation_blocks_dispatch(self):
+        admit=self.g.providers.budget.admit
+        async def reserve(receipt):
+            admitted=await admit(receipt)
+            bian_owner.provision(self.cfg,software=True)
+            return admitted
+        with patch.object(self.g.providers.budget,"admit",reserve):
+            event=await self.event("chat",text="普通问题",ag="once",thread=self.thread)
+            self.assertEqual((await self.raw(event)).status,401)
+        self.assertFalse(self.upstream or self.hits)

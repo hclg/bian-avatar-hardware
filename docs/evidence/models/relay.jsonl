@@ -1,0 +1,2 @@
+{"view": "desktop", "upstream_sse": false, "page_stream": false, "mock_calls": 12, "local_qwen_calls": 2, "budget_slots": 12, "partial_chars": 600, "leaks": 0, "errors": 0}
+{"view": "mobile", "upstream_sse": true, "page_stream": false, "mock_calls": 13, "local_qwen_calls": 2, "budget_slots": 13, "partial_chars": 600, "leaks": 0, "errors": 0}

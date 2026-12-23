@@ -167,6 +167,28 @@ class Relay:
         assert await loc("#notes li").count()==1
         assert "合成回答" in await ask("第一段普通问题","start",external=1)
         assert len(self.remote[-1]["messages"])==2
+        assert "已改为" in await ask("把便签改成新标记"+self.private)
+        assert "已添加" in await ask("添加待办：取书"+self.private)
+        assert "已添加" in await ask("添加待办：还伞"+self.private)
+        assert "第几条" in await ask("取消待办")
+        assert "列表未更改" in await ask("算了")
+        assert "已移除" in await ask("取消第二条待办")
+        await page.click('[data-page="memory"]')
+        await page.click("#saveLocal")
+        await expect(loc("#storageStatus")).to_contain_text("已加密")
+        await page.click('[data-page="home"]')
+        await page.evaluate("""() => {
+            window.writeNormally=Storage.prototype.setItem;
+            Storage.prototype.setItem=()=>{throw new DOMException("quota","QuotaExceededError")};
+        }""")
+        failed="添加待办：修窗"+self.private
+        assert "保存失败" in await ask(failed)
+        await loc("#messages .recover").last.click()
+        assert await page.input_value("#text")==failed
+        await page.press("#text","Enter")
+        await expect(loc("#voiceNote")).to_contain_text("未重复执行")
+        assert await loc("#queue li").count()==2
+        await page.evaluate("() => {Storage.prototype.setItem=window.writeNormally}")
         assert "合成回答" in await ask("再问一句",external=1)
         assert [m["content"] for m in self.remote[-1]["messages"][1:]]==["第一段普通问题","合成回答","再问一句"]
         await mode.select_option("")
