@@ -33,6 +33,7 @@ def exercise(args, temp):
     def gateway_files(folder):
         for name in ("docs/BOUNDED.md", "rover/UPSTREAM.md", "tests/proxy_offline.py",
                      "tests/companion_offline.py", "tests/companion_browser.py", "docs/CLOUD.md",
+                     "runtime/companion/pair.png", "runtime/companion/star.png", "docs/PARITY.md",
                      "runtime/companion/index.html", "runtime/companion/app.js", "runtime/companion/app.css",
                      "runtime/ops/Caddyfile.owner", "server/bian_owner.py", "runtime/ops/Caddyfile", "server/bian_identity.py"):
             if (folder/name).read_bytes() != (ROOT/name).read_bytes():

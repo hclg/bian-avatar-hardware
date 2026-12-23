@@ -28,7 +28,17 @@ def check(origin, credential, chromium, target, mode):
                 errors = []
                 page.on("pageerror", lambda error: errors.append(type(error).__name__))
                 loc = page.locator
+                if mode=="cold":
+                    page.add_init_script("Object.defineProperty(window,'documentPictureInPicture',{value:null})")
                 page.goto(base)
+                def tab(key):
+                    loc(f'nav [data-page="{key}"]').click()
+                    expect(loc("#"+key)).to_be_visible()
+
+                def capture(suffix=""):
+                    if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
+                        raise ValueError("layout overflow")
+                    page.screenshot(path=out/(name+suffix+".png"), full_page=True)
                 expect(loc("#login")).to_be_visible()
                 page.screenshot(path=out/(name+"-login.png"), full_page=True)
                 loc("#token").fill(Path(credential).read_text().strip())
@@ -37,6 +47,43 @@ def check(origin, credential, chromium, target, mode):
                 expect(loc("#token")).to_have_value("")
                 expect(loc("#cloud")).to_have_text("在线")
                 expect(loc("#robot")).to_have_text("在线")
+                capture("-home")
+                loc("#human").click()
+                expect(loc("#human")).to_have_attribute("aria-pressed","true")
+                page.evaluate("""async () => {
+                    const img=new Image();
+                    img.src='pair.png'; await img.decode();
+                    if(document.querySelector('.sky .portrait').clientWidth<140)throw Error('portrait missing');
+                }""")
+                capture("-portrait")
+                if mode=="cold":
+                    loc("#float").click()
+                    expect(loc("#windowNote")).to_contain_text("页内")
+                    old=loc("#companion").bounding_box()
+                    loc("#larger").click()
+                    assert loc("#companion").bounding_box()["width"]>old["width"]
+                    loc("#swap").click()
+                    capture("-float")
+                    loc("#fold").click()
+                    expect(loc("#companion")).to_be_hidden()
+                loc("#miniature").click()
+                tab("memory")
+                loc("#memo").fill("仅本页样本")
+                loc("#jot button").click()
+                expect(loc("#notes")).to_contain_text("仅本页样本")
+                loc("#notes button").click()
+                expect(loc("#notes")).to_be_empty()
+                tab("tasks")
+                loc("#todo").fill("休息")
+                loc("#schedule button").click()
+                expect(loc("#queue")).to_contain_text("休息")
+                loc("#queue button").click()
+                expect(loc("#queue")).to_be_empty()
+                loc("#tasks .handoff").click()
+                expect(loc("#transfer p").first).to_be_visible()
+                tab("settings")
+                expect(loc("#cost")).to_contain_text("已知费用")
+                tab("home")
                 if mode=="paired":
                     expect(loc("#pc")).to_have_text("已配对")
                     expect(loc("#permission")).to_be_visible()
@@ -48,6 +95,7 @@ def check(origin, credential, chromium, target, mode):
                     expect(loc("#messages")).to_contain_text("电脑 · 模型回答")
                     expect(loc("#usePc")).not_to_be_checked()
                     page.screenshot(path=out/(name+".png"), full_page=True)
+                    tab("settings")
                     loc("#logout").click()
                     if errors:
                         raise ValueError("paired browser error")
@@ -55,14 +103,17 @@ def check(origin, credential, chromium, target, mode):
                     continue
                 expect(loc("#pc")).to_have_text("离线")
                 expect(loc("#permission")).to_be_hidden()
+                tab("device")
                 loc("#volume").click()
                 expect(loc("#receipt")).to_contain_text("音量36")
+                tab("home")
                 loc("#text").fill("现在几点了")
                 loc("#ask").click()
                 expect(loc("#messages")).to_contain_text("北京时间")
                 page.screenshot(path=out/(name+".png"), full_page=True)
                 if not page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"):
                     raise ValueError("layout overflow")
+                tab("device")
                 loc("#words").fill("播报回环")
                 loc("#speak").click()
                 expect(loc("#speak")).to_be_disabled()
@@ -77,6 +128,7 @@ def check(origin, credential, chromium, target, mode):
                 expect(loc("#receipt")).to_contain_text("已取消网关播报")
                 loc("#stop").click()
                 expect(loc("#brakeReceipt")).to_contain_text("新板已受理撤权")
+                capture("-receipt")
                 context.set_offline(True)
                 expect(loc("#cloud")).to_have_text("失联")
                 for action in ("stop","silence","volume","speak","ask"):
@@ -84,6 +136,7 @@ def check(origin, credential, chromium, target, mode):
                 context.set_offline(False)
                 loc("#refresh").click()
                 expect(loc("#cloud")).to_have_text("在线")
+                tab("settings")
                 loc("#logout").click()
                 expect(loc("#login")).to_be_visible()
                 expect(loc("#messages")).to_be_empty()

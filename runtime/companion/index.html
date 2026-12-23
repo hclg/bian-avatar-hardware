@@ -3,79 +3,109 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>彼岸 · 云端伴侣</title>
+<title>彼岸 · 在你身边</title>
+<link rel="preload" as="image" href="pair.png">
 <link rel="stylesheet" href="app.css">
 <script src="app.js" defer></script>
 </head>
 <body>
-<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-  <symbol id="logo" viewBox="0 0 40 40"><rect x="1" y="1" width="38" height="38" rx="13" fill="#2154dd"/><path d="M8 21q6-15 12-3t12-3M8 28q6-15 12-3t12-3" stroke="white" stroke-width="3.1" fill="none" stroke-linecap="round"/></symbol>
-  <symbol id="bot" viewBox="0 0 180 144">
-    <defs>
-      <linearGradient id="shell" x1="0" y1="0" x2=".75" y2="1"><stop stop-color="#fff"/><stop offset=".6" stop-color="#f5fdff"/><stop offset="1" stop-color="#a2caff"/></linearGradient>
-      <linearGradient id="glass" x2=".5" y2="1"><stop stop-color="#243d7d"/><stop offset="1" stop-color="#071932"/></linearGradient>
-    </defs>
-    <g transform="rotate(-7 90 78)">
-      <path d="M112 31l13-17" stroke="#cbe4ff" stroke-width="5"/><circle cx="126" cy="13" r="7" fill="#8bfff2"/>
-      <rect x="19" y="61" width="142" height="39" rx="15" fill="#81aeff"/>
-      <rect x="29" y="27" width="122" height="100" rx="44" fill="url(#shell)"/>
-      <rect x="40" y="47" width="100" height="64" rx="30" fill="url(#glass)"/>
-      <path d="M54 65q6-12 26-12" stroke="#5875ab" fill="none" stroke-width="3" stroke-linecap="round"/>
-      <path d="M69 73v12m42-12v12" stroke="#89fff4" stroke-width="10" stroke-linecap="round"/>
-      <path d="M84 89q6 6 12 0" fill="none" stroke="#9efffb" stroke-width="3" stroke-linecap="round"/>
-    </g>
-  </symbol>
-  <symbol id="send" viewBox="0 0 24 24"><path d="M12 20V5m-7 7 7-7 7 7" stroke="currentColor" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-</svg>
-<header><div class="wrap"><div class="brand"><svg><use href="#logo"/></svg>彼岸<span>云端伴侣</span></div>
-  <button id="logout" hidden>退出连接</button></div></header>
-<main class="wrap">
+<div class="sky" aria-hidden="true"><div class="portrait"></div></div>
+<header>
+  <strong><i>✦</i> 彼岸</strong>
+  <div class="links" id="links" hidden><span>云端<b id="cloud"></b></span><span>电脑<b id="pc"></b></span><span>机器人<b id="robot"></b></span></div>
+  <div class="choice"><button id="miniature" aria-pressed="true">Q 版</button><button id="human" aria-pressed="false">真人</button></div>
+  <button id="float" hidden>◱ 小窗</button>
+</header>
+<main>
   <section id="login">
-    <div class="art"><svg><use href="#bot"/></svg></div>
-    <h1>连接你的机器人</h1>
-    <p>使用为这台设备单独签发的主人访问码。</p>
+    <h1>我在，<br>今天想聊点什么？</h1>
     <form id="loginForm" autocomplete="off">
       <label for="token">主人访问码</label>
-      <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="输入访问码">
+      <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="请输入专用访问码">
       <button class="primary">连接彼岸</button>
     </form>
     <p class="hint" role="status" id="loginNote">访问码只在本页内存中使用。请勿输入设备密钥。</p>
   </section>
   <div id="panel" hidden>
-    <div class="overview">
-      <section class="hero">
-        <div><small>连接概览</small><h1 id="headline">正在核对连接</h1>
-          <p id="route"></p></div><svg aria-hidden="true"><use href="#bot"/></svg>
-      </section>
-      <section class="row" aria-label="服务连接">
-        <div>云端<span id="cloud"></span></div><div>机器人<span id="robot"></span></div><div>电脑<span id="pc"></span></div>
-      </section>
-      <section class="card controls">
-        <h2>设备交互<button class="link" id="refresh">刷新状态</button></h2>
-        <p id="note"></p>
-        <div class="pair"><button id="volume">查音量</button><button id="battery">查电量</button></div>
-        <form id="speech"><label for="words">机器人播报</label>
-          <div class="composer"><input id="words" placeholder="输入要朗读的内容" maxlength="180" autocomplete="off" required><button class="primary" id="speak">播报</button></div>
-        </form>
-        <div class="pair"><button id="silence">中止播报</button><button id="stop"><i></i>请求制动</button></div>
-        <p class="safety">中止播报不会制动。远程回执无法证明静止，紧急时请现场停机。</p>
-        <div id="brakeReceipt" role="alert" hidden></div>
-        <div id="receipt" role="status">尚未发送操作</div>
-      </section>
-      <section class="card computer"><h2>Windows 协同</h2><p id="pcNote"></p></section>
-    </div>
-    <section class="card chat">
-      <h2>和彼岸聊天</h2>
-      <p id="model"></p>
+    <nav aria-label="主菜单">
+      <button data-page="home" aria-current="page"><span>◌</span>陪伴</button>
+      <button data-page="memory"><span>♡</span>记忆</button>
+      <button data-page="tasks"><span>☷</span>任务</button>
+      <button data-page="device"><span>◉</span>设备</button>
+      <button data-page="settings"><span>⚙</span>设置</button>
+    </nav>
+    <div id="alarm" role="alert" hidden></div>
+    <section id="home" class="page">
       <div id="messages" role="log" aria-label="对话记录"></div>
       <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
-      <label id="permission" hidden><input type="checkbox" id="usePc">仅本次选择电脑模型，基础问答仍由云端处理</label>
-      <form id="question" class="composer">
-        <input id="text" required maxlength="180" placeholder="输入问题…" aria-label="文字问题" autocomplete="off">
-        <button id="ask" class="primary" aria-label="发送"><svg><use href="#send"/></svg></button>
+      <div class="dock">
+        <p id="model"></p>
+        <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 基础问答仍由网关处理</label>
+        <form id="question" class="composer">
+          <button id="more" type="button" aria-label="打开设备">＋</button>
+          <input id="text" required maxlength="180" placeholder="和彼岸说点什么…" aria-label="文字问题" autocomplete="off">
+          <button type="button" id="listen" aria-label="本机听写">听写</button>
+          <button id="ask" class="primary" aria-label="发送">↑</button>
+        </form>
+        <div class="tools"><button id="read">朗读回复</button><button id="mute">停止朗读</button><span id="voiceNote" role="status">只聊天，不执行操作</span></div>
+      </div>
+    </section>
+    <section id="device" class="page sheet" hidden>
+      <h2>设备与连接<button id="refresh">刷新状态</button></h2>
+      <h3 id="headline"></h3><p id="route"></p><p id="note"></p>
+      <div class="pair"><button id="volume">查音量</button><button id="battery">查电量</button></div>
+      <form id="speech">
+        <label for="words">机器人播报</label>
+        <div class="composer"><input id="words" placeholder="输入要朗读的内容" maxlength="180" autocomplete="off" required><button class="primary" id="speak">播报</button></div>
       </form>
-      <p class="hint">聊天只回复文字，不执行操作。退出会清空本页对话。</p>
+      <div class="pair"><button id="silence">中止播报</button><button id="stop">■ 请求制动</button></div>
+      <div id="brakeReceipt" role="alert" hidden></div>
+      <div id="receipt" role="status">尚未发送操作</div>
+      <p>停播不会制动。远程回执无法证明静止，紧急时请现场停机。</p>
+      <h3>Windows 协同</h3><p id="pcNote"></p>
+      <details id="transfer"><summary>转到电脑 · 配对、任务与授权</summary>
+        <p>在 Windows 按 Ctrl + Alt + B，进入「设备 → 跨端续聊」，发现后核实设备再确认配对。可在同处解除共享。语音在车上按键开启，半双工收音最长 30 秒。</p>
+        <p>私人记忆在「记忆」，提醒与计划在「任务」，电脑程序和媒体在「设备 → 我的电脑」。只有电脑能查看审批码，网页不发送文件或桌面指令。</p>
+      </details>
+      <details><summary>原车手控与受限功能</summary>
+        <p>行驶、表情、休眠唤醒、OTA 和双云配置仍须在现场核对原受信 /app/ 与车况。新板默认禁动，不能替换原手控。此处不接管旧连接。</p>
+        <p>电脑电源、锁屏、鼠标、滚轮、开关程序和命令仅使用现场电脑或原受信工具。凭据只在对应主机管理。</p>
+      </details>
+    </section>
+    <section id="memory" class="page sheet" hidden>
+      <h2>记忆</h2><h3>本页便签</h3>
+      <p>只在此标签页保留，不发给模型。退出、离页或刷新即清空。</p>
+      <form id="jot" class="composer"><input id="memo" required maxlength="120" placeholder="写下想记住的事" autocomplete="off" aria-label="便签"><button>记下</button></form>
+      <ul id="notes"></ul>
+      <button id="forget">清空本页对话</button>
+      <h3>电脑私人记忆</h3><p>称呼、偏好和记忆对照留在 Windows。改写偏好需本机审批。</p>
+      <button class="handoff">查看电脑入口</button>
+    </section>
+    <section id="tasks" class="page sheet" hidden>
+      <h2>提醒与任务</h2><h3>本页待办</h3>
+      <p>标签页保持打开时计时，后台可能延迟。退出、离页或刷新即取消。</p>
+      <form id="schedule">
+        <input id="todo" required maxlength="80" placeholder="要提醒的事" autocomplete="off" aria-label="待办">
+        <label>在 <input id="minutes" type="number" min="1" max="99" required value="5"> 分钟后</label>
+        <button>添加提醒</button>
+      </form>
+      <ul id="queue"></ul>
+      <h3>电脑任务</h3><p>构建跟踪、定时提醒、应用计划、文件和审批仅限本机。网页不会代为执行或补做。</p>
+      <button class="handoff">查看电脑入口</button>
+    </section>
+    <section id="settings" class="page sheet" hidden>
+      <h2>设置<button id="logout">退出连接</button></h2>
+      <h3>用量与费用</h3><p id="cost"></p>
+      <p>仅当前授权在网关本进程完成的普通请求。按配置单价估算，未知费用不计入，电脑和其他服务另计。</p>
+      <h3>路由与隐私</h3><p>电脑可用且单次勾选时优先交给电脑本地模型。离线时新问题由网关处理，旧请求不会补发。仅向网关提交当前问题和明确的设备请求。</p>
+      <p>主人码须由维护者单独签发或撤销。退出只清空本页，不撤销访问码。</p>
+      <button class="handoff">查看配对和权限</button>
     </section>
   </div>
 </main>
+<aside id="companion" hidden aria-label="陪伴小窗">
+  <div class="portrait"></div>
+  <div class="grip"><button id="drag" aria-label="拖动小窗">⠿</button><button id="smaller" aria-label="缩小">−</button><button id="larger" aria-label="放大">＋</button><button id="swap">真人</button><button id="fold">收起</button></div>
+  <p id="windowNote"></p>
+</aside>
 </body></html>

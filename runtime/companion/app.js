@@ -20,6 +20,7 @@ async function send(data) {
     } finally { clearTimeout(deadline); }
 }
 function logout(note="") {
+    resetPage();
     token=""; generation++; poll++; sequence++; pending=false; state=null;
     for (const name of ["text","words","token"]) el(name).value="";
     el("messages").replaceChildren();
@@ -30,7 +31,7 @@ function logout(note="") {
     el("usePc").checked=false;
     el("loginNote").textContent=note||"访问码只在本页内存中使用。请勿输入设备密钥。";
     el("loginNote").className=note?"hint warn":"hint";
-    el("panel").hidden=el("logout").hidden=true;
+    el("links").hidden=el("float").hidden=el("panel").hidden=el("logout").hidden=true;
     el("login").hidden=false;
 }
 function badge(id,text,css="") {
@@ -38,18 +39,20 @@ function badge(id,text,css="") {
     el(id).className=css;
 }
 function controls() {
-    const s=state||{};
-    for(const id of ["volume","battery"]) el(id).disabled=pending||!s.reads;
-    el("speak").disabled=pending||!s.speak;
-    el("silence").disabled=!s.device;
-    el("stop").disabled=!s.stop;
-    el("ask").disabled=pending||!state;
+    for(const op of ["volume","battery","speak","silence","stop","chat"]){
+        const button=el(op==="chat"?"ask":op);
+        const reason=state?.actions?.[op]??"网关未连接或版本不兼容";
+        button.disabled=reason!=="" || (pending && !["stop","silence"].includes(op));
+        button.title=reason;
+    }
     for(const b of document.querySelectorAll(".chips button")) b.disabled=el("ask").disabled;
 }
 function render(s) {
     if (!s || s.windows!==state?.windows) el("usePc").checked=false;
     if (state && (!s || state.view!==s.view)) badge("receipt","设备会话已变化，先前的读数已失效。");
     state=s;
+    const u=s?.usage;
+    el("cost").textContent=u?`${u.turns} 轮 · ${u.calls} 次调用 · 已知费用 ${u.known}（含 ${u.estimated} 次估算），未定价 ${u.unpriced} 次。`:"当前统计不可用。";
     badge("cloud",s?"在线":"失联",s?"online":"warn");
     badge("robot",!s?"未知":s.device?"在线":"离线",s?.device?"online":"");
     badge("pc",s?pcNames[s.computer]:"未知",s?.computer==="paired"?"online":
@@ -69,6 +72,7 @@ function render(s) {
         "电脑程序、文件、私人记忆和审批当前不可用，不会在恢复后补做。";
     el("model").textContent=!s?"云端连接中断。":s.model?"优先使用云端规则。已配置本地模型，可用性以本次应答为准。":
         "基础问答由云端处理。"+(s.windows?"可单次选择电脑模型。":"未配置可用的本地模型。");
+    if(s&&!s.actions)el("model").textContent="请成套升级网关，操作已禁用。";
     el("permission").hidden=!s?.windows;
     controls();
 }
@@ -79,6 +83,8 @@ function bubble(text,source) {
         const title=document.createElement("small");
         title.textContent=source;div.append(title);
     }
+    if(source)lastReply=text;
+    if(text.length>40)div.classList.add("long");
     const msg=document.createElement("span");
     msg.textContent=text;div.append(msg);
     const box=el("messages");
@@ -95,7 +101,7 @@ async function refresh(login=false) {
         render(s);
         if(login){
             el("login").hidden=true;
-            el("logout").hidden=el("panel").hidden=false;
+            el("links").hidden=el("float").hidden=el("logout").hidden=el("panel").hidden=false;
             bubble("我在。想聊什么？",labels.gateway);
         }
     } catch(code) {
@@ -106,11 +112,12 @@ async function refresh(login=false) {
 }
 async function action(op,text) {
     const urgent=op==="stop"||op==="silence";
-    if(!state||(!urgent&&pending))return;
+    if(state?.actions?.[op]!==""||(!urgent&&pending))return;
     const start=generation, seq=op==="stop"?++brakeSequence:++sequence;
     const data={op,id:crypto.randomUUID().replaceAll("-",""),view:state.view};
     if(text)data.text=text;
     if(op==="chat"){
+        stopListening();
         if(el("usePc").checked && state.windows)data.windows=state.windows;
         el("usePc").checked=false;
         bubble(text);
@@ -123,7 +130,7 @@ async function action(op,text) {
     try {
         const result=await send(data);
         if(start!==generation)return;
-        if(op==="chat")bubble(result.message,labels[result.via]||"云端");
+        if(op==="chat")bubble(data.view===state?.view?result.message:"连接已变化，结果未知，未补发。",labels[result.via]||"云端");
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","上次制动请求 · "+result.message);
         } else if(seq===sequence && data.view===state?.view)badge("receipt",result.message,["unknown","unavailable"].includes(result.outcome)?"warn":"");
@@ -145,6 +152,7 @@ async function action(op,text) {
 }
 el("loginForm").onsubmit=async e=>{
     e.preventDefault();
+    generation++;
     token=el("token").value.trim();el("token").value="";
     if(!token)return;
     el("loginNote").textContent="正在核验设备授权…";
@@ -163,5 +171,165 @@ for(const [form,input,op] of [["speech","words","speak"],["question","text","cha
 }
 window.addEventListener("pagehide",()=>logout());
 window.addEventListener("offline",()=>{poll++;render(null);});
-window.addEventListener("online",()=>refresh());
+window.addEventListener("online",()=>{if(!el("panel").hidden)refresh();});
 setInterval(()=>{if(!el("panel").hidden&&!document.hidden)refresh();},4000);
+
+function openPage(id){
+    if(id!=="home")stopListening();
+    for(const page of document.querySelectorAll(".page"))page.hidden=page.id!==id;
+    for(const button of document.querySelectorAll("nav button")){
+        if(button.dataset.page===id)button.setAttribute("aria-current","page");
+        else button.removeAttribute("aria-current");
+    }
+    el(id).scrollTop=0;
+}
+for(const button of document.querySelectorAll("nav button"))button.onclick=()=>openPage(button.dataset.page);
+el("more").onclick=()=>openPage("device");
+for(const button of document.querySelectorAll(".handoff"))button.onclick=()=>{
+    openPage("device");el("transfer").open=true;el("transfer").scrollIntoView({block:"nearest"});
+};
+
+// Ephemeral, deliberately independent of the Hub and model.
+const timers=new Set();
+function addItem(list,text,action){
+    const item=document.createElement("li");
+    const label=document.createElement("span");
+    label.textContent=text;
+    const remove=document.createElement("button");
+    remove.textContent=action;
+    remove.onclick=()=>{item.remove();};
+    item.append(label,remove);el(list).append(item);
+    return {label,remove};
+}
+el("jot").onsubmit=e=>{
+    e.preventDefault();
+    if(el("memo").value.trim())addItem("notes",el("memo").value.trim(),"删除");
+    el("memo").value="";
+};
+el("forget").onclick=()=>{
+    el("messages").replaceChildren();lastReply="";window.speechSynthesis?.cancel();
+    el("forget").textContent="已清空本页对话";
+};
+el("schedule").onsubmit=e=>{
+    e.preventDefault();
+    const title=el("todo").value.trim(), delay=el("minutes").valueAsNumber*60000;
+    if(!title||!(delay>=60000&&delay<=5940000))return;
+    el("todo").value="";
+    const stamp=new Date(Date.now()+delay).toLocaleTimeString("zh-CN");
+    const {label,remove}=addItem("queue",stamp+" · "+title,"取消");
+    const timer=setTimeout(()=>{
+        timers.delete(timer);label.textContent="到时间了 · "+title;remove.textContent="完成";
+        el("alarm").hidden=false;el("alarm").textContent="有提醒到期，去任务查看";
+        remove.onclick=()=>{label.parentElement.remove();el("alarm").hidden=true;};
+    },delay);
+    remove.addEventListener("click",()=>{clearTimeout(timer);timers.delete(timer);});
+};
+el("alarm").onclick=()=>{el("alarm").hidden=true;openPage("tasks");};
+
+let lastReply="",recognition=null;
+const voiceNote=text=>badge("voiceNote",text);
+function stopListening(){
+    if(recognition){const old=recognition;recognition=null;old.abort();}
+    el("listen").textContent="听写";
+}
+el("listen").onclick=async()=>{
+    if(recognition){stopListening();voiceNote("听写已取消");return;}
+    const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
+    const stamp=generation;
+    try{
+        if(!Speech?.available||!("processLocally" in Speech.prototype))throw Error();
+        const status=await Speech.available({langs:["zh-CN"],processLocally:true});
+        if(stamp!==generation||el("home").hidden||recognition)return;
+        if(status!=="available")throw Error();
+        const rec=new Speech();
+        rec.lang="zh-CN";rec.processLocally=true;rec.continuous=false;rec.interimResults=false;
+        if(rec.processLocally!==true)throw Error();
+        rec.onresult=e=>{
+            if(recognition!==rec)return;
+            el("text").value=e.results[0][0].transcript.slice(0,180);
+            voiceNote("请核对后发送");
+        };
+        rec.onerror=()=>{if(recognition===rec)voiceNote("听写不可用，请检查权限");};
+        rec.onend=()=>{if(recognition===rec){recognition=null;el("listen").textContent="听写";}};
+        rec.start();recognition=rec;el("listen").textContent="取消";voiceNote("本机听写中…");
+    }catch{if(stamp===generation)voiceNote("缺少本地中文听写，请用键盘");}
+};
+el("read").onclick=()=>{
+    const voice=window.speechSynthesis?.getVoices().find(v=>v.localService&&/^zh/i.test(v.lang));
+    if(!voice||!lastReply){voiceNote(!lastReply?"暂无回复":"未找到本机中文语音");return;}
+    const speech=new SpeechSynthesisUtterance(lastReply);
+    speech.voice=voice;speech.lang=voice.lang;
+    speech.onerror=()=>voiceNote("朗读中断或不可用");
+    speech.onstart=()=>voiceNote("本机朗读中");
+    speech.onend=()=>voiceNote("朗读结束");
+    window.speechSynthesis.cancel();window.speechSynthesis.speak(speech);
+};
+el("mute").onclick=()=>{window.speechSynthesis?.cancel();voiceNote("已取消本机朗读");};
+
+const small=el("companion");
+let pip,drag=null,opening=false;
+function avatar(real){
+    document.body.classList.toggle("real",real);small.classList.toggle("real",real);
+    el("human").setAttribute("aria-pressed",real);
+    el("miniature").setAttribute("aria-pressed",!real);
+    small.querySelector("#swap").textContent=real?"Q 版":"真人";
+}
+el("miniature").onclick=()=>avatar(false);
+el("human").onclick=()=>avatar(true);
+el("swap").onclick=()=>avatar(!document.body.classList.contains("real"));
+function fold(){
+    small.hidden=true;document.body.append(small);
+    const old=pip;pip=null;old?.close();
+    el("float").textContent="◱ 小窗";
+}
+el("fold").onclick=fold;
+el("float").onclick=async()=>{
+    if(opening)return;
+    if(!small.hidden){fold();return;}
+    opening=true;
+    const stamp=generation;
+    try{
+        const win=await window.documentPictureInPicture.requestWindow({width:270,height:345});
+        if(stamp!==generation){win.close();return;}
+        pip=win;
+        win.document.head.append(document.querySelector("link[rel=stylesheet]").cloneNode());
+        win.document.body.className="floating";
+        el("windowNote").textContent="陪伴小窗 · 拖动标题栏调整位置";
+        win.document.body.append(small);
+        win.addEventListener("pagehide",()=>{if(pip===win)fold();},{once:true});
+    }catch{
+        if(stamp!==generation)return;
+        fold();
+        el("windowNote").textContent="页内小窗 · 拖动左侧手柄";
+    }finally{opening=false;}
+    small.hidden=false;el("float").textContent="收起小窗";
+};
+function position(x,y){
+    small.style.left=Math.max(0,Math.min(x,innerWidth-small.offsetWidth))+"px";
+    small.style.top=Math.max(0,Math.min(y,innerHeight-small.offsetHeight))+"px";
+}
+el("drag").onpointerdown=e=>{
+    e.target.setPointerCapture(e.pointerId);
+    drag=[e.clientX-small.offsetLeft,e.clientY-small.offsetTop];
+};
+el("drag").onpointermove=e=>{if(drag)position(e.clientX-drag[0],e.clientY-drag[1]);};
+el("drag").onlostpointercapture=()=>{drag=null;};
+function resize(delta){
+    if(pip||small.hidden)return;
+    const width=Math.min(innerWidth,innerHeight/1.28,380,Math.max(224,small.offsetWidth+delta));
+    small.style.width=width+"px";small.style.height=width*1.28+"px";
+    position(small.offsetLeft,small.offsetTop);
+}
+el("larger").onclick=()=>resize(40);
+el("smaller").onclick=()=>resize(-40);
+window.addEventListener("resize",()=>resize(0));
+function resetPage(){
+    fold();stopListening();openPage("home");window.speechSynthesis?.cancel();
+    for(const timer of timers)clearTimeout(timer);
+    timers.clear();lastReply="";
+    for(const id of ["queue","notes","cost","pcNote","note","route","headline","alarm"])el(id).replaceChildren();
+    el("alarm").hidden=true;
+    el("memo").value=el("todo").value="";
+    el("forget").textContent="清空本页对话";
+    voiceNote("只聊天，不执行操作");
+}
