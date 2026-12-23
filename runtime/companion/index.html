@@ -41,6 +41,7 @@
       <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
       <div class="dock">
         <p id="model"></p>
+        <div class="routing"><button id="automatic" hidden>自动切换</button><span id="routeState" role="status"></span></div>
         <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 只转本题，基础问答仍由网关处理</label>
         <form id="question" class="composer">
           <button id="more" type="button" aria-label="打开设备">＋</button>
@@ -74,23 +75,28 @@
       </details>
     </section>
     <section id="memory" class="page sheet" hidden>
-      <h2>记忆</h2><h3>本页便签</h3>
-      <p>只在此标签页保留，不发给模型。退出、离页或刷新即清空。</p>
+      <h2>记忆</h2><h3>便签</h3>
+      <p>默认只在此页，退出即清。可在下方保存便签和待办。不会发给模型。</p>
       <form id="jot" class="composer"><input id="memo" required maxlength="120" placeholder="写下想记住的事" autocomplete="off" aria-label="便签"><button>记下</button></form>
       <ul id="notes"></ul>
+      <h3 id="vault">此浏览器的加密保存</h3>
+      <p>只保存便签和待办。开启后更改会自动保存。同一浏览器、同一有效访问码可恢复。换码或过期后无法恢复，清理站点数据会丢失，请勿在共用设备开启。</p>
+      <div class="vaultTools"><button id="saveLocal">开启保存</button><button id="restoreLocal">恢复</button><button id="eraseLocal">删除副本</button></div>
+      <p id="storageStatus" role="status"></p>
       <button id="forget">清空本页对话</button>
       <h3>电脑私人记忆</h3><p>称呼、偏好和记忆对照留在 Windows。改写偏好需本机审批。</p>
       <button class="handoff">查看电脑入口</button>
     </section>
     <section id="tasks" class="page sheet" hidden>
       <h2>提醒与任务</h2><h3>本页待办</h3>
-      <p>标签页保持打开时计时，后台可能延迟。退出、离页或刷新即取消。</p>
+      <p>可添加纯待办或计时提醒。页面关闭时不提醒，后台可能延迟。恢复时显示已到期项，不自动执行。</p>
       <form id="schedule">
         <input id="todo" required maxlength="80" placeholder="要提醒的事" autocomplete="off" aria-label="待办">
         <label>在 <input id="minutes" type="number" min="1" max="99" required value="5"> 分钟后</label>
-        <button>添加提醒</button>
+        <button>添加提醒</button><button type="button" id="noTimer">仅待办</button>
       </form>
       <ul id="queue"></ul>
+      <button id="storageLink">去记忆 · 保存和恢复</button><p id="taskStorage"></p>
       <h3>电脑任务</h3><p>构建跟踪、定时提醒、应用计划、文件和审批仅限本机。网页不会代为执行或补做。</p>
       <button class="handoff">查看电脑入口</button>
     </section>
@@ -98,12 +104,21 @@
       <h2>设置<button id="logout">退出连接</button></h2>
       <h3>用量与费用</h3><p id="cost"></p>
       <p>仅当前授权在网关本进程完成的普通请求。按配置单价估算，未知费用不计入，电脑和其他服务另计。</p>
-      <h3>路由与隐私</h3><p>电脑可用且单次勾选时优先交给电脑本地模型。离线时新问题由网关处理，旧请求不会补发。仅向网关提交当前问题和明确的设备请求。</p>
-      <p>主人码须由维护者单独签发或撤销。退出只清空本页，不撤销访问码。</p>
+      <h3>路由与隐私</h3><p>默认只在勾选时把本题交给电脑。开启自动切换后，普通问题先到网关，优先由核对过的电脑回答，电脑离线时新问题由网关本地模型回答。基础问答仍用网关规则。</p>
+      <p>自动模式只共享开启后的普通问答，最多附带本会话最近两轮。请勿输入私密内容。关闭、退出、清空、授权或配对变化、闲置 15 分钟后需重选。不会重试或另转付费模型。</p>
+      <button id="routeHome">返回陪伴 · 选择回答端</button>
+      <p>主人码须由维护者单独签发或撤销。退出只清本页，不撤销访问码或删除加密副本。</p>
       <button class="handoff">查看配对和权限</button>
     </section>
   </div>
 </main>
+<dialog id="consent">
+  <h2>本次会话优先用电脑</h2>
+  <p>请与 Windows 设置中的电脑标识核对 <b id="pcMark"></b>。仅在确认是自己的电脑时开启。</p>
+  <p>新问题先到网关，优先由这台电脑回答。电脑离线时由网关本地模型接续，重新核实后切回。两端可看到自动模式下最近两轮问答。旧对话、便签、任务和私人记忆不会转交。</p>
+  <p>只发普通问题，请勿输入私密内容。可随时关闭，闲置 15 分钟失效。结果未知不重发。</p>
+  <div class="pair"><button id="decline">取消</button><button id="agree">核对并开启</button></div>
+</dialog>
 <aside id="companion" hidden aria-label="陪伴小窗">
   <div class="portrait"></div>
   <div class="grip"><button id="drag" aria-label="拖动小窗">⠿</button><button id="smaller" aria-label="缩小">−</button><button id="larger" aria-label="放大">＋</button><button id="swap">真人</button><button id="fold">收起</button></div>

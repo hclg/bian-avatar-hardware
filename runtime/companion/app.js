@@ -29,6 +29,7 @@ function logout(note="") {
     el("brakeReceipt").hidden=true;
     el("brakeReceipt").textContent="";
     el("usePc").checked=false;
+    el("routeState").textContent=el("model").textContent="";
     el("loginNote").textContent=note||"访问码只在本页内存中使用。请勿输入设备密钥。";
     el("loginNote").className=note?"hint warn":"hint";
     el("links").hidden=el("float").hidden=el("panel").hidden=el("logout").hidden=true;
@@ -38,13 +39,83 @@ function badge(id,text,css="") {
     el(id).textContent=text;
     el(id).className=css;
 }
+let permit="", changing=false, offered=null, autoNotice="";
+function switchOff(){
+    if(permit && token)send({op:"cancel",thread,permit}).catch(()=>{});
+    permit="";
+    if(state){delete state.route;delete state.auto_mode;}
+    offered=null;
+    changing=false;
+    el("consent").close();
+    el("pcMark").textContent="";
+    el("usePc").checked=false;
+    autoNotice="";
+    thread=crypto.randomUUID().replaceAll("-","");
+    poll++;
+}
+function routing(s){
+    const why={pc:"电脑优先 · 已核对",offline:"电脑离线 · 网关接续",
+        model_offline:"电脑模型未连接 · 网关接续",expired:"授权已失效 · 请关闭后重新选择"};
+    const button=el("automatic");
+    button.hidden=!permit&&!s?.offer;
+    button.disabled=changing||(!permit&&pending);
+    button.textContent=permit?"关闭自动":"自动切换";
+    el("permission").hidden=!!permit||!s?.windows;
+    const info=!s?"连接中断，未重发":permit?(why[s.auto_mode]||"正在复核授权"):
+        autoNotice||(s.offer?"默认网关 · 可选本次会话电脑优先":"");
+    badge("routeState",info);
+    if(permit)badge("model","自动会话 · 仅共享新问答最近两轮，勿输入隐私");
+    else if(s&&!s.offer)el("pcNote").textContent+=" 自动切换需网关本地模型及可信电脑开启 automatic_chat，先到设置核实。";
+}
+el("automatic").onclick=()=>{
+    if(permit){
+        switchOff();autoNotice="自动已关闭 · 从新对话开始";
+        render(state);refresh();return;
+    }
+    if(!state?.offer||pending||changing)return;
+    offered=state;
+    el("pcMark").textContent=state.auto_id;
+    el("consent").showModal();
+};
+el("decline").onclick=()=>el("consent").close();
+el("agree").onclick=async()=>{
+    el("consent").close();
+    if(!offered||offered.offer!==state?.offer||changing||pending){
+        autoNotice="连接已变化，请重新核对";routing(state);return;
+    }
+    const start=generation;
+    thread=crypto.randomUUID().replaceAll("-","");
+    const session=thread;
+    changing=true;poll++;controls();
+    try{
+        const result=await send({op:"prefer",view:state.view,offer:offered.offer,
+            thread,id:crypto.randomUUID().replaceAll("-","")});
+        if(start!==generation||thread!==session)return;
+        if(!/^[a-f0-9]{32}$/.test(result.permit))throw Error();
+        permit=result.permit;
+        el("usePc").checked=false;
+        autoNotice="";
+    }catch(code){
+        if(start!==generation||thread!==session)return;
+        if(code===401){logout(failures[code]);return;}
+        autoNotice="开启未确认，仍用逐题模式";
+    }finally{
+        if(start===generation&&thread===session){
+            changing=false;render(state);refresh();
+        }
+    }
+};
+el("routeHome").onclick=()=>openPage("home");
+
 function controls() {
     for(const op of ["volume","battery","speak","silence","stop","chat"]){
         const button=el(op==="chat"?"ask":op);
         const reason=state?.actions?.[op]??"网关未连接或版本不兼容";
-        button.disabled=reason!=="" || (pending && !["stop","silence"].includes(op));
+        button.disabled=reason!=="" || (pending && !["stop","silence"].includes(op)) ||
+            (op==="chat" && (changing||!!permit&&!state?.route));
         button.title=reason;
     }
+    el("automatic").disabled=changing||(!permit&&pending);
     for(const b of document.querySelectorAll(".chips button")) b.disabled=el("ask").disabled;
 }
 function render(s) {
@@ -82,7 +153,7 @@ function render(s) {
             "转交需电脑在线并单独开启软件问答授权。无需配对机器人。");
         badge("model","软件会话 · "+(s.model?"网关本地模型保留最近两轮，闲置 15 分钟失效。":"网关仅基础问答，未配置本地模型。"));
     }
-    el("permission").hidden=!s?.windows;
+    routing(s);
     controls();
 }
 function bubble(text,source) {
@@ -106,13 +177,14 @@ async function refresh(login=false) {
     if(!token) return;
     const stamp=++poll;
     try {
-        const s=await send({op:"state"});
+        const s=await send(permit?{op:"state",thread,permit}:{op:"state"});
         if(stamp!==poll)return;
         render(s);
         if(login){
             el("login").hidden=true;
             el("links").hidden=el("float").hidden=el("logout").hidden=el("panel").hidden=false;
             bubble("我在。想聊什么？",labels.gateway);
+            initStorage();
         }
     } catch(code) {
         if(stamp!==poll)return;
@@ -123,12 +195,17 @@ async function refresh(login=false) {
 async function action(op,text) {
     const urgent=op==="stop"||op==="silence";
     if(state?.actions?.[op]!==""||(!urgent&&pending))return;
-    const start=generation, seq=op==="stop"?++brakeSequence:++sequence;
+    const session=thread, start=generation, seq=op==="stop"?++brakeSequence:++sequence;
     const data={op,id:crypto.randomUUID().replaceAll("-",""),view:state.view};
     if(text)data.text=text;
     if(op==="chat"){
         stopListening();
-        if(el("usePc").checked && state.windows)data.windows=state.windows;
+        if(changing||permit&&!state.route)return;
+        if(permit&&/密码|口令|令牌|验证码|密钥|私密|私人记忆|审批|文件|password|bearer|api[_-]?key|secret|token|[a-z0-9_-]{32,}/i.test(text.replace(/\s/g,""))){
+            voiceNote("疑似私密内容，未发送。请在本机处理。");return;
+        }
+        if(permit){voiceNote("只聊天，不执行操作");Object.assign(data,{permit,thread,route:state.route});}
+        else if(el("usePc").checked && state.windows)data.windows=state.windows;
         if(state.software)data.thread=thread;
         el("usePc").checked=false;
         bubble(text);
@@ -141,7 +218,10 @@ async function action(op,text) {
     try {
         const result=await send(data);
         if(start!==generation)return;
-        if(op==="chat")bubble(data.view===state?.view?result.message:"连接已变化，结果未知，未补发。",labels[result.via]||"云端");
+        if(op==="chat"){
+            if(session===thread)bubble(data.view===state?.view?result.message:"连接已变化，结果未知，未补发。",
+                result.outcome==="replied"?labels[result.via]||"云端":"未确认 · 未补发");
+        }
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","上次制动请求 · "+result.message);
         } else if(seq===sequence && data.view===state?.view)badge("receipt",result.message,["unknown","unavailable"].includes(result.outcome)?"warn":"");
@@ -149,12 +229,13 @@ async function action(op,text) {
         if(start!==generation)return;
         if(code===401){logout(failures[code]);return;}
         const note=failures[code]||"未获得结果，不会自动重发。请核对设备。";
-        if(op==="chat")bubble(note,"云端");
+        if(op==="chat"){if(session===thread)bubble(note,"未确认");}
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","制动未确认。"+note);
         } else if(seq===sequence)badge("receipt",note,"warn");
     } finally {
         if(start===generation){
+            if(permit&&data.permit===permit&&state)delete state.route;
             if(!urgent)pending=false;
             controls();
             refresh();
@@ -167,7 +248,7 @@ el("loginForm").onsubmit=async e=>{
     thread=crypto.randomUUID().replaceAll("-","");
     token=el("token").value.trim();el("token").value="";
     if(!token)return;
-    el("loginNote").textContent="正在核验设备授权…";
+    el("loginNote").textContent="正在核验访问码…";
     await refresh(true);
 };
 el("logout").onclick=()=>logout();
@@ -188,6 +269,7 @@ setInterval(()=>{if(!el("panel").hidden&&!document.hidden)refresh();},4000);
 
 function openPage(id){
     if(id!=="home")stopListening();
+    if(id==="tasks")el("alarm").hidden=true;
     for(const page of document.querySelectorAll(".page"))page.hidden=page.id!==id;
     for(const button of document.querySelectorAll("nav button")){
         if(button.dataset.page===id)button.setAttribute("aria-current","page");
@@ -201,44 +283,128 @@ for(const button of document.querySelectorAll(".handoff"))button.onclick=()=>{
     openPage("device");el("transfer").open=true;el("transfer").scrollIntoView({block:"nearest"});
 };
 
-// Ephemeral, deliberately independent of the Hub and model.
-const timers=new Set();
-function addItem(list,text,action){
-    const item=document.createElement("li");
-    const label=document.createElement("span");
-    label.textContent=text;
-    const remove=document.createElement("button");
-    remove.textContent=action;
-    remove.onclick=()=>{item.remove();};
-    item.append(label,remove);el(list).append(item);
-    return {label,remove};
+// No account or storage lookup before successful login. Encrypt only local
+// notes and deadlines with a per-grant key, never credentials or dialogue.
+let book=[], vault=null, writing=Promise.resolve();
+const timers=new Set(), encode=s=>new TextEncoder().encode(s);
+function storageStatus(note){
+    for(const id of ["taskStorage","storageStatus"])badge(id,note);
+    el("saveLocal").disabled=!vault||vault.copy!==null;
+    el("eraseLocal").disabled=!vault||vault.copy===null;
+    el("restoreLocal").disabled=!vault||vault.copy===null||vault.active;
 }
-el("jot").onsubmit=e=>{
-    e.preventDefault();
-    if(el("memo").value.trim())addItem("notes",el("memo").value.trim(),"删除");
-    el("memo").value="";
+function resetStorage(){
+    vault=null;book=[];storageStatus("默认仅本页保留。");
+}
+async function initStorage(){
+    const stamp=generation;
+    resetStorage();
+    try{
+        const input=await crypto.subtle.importKey("raw",encode(token),"HKDF",false,["deriveKey","deriveBits"]);
+        const params=purpose=>({name:"HKDF",hash:"SHA-256",salt:encode(location.origin),info:encode("bian-book-v1/"+purpose)});
+        const key=await crypto.subtle.deriveKey(params("data"),input,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+        const id=await crypto.subtle.deriveBits(params("slot"),input,128);
+        if(generation!==stamp)return;
+        const slot="bian.book."+Array.from(new Uint8Array(id),x=>x.toString(16).padStart(2,"0")).join("");
+        const copy=localStorage.getItem(slot);
+        vault={key,slot,copy,active:false};
+        storageStatus(copy===null?"仅本页保留，尚未保存。":"有加密副本。请恢复或删除后再保存。");
+    }catch{if(generation===stamp)storageStatus("浏览器无法加密保存，仅本页保留。");}
+}
+function conflict(store){
+    if(store!==vault)return true;
+    const current=localStorage.getItem(store.slot);
+    if(current===store.copy)return false;
+    store.copy=current;store.active=false;
+    storageStatus("其他页面已更改副本，已暂停保存。请检查后恢复或重新保存。");return true;
+}
+function persist(){
+    const store=vault;
+    if(!store?.active)return;
+    storageStatus("正在保存，请稍候…");
+    const snapshot=encode(JSON.stringify(book));
+    writing=writing.then(async()=>{
+        if(store!==vault||!store.active)return;
+        const iv=crypto.getRandomValues(new Uint8Array(12));
+        const bytes=await crypto.subtle.encrypt({name:"AES-GCM",iv},store.key,snapshot);
+        const copy=JSON.stringify([...iv,...new Uint8Array(bytes)]);
+        if(conflict(store)||!store.active)return;
+        localStorage.setItem(store.slot,copy);store.copy=copy;
+        storageStatus("已加密保存在此浏览器，更改将自动保存。");
+    }).catch(()=>{
+        if(store!==vault)return;
+        store.active=false;storageStatus("保存失败，仅本页的更改可能丢失。请检查浏览器存储。");
+    });
+}
+el("saveLocal").onclick=()=>{
+    if(vault&&vault.copy===null){vault.active=true;persist();}
 };
+el("restoreLocal").onclick=async()=>{
+    const store=vault, previous=book;
+    if(!store||store.active||!store.copy)return;
+    if(book.length&&!confirm("恢复会替换本页便签和待办，继续吗？"))return;
+    try{
+        if(store.copy.length>400000)throw Error();
+        const bytes=new Uint8Array(JSON.parse(store.copy));
+        const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)},store.key,bytes.slice(12));
+        const entries=JSON.parse(new TextDecoder().decode(raw));
+        if(!Array.isArray(entries)||entries.length>100||!entries.every(({kind,text,due})=>
+            ["queue","notes"].includes(kind)&&typeof text==="string"&&text.length<=120&&
+            (due===null||Number.isSafeInteger(due)&&due>0)))throw Error();
+        if(conflict(store)||book!==previous)return;
+        book=entries;store.active=true;displayBook();
+        storageStatus("已恢复，后续更改自动保存。");
+    }catch{if(store===vault)storageStatus("无法验证此副本，未覆盖本页。");}
+};
+el("eraseLocal").onclick=()=>{
+    if(!vault||!confirm("删除此访问码的本机副本并关闭保存？本页暂时保留。"))return;
+    try{
+        if(conflict(vault))return;
+        vault.active=false;
+        localStorage.removeItem(vault.slot);vault.copy=null;
+        storageStatus("已删除副本并关闭保存。");
+    }catch{storageStatus("删除未确认，请检查浏览器存储。");}
+};
+el("storageLink").onclick=()=>{openPage("memory");el("vault").scrollIntoView();};
+function displayBook(){
+    for(const timer of timers)clearTimeout(timer);
+    timers.clear();el("alarm").hidden=true;
+    for(const id of ["queue","notes"])el(id).replaceChildren();
+    for(const row of book){
+        const {text,kind,due}=row;
+        const item=document.createElement("li"),label=document.createElement("span"),remove=document.createElement("button");
+        const overdue=due&&due<=Date.now();
+        label.textContent=(due?(overdue?"已到期":new Date(due).toLocaleString("zh-CN"))+" · ":"")+text;
+        remove.textContent=kind==="notes"?"删除":due&&!overdue?"取消":"完成";
+        remove.onclick=()=>{book=book.filter(entry=>entry!==row);displayBook();persist();};
+        item.append(label,remove);el(kind).append(item);
+        if(overdue){
+            el("alarm").hidden=!el("tasks").hidden;el("alarm").textContent="有提醒到期，去任务查看";
+        }else if(due){
+            timers.add(setTimeout(displayBook,Math.min(Math.max(1,due-Date.now()),2147483647)));
+        }
+    }
+}
+function addItem(kind,id,due=null){
+    const text=el(id).value.trim();
+    if(!text)return;
+    if(book.length>=100){storageStatus("已达 100 项上限，请先整理。");return;}
+    book=[...book,{text,kind,due}];el(id).value="";
+    displayBook();persist();
+}
+el("jot").onsubmit=e=>{e.preventDefault();addItem("notes","memo");};
 el("forget").onclick=()=>{
-    thread=crypto.randomUUID().replaceAll("-","");
+    switchOff();render(state);refresh();
     el("messages").replaceChildren();lastReply="";window.speechSynthesis?.cancel();
     el("forget").textContent="已清空本页对话";
 };
 el("schedule").onsubmit=e=>{
     e.preventDefault();
-    const title=el("todo").value.trim(), delay=el("minutes").valueAsNumber*60000;
-    if(!title||!(delay>=60000&&delay<=5940000))return;
-    el("todo").value="";
-    const stamp=new Date(Date.now()+delay).toLocaleTimeString("zh-CN");
-    const {label,remove}=addItem("queue",stamp+" · "+title,"取消");
-    const timer=setTimeout(()=>{
-        timers.delete(timer);label.textContent="到时间了 · "+title;remove.textContent="完成";
-        el("alarm").hidden=false;el("alarm").textContent="有提醒到期，去任务查看";
-        remove.onclick=()=>{label.parentElement.remove();el("alarm").hidden=true;};
-    },delay);
-    remove.addEventListener("click",()=>{clearTimeout(timer);timers.delete(timer);});
+    const delay=el("minutes").valueAsNumber*60000;
+    if(delay>=60000&&delay<=5940000)addItem("queue","todo",Date.now()+delay);
 };
+el("noTimer").onclick=()=>addItem("queue","todo");
 el("alarm").onclick=()=>{el("alarm").hidden=true;openPage("tasks");};
-
 let lastReply="",recognition=null;
 const voiceNote=text=>badge("voiceNote",text);
 function stopListening(){
@@ -344,7 +510,7 @@ el("larger").onclick=()=>resize(40);
 el("smaller").onclick=()=>resize(-40);
 window.addEventListener("resize",()=>resize(0));
 function resetPage(){
-    thread="";fold();stopListening();openPage("home");window.speechSynthesis?.cancel();
+    switchOff();resetStorage();thread="";fold();stopListening();openPage("home");window.speechSynthesis?.cancel();
     for(const timer of timers)clearTimeout(timer);
     timers.clear();lastReply="";
     for(const id of ["queue","notes","cost","pcNote","note","route","headline","alarm"])el(id).replaceChildren();

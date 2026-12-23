@@ -12,6 +12,29 @@ if (args.Length==4 && args[1]=="brain") {
             _=>{},CancellationToken.None,localOnly:true));
     return;
 }
+if(args.Length==4 && args[1]=="preference"){
+    var source=$"https://localhost:{port}";
+    using var certificate=System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
+        System.IO.File.ReadAllText("cert.pem"));
+    using var client=new OwnerClient(source,Console.ReadLine()!,new System.Net.Http.HttpClientHandler{
+        UseProxy=false,UseCookies=false,AllowAutoRedirect=false,
+        ServerCertificateCustomValidationCallback=(req,cert,_,_)=>req.RequestUri!.IsLoopback&&
+            cert!=null&&certificate.RawData.AsSpan().SequenceEqual(cert.RawData)
+    });
+    if(client.Automatic)throw new Exception();
+    await client.Prefer(await client.State());
+    foreach(var question in args[2..]){
+        var activeState=await client.State();
+        if(!client.Automatic||activeState["auto_mode"]?.ToString()!="pc")throw new Exception();
+        var result=await client.Send(activeState,"chat",question);
+        if(result["via"]?.ToString()!="windows_model"||result["outcome"]?.ToString()!="replied")
+            throw new Exception();
+        Console.WriteLine(result["message"]);
+    }
+    await client.Cancel();
+    if(client.Automatic||(await client.State())["route"]!=null)throw new Exception();
+    return;
+}
 var rover = new Uri(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")!);
 if (!rover.IsLoopback || !DesktopClient.ScopedHub) throw new InvalidOperationException();
 if (port.ToString() != Environment.GetEnvironmentVariable("BIAN_HUB_PORT")) throw new Exception();

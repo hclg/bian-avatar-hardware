@@ -114,7 +114,7 @@ def check(origin, credential, chromium, target, mode):
                 expect(loc("#notes")).to_be_empty()
                 tab("tasks")
                 loc("#todo").fill("休息")
-                loc("#schedule button").click()
+                loc("#schedule button:not(#noTimer)").click()
                 expect(loc("#queue")).to_contain_text("休息")
                 loc("#queue button").click()
                 expect(loc("#queue")).to_be_empty()

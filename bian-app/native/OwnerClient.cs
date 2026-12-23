@@ -17,7 +17,10 @@ internal sealed class OwnerClient : IDisposable
 {
     readonly HttpClient http;
     readonly Uri endpoint;
-    readonly string thread=Guid.NewGuid().ToString("N");
+    string thread=Guid.NewGuid().ToString("N");
+    string? permit;
+    public bool Automatic=>permit!=null;
+    public string Session=>thread;
 
     public static Uri ValidateOrigin(string? origin)
     {
@@ -49,13 +52,40 @@ internal sealed class OwnerClient : IDisposable
             ??throw new FormatException();
     }
 
+    public async Task Prefer(JsonObject state)
+    {
+        if(Automatic||state["offer"]?.ToString() is not {Length:64} offer)
+            throw new InvalidOperationException();
+        var scope=thread=Guid.NewGuid().ToString("N");
+        var result=await Call(new JsonObject{["op"]="prefer",["id"]=Guid.NewGuid().ToString("N"),
+            ["thread"]=scope,["offer"]=offer,["view"]=state["view"]!.ToString()},5);
+        if(thread!=scope||result["permit"]?.ToString() is not {Length:32} grant)
+            throw new InvalidOperationException();
+        permit=grant;
+    }
+
+    public async Task Cancel()
+    {
+        var old=permit;
+        var scope=thread;
+        thread=Guid.NewGuid().ToString("N");permit=null;
+        if(old==null)return;
+        await Call(new JsonObject{["op"]="cancel",["thread"]=scope,["permit"]=old},4);
+    }
+
     public async Task<JsonObject> State()
     {
-        var state=await Call(new JsonObject {["op"]="state"},4);
+        var data=new JsonObject {["op"]="state"};
+        if(Automatic){data["permit"]=permit;data["thread"]=thread;}
+        var state=await Call(data,4);
         if(state["actions"] is not JsonObject || state["view"]?.ToString().Length!=64)
             throw new NotSupportedException();
         return state;
     }
+
+    public static bool Sensitive(string text)=>Regex.IsMatch(Regex.Replace(text,@"\s",""),
+        "密码|口令|令牌|验证码|密钥|私密|私人记忆|审批|文件|password|bearer|api[_-]?key|secret|token|[a-z0-9_-]{32,}",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
 
     public Task<JsonObject> Send(JsonObject state,string op,string text="",bool useComputer=false)
     {
@@ -67,7 +97,11 @@ internal sealed class OwnerClient : IDisposable
             if(text.Trim().Length is <1 or >180)throw new ArgumentException();
             body["text"]=text.Trim();
         }
-        if(op=="chat" && state["software"]?.GetValue<bool>()==true)body["thread"]=thread;
+        if(op=="chat" && Automatic){
+            if(useComputer||Sensitive(text)||state["route"]?.ToString() is not {Length:64} proof)
+                throw new InvalidOperationException();
+            body["permit"]=permit;body["thread"]=thread;body["route"]=proof;
+        }else if(op=="chat" && state["software"]?.GetValue<bool>()==true)body["thread"]=thread;
         if(useComputer){
             if(op!="chat" || state["windows"]?.ToString() is not {Length:64} proof)
                 throw new InvalidOperationException();

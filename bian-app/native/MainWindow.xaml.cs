@@ -367,15 +367,19 @@ public partial class MainWindow : Window
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
             Command("显示悬浮陪伴",ShowCompanion);
             Heading("软件问答授权");
-            if(state?["software_allowed"]?.GetValue<bool>()==true){
-                var enabled=state["software_chat"]?.GetValue<bool>()==true;
-                Line("只处理网关单次转交的问题，不访问桌面工具或私人记忆。暂停跨重启保留。");
+            if(state?["auto_enabled"]?.GetValue<bool>()==true){
+                Line(state["auto_id"]?.ToString() is {Length:>0} id?
+                    $"自动切换电脑标识 {id} · 请在云端或网页核对。自动模式最多接收两轮已授权的问答。":"自动切换已暂停。");
+            }
+            if(state?["software_allowed"]?.GetValue<bool>()==true||state?["auto_enabled"]?.GetValue<bool>()==true){
+                var enabled=state["prefs"]?["software_paused"]?.GetValue<bool>()!=true;
+                Line("暂停会撤销自动模式和软件问答，跨重启保留。设备主人逐题授权仍须单独管理。");
                 Command(enabled?"暂停接收软件问题":"恢复接收软件问题",async()=>{
                     try{
                         var result=await Post("update",new{op="software_paused",value=enabled});
                         if(result["ok"]?.GetValue<bool>()!=true)throw new InvalidOperationException();
                         await Refresh();Go(5);
-                        Toast(enabled?"已暂停接收软件问题":"已恢复接收软件问题，仍需逐次同意");
+                        Toast(enabled?"已暂停接收软件问题":"已恢复接收软件问题，自动模式需重新开启");
                     }catch{Toast("授权变化未确认，请刷新核实");}
                 });
             }else Line("接收软件问题需本机模型、出站桥及 software_chat 授权。当前不可用。");

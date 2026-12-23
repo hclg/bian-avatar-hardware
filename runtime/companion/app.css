@@ -54,6 +54,13 @@ nav button[aria-current]{background:#d7e7fc}
 .chips{flex-wrap:wrap;margin:4px 0 24px;gap:6px}
 .chips button{min-height:36px;padding:4px 12px;font-size:13px}
 .dock{margin-top:auto}
+dialog{width:min(460px,94vw);border:1px solid var(--line);border-radius:24px;padding:22px;color:var(--ink)}
+dialog::backdrop{background:#10254f50}
+.vaultTools,.routing{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.routing{font-size:13px;color:var(--blue)}
+.routing button,.vaultTools button{min-height:36px;padding:5px 12px;font-size:13px}
+#routeState{flex:1;overflow-wrap:anywhere}
+#storageStatus,#taskStorage{color:var(--blue);margin-bottom:14px}
 #permission{display:flex;align-items:center;font-size:14px;gap:5px}
 #usePc{min-height:auto;width:17px;height:17px}
 .composer{border-radius:34px;background:#fffffff2;border:1px solid #fff;box-shadow:0 8px 32px #4c75a024;padding:7px;gap:2px}
@@ -118,7 +125,9 @@ aside.real .portrait{width:auto;max-width:100%}
  .chips{margin:auto 0 2px;gap:4px}
  .chips button{font-size:12px;padding:3px 9px}
  .dock{margin:0}.tools button{font-size:12px;padding:4px}
- #model,#permission{font-size:12px}
+ #model,#permission,.routing{font-size:12px}
+ .routing button{min-height:32px;padding:3px 8px}
+ #messages{min-height:68px}
  #voiceNote{max-width:52%;line-height:1.35}
  input{font-size:16px}
  .sheet{background:#fafcff;border-radius:22px 22px 0 0;padding:16px 20px;max-height:calc(100dvh - 166px - env(safe-area-inset-bottom))}

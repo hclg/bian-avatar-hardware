@@ -14,6 +14,9 @@ internal sealed class OwnerPanel : StackPanel
     readonly PasswordBox code=new(){MaxLength=43,Padding=new Thickness(10)};
     readonly TextBox draft=new(){MaxLength=180,Padding=new Thickness(10)};
     readonly CheckBox once=new(){Content="仅这次用电脑模型，基础问答仍由网关处理",Margin=new Thickness(0,10,0,6)};
+    readonly Button automatic=new(){Content="自动切换"};
+    readonly TextBlock direction=Line();
+    bool changing;
     readonly Button login=new(){Content="连接主人服务"};
     readonly TextBlock status=Line(), cost=Line(), result=Line(), brake=Line(), chat=Line();
     readonly Dictionary<string,Button> buttons=new();
@@ -52,7 +55,8 @@ internal sealed class OwnerPanel : StackPanel
         refresh.Click+=async (_,_)=>{if(client==null)status.Text="请先连接主人服务";else await Refresh();};
         Children.Add(refresh);
         Children.Add(Line("本次问题或播报内容 · 最多 180 字。配对与解绑请在「设备」中操作。"));
-        Children.Add(draft);Children.Add(once);
+        Children.Add(direction);Children.Add(automatic);Children.Add(draft);Children.Add(once);
+        automatic.Click+=async (_,_)=>await TogglePreference();
         var row=new WrapPanel();Children.Add(row);
         foreach(var (op,title) in new[]{("chat","发送问题"),("speak","机器人播报"),("silence","中止播报"),
                                          ("volume","查音量"),("battery","查电量"),("stop","请求制动")}){
@@ -69,9 +73,38 @@ internal sealed class OwnerPanel : StackPanel
         Render(null);
     }
 
+    async Task TogglePreference()
+    {
+        var active=client;
+        var state=snapshot;
+        if(active==null||changing)return;
+        if(!active.Automatic){
+            if(pending||state?["offer"]==null)return;
+            var disclosure=$"请在电脑设置核对标识 {state["auto_id"]}。新问题先到网关，优先用这台电脑。电脑离线时网关本地模型接续，复核后自动切回。\n仅共享开启后最近两轮普通问答，不传本机历史、任务或私人记忆。请勿输入隐私。可随时关闭，闲置 15 分钟失效。";
+            if(MessageBox.Show(disclosure,"本次会话允许自动切换？",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes
+                ||active!=client||snapshot?["offer"]?.ToString()!=state["offer"]?.ToString())return;
+        }
+        changing=true;poll++;once.IsChecked=false;Render(snapshot);
+        try{
+            if(active.Automatic)await active.Cancel();else await active.Prefer(state!);
+            if(active==client)chat.Text=active.Automatic?"自动模式从新对话开始":"已关闭自动模式，回到逐题选择";
+        }catch{
+            if(active==client)chat.Text="授权变更未确认，已停止使用自动凭据，请重新核对。";
+        }finally{
+            if(active==client){changing=false;Render(null);await Refresh();}
+        }
+    }
+
+    static async Task CloseSession(OwnerClient active)
+    {
+        try{await active.Cancel();}catch{/* No retry. Session expires at the gateway. */}
+        finally{active.Dispose();}
+    }
+
     public void Logout(string reason)
     {
-        client?.Dispose();client=null;poll++;serial++;stopSerial++;pending=false;
+        if(client!=null)_=CloseSession(client);
+        changing=false;client=null;poll++;serial++;stopSerial++;pending=false;
         code.Clear();code.Visibility=Visibility.Visible;login.Content="连接主人服务";
         draft.Clear();result.Text=brake.Text=chat.Text="";Render(null);status.Text=reason;
     }
@@ -79,7 +112,15 @@ internal sealed class OwnerPanel : StackPanel
     void Render(JsonObject? next)
     {
         if(next==null || snapshot?["windows"]?.ToString()!=next["windows"]?.ToString())once.IsChecked=false;
-        once.IsEnabled=next?["windows"]!=null;
+        bool auto=client?.Automatic==true;
+        once.IsEnabled=!auto&&!changing&&next?["windows"]!=null;
+        automatic.Content=auto?"关闭自动":"本次会话自动切换";
+        automatic.IsEnabled=!changing&&(auto||(!pending&&next?["offer"]!=null));
+        direction.Text=auto?next?["auto_mode"]?.ToString() switch{
+            "pc"=>"自动 · 电脑优先，最近两轮共享","offline"=>"自动 · 电脑离线，网关接续",
+            "model_offline"=>"自动 · 电脑模型未连接，网关接续",
+            "expired"=>"自动授权已失效，请关闭后重新选择",_=>"正在复核，暂不派发问题"}:
+            next?["offer"]!=null?"默认网关 · 可核对电脑后开启自动":"自动切换需同版网关模型和已授权的电脑，同时开启 automatic_chat。";
         if(snapshot!=null && snapshot["view"]?.ToString()!=next?["view"]?.ToString())
             result.Text="会话已变化，之前的读数失效，未补发。";
         snapshot=next;
@@ -88,7 +129,8 @@ internal sealed class OwnerPanel : StackPanel
         var limits=new HashSet<string>();
         foreach(var (op,button) in buttons){
             var why=next?["actions"]?[op]?.GetValue<string>()??"请先连接兼容的网关";
-            button.IsEnabled=why=="" && (!pending || op is "stop" or "silence");
+            button.IsEnabled=why=="" && (!pending || op is "stop" or "silence")
+                && (op!="chat"||(!changing&&(!auto||next?["route"]!=null)));
             if(why!="")limits.Add(why);
         }
         if(next==null){status.Text=client==null?"还未连接":"网关失联，不会补发。";return;}
@@ -107,7 +149,7 @@ internal sealed class OwnerPanel : StackPanel
     public async Task Refresh()
     {
         var active=client;
-        if(active==null)return;
+        if(active==null||changing)return;
         var stamp=++poll;
         try{
             var next=await active.State();
@@ -126,19 +168,23 @@ internal sealed class OwnerPanel : StackPanel
         if(op is "chat" or "speak" && string.IsNullOrWhiteSpace(draft.Text)){
             result.Text="请先输入内容";return;
         }
+        var session=active.Session;
         var useComputer=op=="chat" && once.IsChecked==true;
         var text=draft.Text;
+        if(op=="chat"&&active.Automatic&&OwnerClient.Sensitive(text)){
+            chat.Text="疑似私密内容，未发送。请在本机处理。";return;
+        }
         if(op=="chat"){once.IsChecked=false;draft.Clear();}
         var target=op=="stop"?brake:op=="chat"?chat:result;
         var stamp=op=="stop"?++stopSerial:op=="chat"?0:++serial;
-        bool Current()=>active==client && stamp==(op=="stop"?stopSerial:op=="chat"?0:serial);
+        bool Current()=>active==client && (op!="chat"||session==active.Session) && stamp==(op=="stop"?stopSerial:op=="chat"?0:serial);
         if(!urgent)pending=true;
         Render(state);
         target.Text=op=="stop"?"正在请求制动，请现场确认。":"正在核验…";
         try{
             var answer=await active.Send(state,op,text,useComputer);
             if(!Current())return;
-            var route=answer["via"]?.ToString() switch{
+            var route=op=="chat"&&answer["outcome"]?.ToString()!="replied"?"未确认，未补发":answer["via"]?.ToString() switch{
                 "windows_model"=>"电脑模型 · 仅文字","gateway_model"=>"网关模型 · 仅文字",_=>"网关"};
             target.Text=state["view"]?.ToString()!=snapshot?["view"]?.ToString()?
                 "会话变化，结果未知。请现场核实。":route+" · "+(answer["message"]?.ToString()??"未获有效回执");
@@ -147,6 +193,7 @@ internal sealed class OwnerPanel : StackPanel
         finally{
             if(active==client){
                 if(!urgent)pending=false;
+                if(op=="chat"&&active.Automatic)snapshot?.Remove("route");
                 Render(snapshot);await Refresh();
             }
         }

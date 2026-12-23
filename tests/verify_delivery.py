@@ -57,8 +57,12 @@ def exercise(args, temp):
     standalone("desktop_manual.py")
     run(*runner, "scripts/bian_build.py", "desktop", "--source", args.feed.resolve(),
         "--output", temp / "wpf")
-    if (temp / "wpf/Bian_Desktop_V4.exe").read_bytes()[:2] != b"MZ":
+    desktop = (temp / "wpf/Bian_Desktop_V4.exe").read_bytes()
+    if desktop[:2] != b"MZ":
         raise ValueError("missing desktop output")
+    for asset in ("pair.png","star.png"):
+        if desktop.count((ROOT/"runtime/companion"/asset).read_bytes()) != 1:
+            raise ValueError("expected one embedded copy of "+asset)
     if args.targets:
         for role,target,options in (
                 ("gateway","linux",("--speech-wheels",args.targets/"speech")),
