@@ -12,7 +12,7 @@ if (args.Length==4 && args[1]=="brain") {
             _=>{},CancellationToken.None,localOnly:true));
     return;
 }
-if(args.Length==4 && args[1]=="preference"){
+if(args.Length==4 && args[1] is "preference" or "topic"){
     var source=$"https://localhost:{port}";
     using var certificate=System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
         System.IO.File.ReadAllText("cert.pem"));
@@ -22,6 +22,27 @@ if(args.Length==4 && args[1]=="preference"){
             cert!=null&&certificate.RawData.AsSpan().SequenceEqual(cert.RawData)
     });
     if(client.Automatic)throw new Exception();
+    if(args[1]=="topic"){
+        var current=await client.State();
+        if(args[2]=="send"){
+            await client.Send(current,"chat",args[3]);
+            var pairs=await client.Topics(current);
+            if(pairs.Count!=1)throw new Exception("Expected one eligible ordinary turn");
+            Console.WriteLine(await client.Share(current,pairs[0]!));
+            if(Console.ReadLine()!="done")throw new Exception();
+            await client.Withdraw();
+        }else{
+            var initial=client.Session;
+            var pair=await client.Preview(current,Console.ReadLine()!);
+            Console.WriteLine(pair["user"]);
+            if(Console.ReadLine()!="confirm")throw new Exception();
+            await client.Accept(current);
+            if(client.Session==initial||client.Automatic)throw new Exception();
+            var answer=await client.Send(await client.State(),"chat",args[3]);
+            Console.WriteLine(answer["message"]);
+        }
+        return;
+    }
     await client.Prefer(await client.State());
     foreach(var question in args[2..]){
         var activeState=await client.State();

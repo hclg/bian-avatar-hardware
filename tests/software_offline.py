@@ -145,7 +145,7 @@ async def check(args,root,stack):
     cloud_model,cloud_key=await model("gateway")
     public,service=port(),port()
     origin=f"https://localhost:{public}"
-    run(python(gateway),gateway/"scripts/bian_init.py","software","web","--origin",origin,
+    run(python(gateway),gateway/"scripts/bian_init.py","software","web","--personal-continuation","--origin",origin,
         "--model-port",str(cloud_model))
     cfg=root/"web/gateway.toml"
     configure(cfg,f"voice_port={service}\nbridge=true")
@@ -394,6 +394,92 @@ async def check(args,root,stack):
         assert await page.evaluate("localStorage.length+sessionStorage.length")==0
         await tab("home")
     print("PASS local encrypted notes, tamper denied, untimed tasks, overdue on restore, completion and erase",flush=True)
+    # Both endpoints authenticate independently. Pipe the short-lived code
+    # through stdin/stdout only, never argv, logs, persistent storage or images.
+    async def terminal(role,question):
+        proc=await asyncio.create_subprocess_exec("dotnet",args.native,str(public),"topic",role,question,
+                cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        proc.stdin.write((auth["Authorization"][7:]+"\n").encode())
+        async def close():
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        stack.push_async_callback(close)
+        return proc
+
+    async def line(proc):
+        return (await asyncio.wait_for(proc.stdout.readline(),35)).decode().strip()
+
+    def check_topic(question,answer,follow,expected):
+        record=calls[-1]
+        print(json.dumps(dict(context=[m["content"] for m in record["messages"][1:]],
+                    first=answer,continued=record["answer"],via=record["role"]),ensure_ascii=False),flush=True)
+        assert [m["content"] for m in record["messages"][1:]]==[question,answer,follow]
+        assert record["role"]=="gateway" and expected in record["answer"]
+
+    desk,phone=[p for _,p,_ in clients]
+    first="庭院里有一棵桃树。请只说树名。"
+    follow="刚才庭院里有什么树？请只说树名。"
+    count=len(calls)
+    sender=await terminal("send",first)
+    code=await line(sender)
+    assert len(code)==16 and len(calls)==count+1, calls[-1]["answer"]
+    answer=calls[-1]["answer"]
+    await phone.click("#topicOpen")
+    await phone.fill("#topicCode",code)
+    await phone.click("#topicPeek")
+    await expect(phone.locator("#pairPreview")).to_contain_text(first)
+    await expect(phone.locator("#topicTake")).to_be_visible()
+    assert not await phone.input_value("#topicCode")
+    assert await phone.evaluate("document.getElementById('topic').scrollWidth<=innerWidth")
+    await phone.screenshot(path=args.screens/"mobile-topic.png")
+    await phone.click("#topicTake")
+    await expect(phone.locator("#messages")).to_contain_text("本人接续")
+    sender.stdin.write(b"done\n")
+    assert await asyncio.wait_for(sender.wait(),8)==0 and len(calls)==count+1
+    await phone.fill("#text",follow)
+    await phone.click("#ask")
+    await expect(phone.locator("#messages div")).to_have_count(4)
+    assert len(calls)==count+2
+    check_topic(first,answer,follow,"桃")
+    await phone.screenshot(path=args.screens/"mobile-continued.png")
+    print("PASS native owner to mobile, explicit preview, new thread, no inference on transfer",flush=True)
+
+    # Two ordinary turns, select just the first one. The PC must not receive
+    # the later conversation or a login/route from the sender.
+    first="池塘里开着荷花。请只说花名。"
+    follow="刚才池塘里开什么花？请只说花名。"
+    for question in (first,"天空是蓝色的。请只说天空的颜色。"):
+        rows=desk.locator("#messages div")
+        n=await rows.count()
+        await desk.fill("#text",question)
+        await desk.click("#ask")
+        await expect(rows).to_have_count(n+2)
+        if question==first:
+            answer=calls[-1]["answer"]
+    assert len(calls)==count+4
+    await desk.click("#topicOpen")
+    await expect(desk.locator("#topicItems option")).to_have_count(2)
+    await desk.select_option("#topicItems",index=0)
+    await expect(desk.locator("#pairPreview")).to_contain_text(first)
+    await desk.screenshot(path=args.screens/"desktop-topic.png")
+    await desk.click("#topicShare")
+    await expect(desk.locator("#displayCode")).to_be_visible()
+    code=await desk.inner_text("#displayCode")
+    assert len(code)==16
+    receiver=await terminal("receive",follow)
+    receiver.stdin.write((code+"\n").encode())
+    assert await line(receiver)==first and len(calls)==count+4
+    receiver.stdin.write(b"confirm\n")
+    result=await line(receiver)
+    assert await asyncio.wait_for(receiver.wait(),8)==0 and len(calls)==count+5
+    check_topic(first,answer,follow,"荷")
+    assert calls[-1]["answer"]==result
+    await desk.click("#topicClose")
+    await expect(desk.locator("#topic")).not_to_be_visible()
+    for page in (desk,phone):
+        assert await page.evaluate("localStorage.length+sessionStorage.length")==0
+    print("PASS desktop browser selected 1 of 2 to native owner, no inferred sharing, exactly one follow-up",flush=True)
     if args.mixed:
         await registered_offline(gateway,root,cfg,service,public,link,cloud_key,auth,api,
                                  cloud_service,stack,clients,calls,prompts,event,select,turn_on)

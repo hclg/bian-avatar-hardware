@@ -40,7 +40,123 @@ function badge(id,text,css="") {
     el(id).className=css;
 }
 let permit="", changing=false, offered=null, autoNotice="";
+let offeredPair=null, topicEpoch=0, topicBusy=false, topicTimer, sharing=false;
+const topic=el("topic");
+function resetTopic(){
+    topicEpoch++;topicBusy=false;sharing=false;offeredPair=null;
+    clearTimeout(topicTimer);
+    topic.close();
+    el("topicItems").onchange=null;
+    el("topicItems").replaceChildren();
+    el("topicCode").value="";
+    el("displayCode").textContent=el("pairPreview").textContent=el("topicHint").textContent="";
+    el("topicTake").hidden=el("topicSend").hidden=el("topicReceive").hidden=true;
+    el("topicClose").disabled=false;
+}
+function topicBody(op,fields={}){
+    return {op,thread,view:state.view,id:crypto.randomUUID().replaceAll("-",""),...fields};
+}
+function withdraw(){
+    if(sharing&&state&&token)send(topicBody("discard")).catch(()=>{});
+    resetTopic();
+}
+function showPair(row){return "我 · "+row.user+"\n彼岸 · "+row.reply;}
+function expirePreview(){
+    clearTimeout(topicTimer);
+    topicTimer=setTimeout(()=>{
+        withdraw();
+        voiceNote("接续已关闭，过期后须重新生成。");
+    },90000);
+}
+async function exchange(op,fields={}){
+    if(topicBusy||pending||permit||changing||!state?.continuation)return;
+    const stamp=topicEpoch,session=thread;
+    topicBusy=true;
+    el("topicClose").disabled=true;
+    if(["share","peek"].includes(op))sharing=true;
+    const hint=text=>badge("topicHint",text);
+    hint("正在核验…");
+    try{
+        const data=await send(topicBody(op,fields));
+        if(stamp!==topicEpoch||session!==thread)return;
+        if(op==="topics"){
+            el("topicReceive").hidden=false;
+            hint(data.items.length?"请选择一轮，核对完整内容后再生成。":"最近两轮暂无可选内容。仅支持简短中文普通问答。");
+            for(const row of data.items){
+                const option=document.createElement("option");
+                option.textContent=row.user.slice(0,18);
+                option.value=row.ref;
+                el("topicItems").append(option);
+            }
+            if(data.items.length){
+                el("topicItems").onchange=()=>{
+                    const row=data.items.find(r=>r.ref===el("topicItems").value);
+                    el("pairPreview").textContent=showPair(row);
+                };
+                el("topicItems").onchange();
+                el("topicSend").hidden=false;
+            }
+        }else if(op==="share"){
+            el("topicReceive").hidden=el("topicSend").hidden=true;
+            el("displayCode").textContent=data.code;
+            hint("请在本人另一端输入接续码。90 秒内有效，保持此窗口打开。");
+            expirePreview();
+        }else if(op==="peek"){
+            el("topicReceive").hidden=el("topicSend").hidden=true;
+            el("topicTake").hidden=false;
+            offeredPair={...data,code:fields.code};
+            el("pairPreview").textContent=showPair(data.pair);
+            hint("请核对上方内容。确认后替换本页对话，下一题由网关回答。");
+            expirePreview();
+        }else if(op==="take"){
+            if(!/^[a-f0-9]{32}$/.test(data.thread))throw Error();
+            const pair=offeredPair.pair;
+            thread=data.thread;poll++;
+            resetTopic();
+            stopListening();window.speechSynthesis?.cancel();
+            el("messages").replaceChildren();el("text").value="";
+            el("usePc").checked=false;
+            bubble(pair.user);bubble(pair.reply,"本人接续 · 网关旧回答");
+            voiceNote("已接续一轮，可继续提问");
+            refresh();
+        }else resetTopic();
+    }catch(code){
+        if(stamp!==topicEpoch||session!==thread)return;
+        if(code===401){logout(failures[code]);return;}
+        el("topicTake").hidden=el("topicSend").hidden=el("topicReceive").hidden=true;
+        hint(code===409?"接续已过期、撤销或无法核对，请关闭后重新发起。":
+            "结果未确认，未重试。请关闭，接续码最多保留 90 秒。");
+    }finally{
+        if(stamp===topicEpoch){topicBusy=false;el("topicClose").disabled=false;}
+    }
+}
+el("topicOpen").onclick=()=>{
+    if(pending||changing)return;
+    resetTopic();topic.showModal();
+    if(!state?.continuation||permit){
+        badge("topicHint",permit?"请先关闭自动模式。自动会话的历史不可转交。":
+            "请在同一网关分别登录已开通接续的个人软件码。设备码、旧版及共享授权不可用。");
+    }else exchange("topics");
+};
+el("topicShare").onclick=()=>exchange("share",{ref:el("topicItems").value});
+el("topicPeek").onclick=()=>{
+    const code=el("topicCode").value.trim().toLowerCase();
+    el("topicCode").value="";
+    if(!/^[a-f0-9]{16}$/.test(code)){badge("topicHint","请输入 16 位接续码。");return;}
+    exchange("peek",{code});
+};
+el("topicTake").onclick=()=>{
+    if(offeredPair)exchange("take",{code:offeredPair.code,proof:offeredPair.proof});
+};
+el("topicClose").onclick=()=>{
+    if(!sharing){resetTopic();return;}
+    if(!state){withdraw();voiceNote("撤销未确认，90 秒后自动失效");return;}
+    exchange("discard");
+};
+topic.oncancel=e=>{e.preventDefault();if(!topicBusy)el("topicClose").click();};
+
 function switchOff(){
+    withdraw();
     if(permit && token)send({op:"cancel",thread,permit}).catch(()=>{});
     permit="";
     if(state){delete state.route;delete state.auto_mode;}
@@ -84,6 +200,7 @@ el("agree").onclick=async()=>{
         autoNotice="连接已变化，请重新核对";routing(state);return;
     }
     const start=generation;
+    withdraw();
     thread=crypto.randomUUID().replaceAll("-","");
     const session=thread;
     changing=true;poll++;controls();
@@ -108,6 +225,7 @@ el("agree").onclick=async()=>{
 el("routeHome").onclick=()=>openPage("home");
 
 function controls() {
+    el("topicOpen").disabled=changing||pending;
     for(const op of ["volume","battery","speak","silence","stop","chat"]){
         const button=el(op==="chat"?"ask":op);
         const reason=state?.actions?.[op]??"网关未连接或版本不兼容";
@@ -121,6 +239,7 @@ function controls() {
 function render(s) {
     if (!s || s.windows!==state?.windows) el("usePc").checked=false;
     if (state && (!s || state.view!==s.view)) badge("receipt","设备会话已变化，先前的读数已失效。");
+    if(topic.open&&(!s||s.view!==state?.view||!s.continuation&&state?.continuation))withdraw();
     state=s;
     const u=s?.usage;
     el("cost").textContent=u?`${u.turns} 轮 · ${u.calls} 次调用 · 已知费用 ${u.known}（含 ${u.estimated} 次估算），未定价 ${u.unpriced} 次。`:"当前统计不可用。";

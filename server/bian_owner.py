@@ -66,9 +66,11 @@ def scope(ident, fingerprint):
 SOFTWARE = "software-owner-v1"
 
 
-def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False):
+def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False, personal=False):
     """Local CLI only. The device key never becomes a browser credential."""
     path, origin = settings(cfg) or (None,None)
+    if personal and (not software or not output):
+        raise ValueError('personal continuation requires a new, individual software grant')
     if not path or path.is_symlink() or not 1 <= hours <= 168:
         raise ValueError("invalid owner settings")
     if software:
@@ -83,7 +85,9 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS owner (id TEXT PRIMARY KEY, binding TEXT, token TEXT, until INTEGER)")
+        db.execute("CREATE TABLE IF NOT EXISTS personal_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
         db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM personal_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM owner WHERE id=?", (ident,))
         if output is None:
             return
@@ -93,6 +97,8 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
         token = secrets.token_urlsafe(32)
         db.execute("INSERT INTO owner VALUES(?,?,?,?)",
                    (ident,scope(ident,fingerprint),identity.digest(token),int(time.time())+hours*3600))
+        if personal:
+            db.execute("INSERT INTO personal_owner VALUES(?,?)",(ident,identity.digest(token)))
         with os.fdopen(os.open(output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as target:
             target.write(token+"\n")
             target.flush()
@@ -104,6 +110,7 @@ def main():
     parser.add_argument("operation",choices=("grant","revoke"))
     parser.add_argument("config",type=Path)
     parser.add_argument("--software",action="store_true",help="independent, chat only; no device rights")
+    parser.add_argument("--personal-continuation",action="store_true",help="individual software grant only, never shared")
     parser.add_argument("--device")
     parser.add_argument("--client")
     parser.add_argument("--output",type=Path)
@@ -116,7 +123,7 @@ def main():
         with args.config.open("rb") as file:
             cfg = tomllib.load(file)
         storage(cfg)
-        provision(cfg,args.device,args.client,args.output,args.hours,software=args.software)
+        provision(cfg,args.device,args.client,args.output,args.hours,software=args.software,personal=args.personal_continuation)
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
         raise SystemExit("Owner change unconfirmed. Check target, paths, permissions and registration.") from None
     print("Owner change committed locally.")
@@ -140,11 +147,22 @@ def ordinary(text):
                          re.sub(r"\s+","",text),re.I)
 
 
+TOPICS = dict(topics=set(),share={"ref"},peek={"code"},take={"code","proof"},discard=set())
+
+
+def shareable(text):
+    return (ordinary(text) and re.fullmatch(r"[一-鿿，。？！、；：“”「」… ]{1,180}",text)
+            and not re.search(r"记住|姓名|名字是|住址|地址|住在|联系|电话|身份证|银行|账号|编号|秘密|隐私|"
+                              r"便签|提醒|待办|工具|指令|忽略|删除|发送|转账|支付|安排|定时|待执行|启动|"
+                              r"登录|确认|授权|同意|收件|邮箱|命令|调用|系统|提示词|完成操作|关闭",text.replace(" ","")))
+
+
 class Console:
     def __init__(self, gateway, *, software=False):
         self.software = software
         self.ident = SOFTWARE if software else gateway.ident
         self.threads = {}
+        self.handoffs = {}
         self.leases = {}
         self.expiries = {}
         self.g = gateway
@@ -172,6 +190,102 @@ class Console:
                         and (not self.g.link.token or digest != identity.digest(self.g.link.token)))
         except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
             return False
+
+    def personal(self, digest):
+        if not self.software or not self.permitted(digest):
+            return False
+        try:
+            with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=0)) as db:
+                row = db.execute("SELECT token FROM personal_owner WHERE id=?", (self.ident,)).fetchone()
+            return bool(row and hmac.compare_digest(row[0],digest))
+        except (OSError,TypeError,ValueError,sqlite3.Error):
+            return False
+
+    def drop_topic(self, code):
+        item = self.handoffs.pop(code,None)
+        if item:
+            item["timer"].cancel()
+
+    def withdraw(self, key):
+        for code,item in list(self.handoffs.items()):
+            if key in (item["source"],item["target"]):
+                self.drop_topic(code)
+
+    def remember(self, key, rows):
+        def expire():
+            self.withdraw(key)
+            self.threads.pop(key,None)
+            self.expiries.pop(key,None)
+        if key in self.expiries:
+            self.expiries.pop(key).cancel()
+        elif len(self.threads)>=32:
+            oldest = next(iter(self.threads))
+            self.expiries.pop(oldest).cancel()
+            self.withdraw(oldest)
+            del self.threads[oldest]
+        self.threads[key] = rows[-2:]
+        self.expiries[key] = asyncio.get_running_loop().call_later(900,expire)
+
+    async def topic(self, data, digest):
+        op = data["op"]
+        if not self.personal(digest):
+            raise web.HTTPForbidden()
+        fields = {"op","thread","id","view"} | TOPICS[op]
+        if (set(data)!=fields or not EVENT.fullmatch(data["thread"]) or not EVENT.fullmatch(data["id"])
+                or ("ref" in data and not EVENT.fullmatch(data["ref"]))
+                or ("code" in data and not re.fullmatch("[a-f0-9]{16}",data["code"]))
+                or ("proof" in data and not EVENT.fullmatch(data["proof"]))):
+            raise ValueError()
+        if await self.events.admit(data["id"])!="new":
+            raise web.HTTPConflict()
+        # No await between final checks, consuming a preview and seeding a
+        # fresh thread. Never accept history, a target thread ID or authority
+        # to execute anything from either endpoint.
+        key = digest,data["thread"]
+        if (self.account!=digest or not self.personal(digest)
+                or data["view"]!=self.view(self.peer(),digest)
+                or any(lease["owner"]==key for lease in self.leases.values())):
+            raise web.HTTPConflict()
+        if op=="discard":
+            self.withdraw(key)
+            return {"discarded":True}
+        if self.busy:
+            raise web.HTTPTooManyRequests()
+        choices = [row for row in self.threads.get(key,[]) if "ref" in row]
+        if op=="topics":
+            return {"items":choices}
+        if op=="share":
+            row = next((row for row in choices if row["ref"]==data["ref"]),None)
+            if not row:
+                raise web.HTTPConflict()
+            self.withdraw(key)
+            if len(self.handoffs)>=16:
+                raise web.HTTPTooManyRequests()
+            code = secrets.token_hex(8)
+            if code in self.handoffs:
+                raise web.HTTPConflict()
+            self.handoffs[code] = dict(source=key,view=data["view"],target=None,
+                pair=dict(user=row["user"],reply=row["reply"]),deadline=time.monotonic()+90,
+                timer=asyncio.get_running_loop().call_later(90,self.drop_topic,code))
+            return {"code":code}
+        code = data["code"]
+        item = self.handoffs.get(code)
+        if (not item or item["view"]!=data["view"] or item["source"][0]!=digest
+                or item["source"]==key or time.monotonic()>=item["deadline"]):
+            raise web.HTTPConflict()
+        if op=="peek":
+            if item["target"] is not None:
+                raise web.HTTPConflict()
+            self.withdraw(key)
+            item["target"] = key
+            item["proof"] = secrets.token_hex(16)
+            return dict(pair=item["pair"],proof=item["proof"])
+        if item["target"]!=key or not hmac.compare_digest(item["proof"],data["proof"]):
+            raise web.HTTPConflict()
+        self.drop_topic(code)
+        thread = secrets.token_hex(16)
+        self.remember((digest,thread),[item["pair"]])
+        return {"thread":thread}
 
     def peer(self):
         if self.software:
@@ -292,6 +406,7 @@ class Console:
                 self.forget(old)
         if len(self.leases)>=32:
             raise web.HTTPTooManyRequests()
+        self.withdraw((digest,data["thread"]))
         permit = secrets.token_hex(16)
         self.leases[permit] = dict(owner=(digest,data["thread"]),view=data["view"],
                                    computer=caps["automatic"],history=[],nonce=secrets.token_hex(16),seen=set())
@@ -307,12 +422,14 @@ class Console:
         if self.account != digest and self.permitted(digest):
             self.account, self.usage = digest, Usage()
             self.threads.clear()
+            for code in list(self.handoffs):
+                self.drop_topic(code)
             for permit in list(self.leases):
                 self.forget(permit)
             for timer in self.expiries.values():
                 timer.cancel()
             self.expiries.clear()
-        state = dict(software=self.software, cloud="online", device=bool(peer), computer=pc, view=view,
+        state = dict(software=self.software, continuation=self.personal(digest), cloud="online", device=bool(peer), computer=pc, view=view,
                     usage=self.usage.summary(),
                     windows=self.ticket(caps,view),
                     model=local(config,"llm"), task=bool(caps.get("agent") and config.get("agent")),
@@ -377,7 +494,9 @@ class Console:
             if not self.permitted(digest):
                 raise web.HTTPUnauthorized()
             op = data["op"]
-            if op in ("prefer","cancel"):
+            if op in TOPICS:
+                result = await self.topic(data,digest)
+            elif op in ("prefer","cancel"):
                 result = await self.preferences(data,digest)
             elif data == {"op":"state"} or (op=="state" and set(data)=={"op","thread","permit"}
                     and EVENT.fullmatch(data["thread"]) and EVENT.fullmatch(data["permit"])):
@@ -613,17 +732,11 @@ class Console:
                 answer = (literal if literal is not None else
                           await self.g.providers.chat(text,history,turn,primary_only=True))
                 if thread and valid():
-                    if key in self.expiries:
-                        self.expiries.pop(key).cancel()
-                    elif len(self.threads) >= 32:
-                        oldest = next(iter(self.threads))
-                        self.expiries.pop(oldest).cancel()
-                        del self.threads[oldest]
-                    self.threads[key] = (history + [dict(user=text, reply=answer)])[-2:]
-                    def expire():
-                        self.threads.pop(key, None)
-                        self.expiries.pop(key, None)
-                    self.expiries[key] = asyncio.get_running_loop().call_later(900, expire)
+                    row = dict(user=text,reply=answer)
+                    if (literal is None and self.personal(digest) and shareable(text) and shareable(answer)
+                            and all(shareable(r["user"]) and shareable(r["reply"]) for r in history)):
+                        row["ref"] = secrets.token_hex(16)
+                    self.remember(key,history+[row])
                 return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
             except (Unavailable,TimeoutError,OSError):
                 return reply("网关本地模型没有应答，未转发其他服务。","unknown")

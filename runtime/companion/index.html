@@ -49,7 +49,7 @@
           <button type="button" id="listen" aria-label="本机听写">听写</button>
           <button id="ask" class="primary" aria-label="发送">↑</button>
         </form>
-        <div class="tools"><button id="read">朗读回复</button><button id="mute">停止朗读</button><span id="voiceNote" role="status">只聊天，不执行操作</span></div>
+        <div class="tools"><button id="topicOpen">跨端续聊</button><button id="read">朗读回复</button><button id="mute">停止朗读</button><span id="voiceNote" role="status">只聊天，不执行操作</span></div>
       </div>
     </section>
     <section id="device" class="page sheet" hidden>
@@ -112,6 +112,23 @@
     </section>
   </div>
 </main>
+<dialog id="topic" aria-labelledby="topicTitle">
+  <h2 id="topicTitle">让彼岸接着聊</h2>
+  <p>两端分别登录同一份个人软件授权。只接一轮普通问答，不带权限、记忆或任务。请排除隐私。</p>
+  <div id="pairPreview"></div>
+  <p id="topicHint" role="status"></p>
+  <div id="topicSend" hidden>
+    <select id="topicItems" aria-label="选择一轮问答"></select>
+    <button id="topicShare">生成接续码</button>
+  </div>
+  <b id="displayCode"></b>
+  <div id="topicReceive" hidden>
+    <input id="topicCode" aria-label="接续码" placeholder="另一端的 16 位接续码" maxlength="16" autocomplete="off" spellcheck="false">
+    <button id="topicPeek">预览接收</button>
+  </div>
+  <button id="topicTake" class="primary" hidden>确认并新开对话</button>
+  <button id="topicClose">关闭并撤销未接收的码</button>
+</dialog>
 <dialog id="consent">
   <h2>本次会话优先用电脑</h2>
   <p>请与 Windows 设置中的电脑标识核对 <b id="pcMark"></b>。仅在确认是自己的电脑时开启。</p>

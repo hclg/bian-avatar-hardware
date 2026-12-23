@@ -52,10 +52,65 @@ internal sealed class OwnerClient : IDisposable
             ??throw new FormatException();
     }
 
+    string? topicView, topicCode, previewProof;
+    public bool HasTopic=>topicView!=null;
+
+    async Task<JsonObject> Exchange(JsonObject state,string op,JsonObject? body=null)
+    {
+        if(Automatic||state["continuation"]?.GetValue<bool>()!=true||
+            state["view"]?.ToString() is not {Length:64} view)
+            throw new InvalidOperationException();
+        var scope=thread;
+        body??=new JsonObject();
+        body["op"]=op;body["view"]=view;body["thread"]=scope;body["id"]=Guid.NewGuid().ToString("N");
+        if(op is "share" or "peek")topicView=view;
+        var result=await Call(body,5);
+        if(thread!=scope||Automatic)throw new InvalidOperationException();
+        return result;
+    }
+
+    public async Task<JsonArray> Topics(JsonObject state)=>
+        (await Exchange(state,"topics"))["items"]!.AsArray();
+
+    public async Task<string> Share(JsonObject state,JsonNode selection)
+    {
+        var response=await Exchange(state,"share",new JsonObject{["ref"]=selection["ref"]!.ToString()});
+        return response["code"]!.ToString();
+    }
+
+    public async Task<JsonObject> Preview(JsonObject state,string input)
+    {
+        var code=input.Trim().ToLowerInvariant();
+        if(!Regex.IsMatch(code,@"\A[0-9a-f]{16}\z"))throw new ArgumentException();
+        var response=await Exchange(state,"peek",new JsonObject{["code"]=code});
+        previewProof=response["proof"]!.ToString();topicCode=code;
+        return response["pair"]!.AsObject();
+    }
+
+    public async Task Accept(JsonObject state)
+    {
+        if(previewProof==null||topicCode==null||topicView!=state["view"]?.ToString())
+            throw new InvalidOperationException();
+        var body=new JsonObject{["proof"]=previewProof,["code"]=topicCode};
+        previewProof=topicCode=null;
+        var result=await Exchange(state,"take",body);
+        if(result["thread"]?.ToString() is not {Length:32} next)throw new FormatException();
+        thread=next;topicView=null;
+    }
+
+    public async Task Withdraw()
+    {
+        var view=topicView;
+        previewProof=topicCode=topicView=null;
+        if(view!=null)await Call(new JsonObject{["op"]="discard",["view"]=view,["thread"]=thread,
+            ["id"]=Guid.NewGuid().ToString("N")},5);
+    }
+
     public async Task Prefer(JsonObject state)
     {
         if(Automatic||state["offer"]?.ToString() is not {Length:64} offer)
             throw new InvalidOperationException();
+        await Withdraw();
         var scope=thread=Guid.NewGuid().ToString("N");
         var result=await Call(new JsonObject{["op"]="prefer",["id"]=Guid.NewGuid().ToString("N"),
             ["thread"]=scope,["offer"]=offer,["view"]=state["view"]!.ToString()},5);
@@ -66,6 +121,7 @@ internal sealed class OwnerClient : IDisposable
 
     public async Task Cancel()
     {
+        await Withdraw();
         var old=permit;
         var scope=thread;
         thread=Guid.NewGuid().ToString("N");permit=null;

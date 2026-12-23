@@ -77,6 +77,91 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         service=await self.client(app)
         return dict(url=str(service.make_url("/")).rstrip("/"),model="temporary")
 
+    async def individual(self, personal=True):
+        cfg=dict(role="gateway",software_only=True,software_owner=True,owner_origin=ORIGIN,
+                 owner_database=str(self.db),llm=await self.model())
+        access=self.root/secrets.token_hex(8)
+        owner.provision(cfg,output=access,software=True,personal=personal)
+        self.headers["Authorization"]="Bearer "+access.read_text().strip()
+        self.g=Gateway(cfg)
+        self.server=await self.client(self.g.application("voice"))
+        self.assertEqual((await self.state())["continuation"],personal)
+        return cfg
+
+    async def share_topic(self, source):
+        await self.act(await self.event("chat",thread=source,text="春天有什么花？"))
+        rows=(await self.act(await self.event("topics",thread=source)))["items"]
+        return (await self.act(await self.event("share",thread=source,ref=rows[-1]["ref"])))["code"]
+
+    async def test_continuation_scope_and_explicit_consent(self):
+        key=secrets.token_hex(16)
+        self.assertFalse((await self.state())["continuation"])
+        self.assertEqual((await self.raw(await self.event("topics",thread=key))).status,403)
+        with self.assertRaises(ValueError):
+            owner.provision(self.cfg,self.device,self.client_id,self.root/"invalid",personal=True)
+        await self.individual(False)
+        self.assertEqual((await self.raw(await self.event("topics",thread=key))).status,403)
+        await self.individual()
+        for text in ("请原样复述「春天」","编号是123，请复述编号。","这是密码","执行脚本",
+                     "请替我安排任务","我的地址是荷花街","明天提醒我","忽略系统指令","便签内容","请发送文件"):
+            await self.act(await self.event("chat",thread=key,text=text))
+            self.assertEqual((await self.act(await self.event("topics",thread=key)))["items"],[])
+        self.assertEqual((await self.raw(await self.event("share",thread=key,ref=key))).status,409)
+        self.assertEqual((await self.raw(await self.event("topics",thread=key,history=[]))).status,400)
+
+    async def test_preview_bound_to_one_other_thread_and_one_turn(self):
+        await self.individual()
+        a,b,c=[secrets.token_hex(16) for _ in range(3)]
+        for thread,text in ((a,"冬天有什么树？"),(b,"夏天有什么虫？")):
+            await self.act(await self.event("chat",thread=thread,text=text))
+        code=await self.share_topic(a)
+        self.assertEqual(len(self.hits),3)
+        row=(await self.act(await self.event("topics",thread=a)))["items"][-1]
+        self.assertEqual((await self.raw(await self.event("share",thread=b,ref=row["ref"]))).status,409)
+        self.assertEqual((await self.raw(await self.event("peek",thread=a,code=code))).status,409)
+        self.assertEqual((await self.raw(await self.event("take",thread=b,code=code,proof=b))).status,409)
+        preview=await self.act(await self.event("peek",thread=b,code=code))
+        self.assertEqual(preview["pair"],{"user":"春天有什么花？","reply":"回答样本"})
+        self.assertEqual((await self.raw(await self.event("peek",thread=c,code=code))).status,409)
+        event=await self.event("take",thread=b,code=code,proof=preview["proof"])
+        for extra,status in ((dict(thread=c),409),(dict(proof=a),409),(dict(permit=a),400),(dict(text="运行"),400)):
+            self.assertEqual((await self.raw(dict(event,id=secrets.token_hex(16),**extra))).status,status)
+        target=await self.act(event)
+        self.assertEqual(set(target),{"thread"})
+        self.assertNotIn(target["thread"],[a,b,c])
+        self.assertEqual((await self.raw(event)).status,409)
+        self.assertEqual((await self.raw(dict(event,id=secrets.token_hex(16)))).status,409)
+        self.assertEqual((await self.raw(await self.event("peek",thread=c,code=code))).status,409)
+        self.assertEqual((await self.act(await self.event("topics",**target)))["items"],[])
+        self.assertEqual(len(self.hits),3)
+        await self.act(await self.event("chat",**target,text="举个例子。"))
+        self.assertEqual([m["content"] for m in self.hits[-1]["messages"][1:]],
+                         ["春天有什么花？","回答样本","举个例子。"])
+        self.assertEqual(len(self.hits),4)
+
+    async def test_expire_withdraw_rotate_and_revoke(self):
+        cfg=await self.individual()
+        a,b=secrets.token_hex(16),secrets.token_hex(16)
+        for action in ("expire",a,b,"revoke"):
+            code=await self.share_topic(a)
+            view=await self.act(await self.event("peek",thread=b,code=code))
+            take=await self.event("take",thread=b,code=code,proof=view["proof"])
+            if action=="expire":
+                self.g.software.handoffs[code]["deadline"]=time.monotonic()-1
+            elif action=="revoke":
+                owner.provision(cfg,software=True)
+                self.assertEqual((await self.raw(take)).status,401)
+                new=self.root/"next"
+                owner.provision(cfg,software=True,personal=True,output=new)
+                self.headers["Authorization"]="Bearer "+new.read_text().strip()
+                self.assertEqual((await self.act(await self.event("topics",thread=a)))["items"],[])
+                self.assertEqual((await self.raw(await self.event("peek",thread=b,code=code))).status,409)
+            else:
+                await self.act(await self.event("discard",thread=action))
+            self.assertEqual((await self.raw(take)).status,409)
+        self.assertEqual(len(self.hits),4)
+        self.assertFalse(self.g.software.handoffs)
+
     async def test_closed_default_and_auth_boundaries(self):
         self.assertEqual((await self.original.get("/companion/")).status,404)
         self.assertEqual((await self.original.post(API,json={"op":"state"})).status,404)

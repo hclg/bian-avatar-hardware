@@ -66,11 +66,100 @@ internal sealed class OwnerPanel : StackPanel
             buttons.Add(op,button);row.Children.Add(button);
         }
         brake.Foreground=Brushes.Firebrick;
-        Children.Add(brake);Children.Add(result);Children.Add(chat);
+        Children.Add(brake);Children.Add(result);Children.Add(chat);BuildTopics();
         Children.Add(Line("停播不制动。回执不能证明实际静止，紧急时请现场停机。"));
         Children.Add(cost);
         Children.Add(Line("仅当前授权在网关本进程完成的普通请求，按配置单价估算，不含电脑和未知费用。"));
         Render(null);
+    }
+
+    readonly ComboBox choices=new(){MinHeight=32};
+    readonly TextBox incoming=new(){MaxLength=16,Padding=new Thickness(6),ToolTip="另一端的 16 位接续码"};
+    readonly TextBlock preview=Line(), guidance=Line();
+    readonly StackPanel topics=new();
+    readonly Button take=new(){Content="确认并新开对话"}, share=new(){Content="生成接续码"};
+    readonly Button list=new(){Content="查看最近两轮"}, peek=new(){Content="预览接收"};
+    readonly Button withdraw=new(){Content="清除预览并撤销未接收的码"};
+    JsonObject? received;
+    readonly System.Windows.Threading.DispatcherTimer expiry=new(){Interval=TimeSpan.FromSeconds(90)};
+
+    static string Describe(JsonNode row)=>$"我 · {row["user"]}\n彼岸 · {row["reply"]}";
+
+    void BuildTopics()
+    {
+        Children.Add(new Expander{Header="跨端续聊 · 仅限个人软件授权",Content=topics});
+        topics.Children.Add(Line("两端分别登录同一份已开通接续的个人软件码。仅可选一轮网关中文普通问答，勿含隐私。不带记忆、任务或授权。自动模式和设备码不可用。"));
+        foreach(var element in new UIElement[]{list,choices,preview,share,Line("接收另一端的 16 位接续码"),
+                incoming,peek,guidance,take,withdraw})topics.Children.Add(element);
+        choices.DisplayMemberPath="Key";
+        choices.SelectionChanged+=(_,_)=>{
+            if(choices.SelectedItem is KeyValuePair<string,JsonNode> pair)preview.Text=Describe(pair.Value);
+            share.IsEnabled=choices.SelectedIndex>=0;
+        };
+        list.Click+=async (_,_)=>await Exchange("topics");
+        share.Click+=async (_,_)=>await Exchange("share");
+        peek.Click+=async (_,_)=>await Exchange("peek");
+        take.Click+=async (_,_)=>await Exchange("take");
+        withdraw.Click+=async (_,_)=>await Exchange("discard");
+        expiry.Tick+=(_,_)=>{ClearTopics();guidance.Text="预览已关闭，过期后须重新生成。";};
+        ClearTopics();
+    }
+
+    void ClearTopics()
+    {
+        expiry.Stop();received=null;incoming.Clear();choices.Items.Clear();
+        guidance.Text=preview.Text="";
+        take.IsEnabled=share.IsEnabled=false;
+        choices.IsEnabled=list.IsEnabled=peek.IsEnabled=incoming.IsEnabled=true;
+    }
+
+    async Task Exchange(string op)
+    {
+        var active=client;
+        var state=snapshot;
+        if(active==null||state==null||changing||pending||active.Automatic)return;
+        changing=true;poll++;Render(state);
+        try{
+            if(op=="topics"){
+                ClearTopics();
+                foreach(var item in await active.Topics(state)){
+                    if(active!=client)return;
+                    if(item!=null)choices.Items.Add(new KeyValuePair<string,JsonNode>(item["user"]!.ToString(),item));
+                }
+                if(active!=client)return;
+                guidance.Text=choices.Items.Count>0?"请选择一轮并核对预览。":"暂无可选的简短中文问答。";
+            }else if(op=="discard"){
+                await active.Withdraw();
+                if(active==client){ClearTopics();guidance.Text="已撤销未接收的接续码。";}
+            }else if(op=="take"&&received!=null){
+                var pair=received;
+                await active.Accept(state);
+                if(active!=client)return;
+                ClearTopics();once.IsChecked=false;draft.Clear();
+                chat.Text="已接续一轮 · 网关旧回答\n"+Describe(pair);
+            }else{
+                if(op=="share"&&choices.SelectedItem is KeyValuePair<string,JsonNode> selection){
+                    var transfer=await active.Share(state,selection.Value);
+                    if(active!=client)return;
+                    guidance.Text="本人另一端输入  "+transfer+"  · 90 秒内有效";
+                }else if(op=="peek"){
+                    var input=incoming.Text;ClearTopics();
+                    var pair=await active.Preview(state,input);
+                    if(active!=client)return;
+                    received=pair;preview.Text=Describe(pair);take.IsEnabled=true;
+                    guidance.Text="请核对预览。确认后替换当前软件对话，下一题由网关回答。";
+                }else return;
+                choices.IsEnabled=list.IsEnabled=share.IsEnabled=peek.IsEnabled=incoming.IsEnabled=false;
+                expiry.Start();
+            }
+        }catch(UnauthorizedAccessException){if(active==client)Logout("主人码已失效或被撤销");}
+        catch{
+            if(active==client){
+                ClearTopics();guidance.Text="接续未确认，请检查授权或有效期。未重试，接续码最多保留 90 秒。";
+            }
+        }finally{
+            if(active==client){changing=false;Render(state);await Refresh();}
+        }
     }
 
     async Task TogglePreference()
@@ -84,7 +173,7 @@ internal sealed class OwnerPanel : StackPanel
             if(MessageBox.Show(disclosure,"本次会话允许自动切换？",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes
                 ||active!=client||snapshot?["offer"]?.ToString()!=state["offer"]?.ToString())return;
         }
-        changing=true;poll++;once.IsChecked=false;Render(snapshot);
+        ClearTopics();changing=true;poll++;once.IsChecked=false;Render(snapshot);
         try{
             if(active.Automatic)await active.Cancel();else await active.Prefer(state!);
             if(active==client)chat.Text=active.Automatic?"自动模式从新对话开始":"已关闭自动模式，回到逐题选择";
@@ -105,7 +194,7 @@ internal sealed class OwnerPanel : StackPanel
     {
         if(client!=null)_=CloseSession(client);
         changing=false;client=null;poll++;serial++;stopSerial++;pending=false;
-        code.Clear();code.Visibility=Visibility.Visible;login.Content="连接主人服务";
+        ClearTopics();code.Clear();code.Visibility=Visibility.Visible;login.Content="连接主人服务";
         draft.Clear();result.Text=brake.Text=chat.Text="";Render(null);status.Text=reason;
     }
 
@@ -113,6 +202,8 @@ internal sealed class OwnerPanel : StackPanel
     {
         if(next==null || snapshot?["windows"]?.ToString()!=next["windows"]?.ToString())once.IsChecked=false;
         bool auto=client?.Automatic==true;
+        topics.IsEnabled=!auto&&!changing&&!pending&&next?["continuation"]?.GetValue<bool>()==true;
+        if(next==null||auto||next["continuation"]?.GetValue<bool>()!=true)ClearTopics();
         once.IsEnabled=!auto&&!changing&&next?["windows"]!=null;
         automatic.Content=auto?"关闭自动":"本次会话自动切换";
         automatic.IsEnabled=!changing&&(auto||(!pending&&next?["offer"]!=null));
