@@ -26,7 +26,7 @@ import bian_status
 from bian_limits import Deliveries
 from bian_meter import Usage
 from bian_link import record, secret
-from bian_providers import ChatDeadline, Unavailable, UnverifiedAction
+from bian_providers import ChatDeadline, IncompleteAnswer, Unavailable, UnverifiedAction
 
 ROOT = Path(__file__).resolve().parent.parent / "runtime" / "companion"
 HEADERS = {
@@ -756,8 +756,12 @@ class Console:
             if literal is None and not local(self.g.cfg,"llm"):
                 return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
             try:
-                answer = (literal if literal is not None else
-                          await self.g.providers.chat(text,history,turn,primary_only=True))
+                if literal is not None:
+                    answer = literal
+                elif self.software and self.g.cfg["llm"].get("text_profile")=="companion":
+                    answer = await self.g.providers.chat(text,history,turn,primary_only=True,companion=True)
+                else:
+                    answer = await self.g.providers.chat(text,history,turn,primary_only=True)
                 if thread and valid():
                     row = dict(user=text,reply=answer)
                     if (literal is None and self.personal(digest) and shareable(text) and shareable(answer)
@@ -767,6 +771,8 @@ class Console:
                 return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
             except ChatDeadline:
                 return reply("网关等待本地模型超时。本轮未加入上下文，未重试。可缩短问题后手动发送。","unknown","gateway_model")
+            except IncompleteAnswer:
+                return reply("未收到完整的文字回答。本轮未加入上下文，未重试。可拆成更短的问题再发。","unknown","gateway_model")
             except UnverifiedAction:
                 return reply("模型只能回答文字。没有工具回执，未执行或安排操作。","denied","gateway_model")
             except (Unavailable,TimeoutError,OSError):

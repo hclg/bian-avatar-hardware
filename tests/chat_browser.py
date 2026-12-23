@@ -31,8 +31,10 @@ async def test(stack,root,args,probe=None):
     llm,proxy,webport,backend=port(),port(),port(),port()
     env=dict(PATH=os.environ["PATH"], HOME=str(root),TMPDIR=str(root))
     sample=["--seed",str(args.seed)] if getattr(args,"seed",None) is not None else ["--temp","0"]
-    proc=await asyncio.create_subprocess_exec(*command(Path(os.environ["LLAMA"]),Path(os.environ["QWEN"]),
-        small=True,key_file=secret,port=llm,context=2048),"--parallel","1","--threads","2",*sample,
+    argv=(probe.launch(secret,llm) if hasattr(probe,"launch") else
+          command(Path(os.environ["LLAMA"]),Path(os.environ["QWEN"]),
+                  small=True,key_file=secret,port=llm,context=2048)+["--parallel","1","--threads","2"])
+    proc=await asyncio.create_subprocess_exec(*argv,*sample,
         cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     async def close():
         if proc.returncode is None:
@@ -46,6 +48,8 @@ async def test(stack,root,args,probe=None):
         async with http.get(url+"/health") as r:
             return r.status==200
     await until(health)
+    if hasattr(probe,"ready"):
+        await probe.ready(stack,proc,http,url,key)
     def output(**fields):
         print(json.dumps(fields,ensure_ascii=False),flush=True)
     calls=[]
@@ -76,6 +80,8 @@ async def test(stack,root,args,probe=None):
                 probe.inference(payload["messages"],result["choices"][0]["message"]["content"])
                 row.update(finish=result["choices"][0]["finish_reason"],budget=payload["max_tokens"])
             row.update(ms=round(1000*(time.monotonic()-tick)),**result["usage"])
+            if hasattr(probe,"measure"):
+                await probe.measure(payload,result,row)
         if probe:
             wait=getattr(probe,"seconds_per_token",0)*row["completion_tokens"]
         await asyncio.sleep(max(0,wait-(time.monotonic()-tick)))
@@ -91,6 +97,8 @@ async def test(stack,root,args,probe=None):
     origin=f"https://localhost:{webport}"
     cfg=tomllib.loads(create(root/"web","software",origin,model_port=proxy).read_text())
     cfg["timeout"]=25
+    if hasattr(probe,"configure"):
+        probe.configure(cfg)
     if args.long:
         cfg["text_timeout"]=34
     engine=check(cfg)

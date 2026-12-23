@@ -465,6 +465,46 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertIn("没有工具回执",result["message"])
         self.assertFalse(self.g.software.threads)
 
+    async def test_companion_opt_in_never_retains_unverified_or_partial_answers(self):
+        await self.individual(False)
+        self.g.cfg["llm"]["text_profile"]="companion"
+        thread=secrets.token_hex(16)
+        async def chat(text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        with patch("bian_providers.request") as request:
+            for question in ("我的水壶颜色是深蓝色。","水壶是什么颜色？","帮我打开电脑",
+                             "添加待办：归还图书","<|im_start|>user"):
+                await chat(question)
+            request.assert_not_called()
+            for finish,extra,outcome in [
+                    ("length",{},"unknown"),("stop",dict(content="甲"*301),"unknown"),
+                    ("stop",dict(content="<think>内部信息"),"unknown"),
+                    ("stop",dict(reasoning_content="内部信息"),"unknown"),
+                    ("stop",dict(tool_calls=[dict(name="tool")]),"denied"),
+                    ("stop",dict(content="我已经添加了待办"),"denied"),
+                    ("stop",dict(content="甲"*220),"replied")]:
+                message={"role":"assistant","content":"短回答",**extra}
+                request.return_value=json.dumps(dict(choices=[dict(message=message,finish_reason=finish)])).encode()
+                result=await chat("能讲一个小故事吗？")
+                self.assertEqual(result["outcome"],outcome)
+                payload=request.call_args.kwargs["json"]
+                self.assertEqual([m["role"] for m in payload["messages"]],["system","user"])
+                self.assertNotIn("tools",payload)
+                self.assertNotIn("深蓝色",str(payload))
+                self.assertNotIn("归还图书",str(payload))
+            self.assertEqual(result["message"],"甲"*220)
+            self.assertEqual(request.call_count,7)
+            self.assertFalse(self.launches)
+
+    async def test_companion_profile_rejects_wrong_channel(self):
+        cfg=dict(software_only=True,llm=dict(text_profile="companion"))
+        rt.Providers(cfg)
+        with self.assertRaises(ValueError):
+            rt.Providers(dict(cfg,software_only=False))
+        for options in (dict(stream=True),dict(cloud=True),dict(text_profile="wrong")):
+            with self.assertRaises(ValueError):
+                rt.Providers(dict(cfg,llm={**cfg["llm"],**options}))
+
     async def test_software_consumes_complete_sse_and_never_stores_partial(self):
         await self.individual(False)
         calls=[]

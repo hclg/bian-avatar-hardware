@@ -25,6 +25,10 @@ class ChatDeadline(Unavailable):
     """A local, text-only inference exceeded its budget. Never retry it."""
 
 
+class IncompleteAnswer(Unavailable):
+    """The local text endpoint did not return a complete displayable answer."""
+
+
 class UnverifiedAction(Unavailable):
     """A text model tried to report an effect without a tool receipt."""
 
@@ -33,6 +37,20 @@ def text_answer(answer, text_only):
     if text_only and bian_dialogue.claims_action(answer):
         raise UnverifiedAction()
     return answer
+
+
+def companion_answer(choice):
+    """This is a plain text channel. No thinking trace, tool call or silent cut."""
+    msg = choice["message"]
+    if msg.get("tool_calls") or msg.get("function_call"):
+        raise UnverifiedAction()
+    answer = msg.get("content")
+    if (msg.get("role")!="assistant" or choice.get("finish_reason")!="stop"
+            or msg.get("reasoning_content") or not isinstance(answer,str)
+            or not 0<len(answer.strip())<=300
+            or re.search(r"</?think>|<\|(?:im_start|im_end|endoftext)\|>",answer)):
+        raise IncompleteAnswer()
+    return text_answer(answer.strip(),True)
 
 
 async def run(argv, data):
@@ -129,6 +147,10 @@ async def request(cfg, path, on_event=None, *, attempt=None, **kwargs):
 class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
+        llm = cfg.get("llm",{})
+        if "text_profile" in llm and (llm["text_profile"]!="companion" or llm.get("cloud")
+                or llm.get("stream") or cfg.get("software_only") is not True):
+            raise ValueError("companion requires a local non-streaming software gateway")
         self.budget = DailyLimit(cfg)
         asr = cfg.get("asr", {})
         self.guard = None
@@ -277,8 +299,15 @@ class Providers:
         finally:
             turn.record(k, "estimated" if cloud else "local", characters=n)
 
-    async def chat(self, text, history, turn, sentence=None, *, primary_only=False):
-        messages = [dict(role="system", content="中文简短回答。只有对话权限，不能声称已执行任何操作。")]
+    async def chat(self, text, history, turn, sentence=None, *, primary_only=False, companion=False):
+        instruction="中文简短回答。只有对话权限，不能声称已执行任何操作。"
+        if companion:
+            llm=self.cfg.get("llm",{})
+            if (not primary_only or sentence is not None or llm.get("text_profile")!="companion"
+                    or llm.get("cloud") or llm.get("stream") or self.cfg.get("software_only") is not True):
+                raise Unavailable()
+            instruction="你只能用文字交流。请结合上下文，用自然、具体的中文简短回应，尊重用户最新的要求。"
+        messages = [dict(role="system", content=instruction)]
         for old in history[-2:]:
             messages.extend(
                 [
@@ -287,6 +316,8 @@ class Providers:
                 ]
             )
         messages.append(dict(role="user", content=bian_dialogue.prompt(text,history) if primary_only else text))
+        if companion and any(re.search(r"<\|(?:im_start|im_end|endoftext)\|>",m["content"]) for m in messages):
+            raise Unavailable()
         attempted = None
         for name in (("llm",) if primary_only else ("llm", "fallback")):
             cfg = self.cfg.get(name)
@@ -360,6 +391,8 @@ class Providers:
                         ), object_pairs_hook=unique
                     )
                 turn.tokens(key, data.get("usage"))
+                if companion:
+                    return companion_answer(data["choices"][0])
                 answer = data["choices"][0]["message"]["content"]
                 if isinstance(answer, str) and answer.strip():
                     return text_answer(answer.strip()[:180], text_only)
@@ -374,7 +407,7 @@ class Providers:
                 OSError,
                 AttributeError,
             ) as exc:
-                if isinstance(exc, UnverifiedAction):
+                if isinstance(exc, (UnverifiedAction,IncompleteAnswer)):
                     raise
                 if text_only and isinstance(exc, TimeoutError):
                     raise ChatDeadline() from None
