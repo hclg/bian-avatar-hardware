@@ -6,6 +6,7 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../bian-app/native/OwnerClient.cs" Link="OwnerClient.cs" />
     <Compile Include="../../bian-app/native/DesktopClient.cs" Link="DesktopClient.cs" />
   </ItemGroup>
 </Project>

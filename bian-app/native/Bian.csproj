@@ -16,4 +16,8 @@
     <DebugType>none</DebugType>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="../../runtime/companion/star.png" Link="Art/star.png" />
+    <Resource Include="../../runtime/companion/pair.png" Link="Art/pair.png" />
+  </ItemGroup>
 </Project>

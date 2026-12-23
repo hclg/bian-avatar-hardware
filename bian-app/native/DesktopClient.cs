@@ -184,10 +184,10 @@ public static class DesktopClient
         if(needResult||output.Length==0)throw new IOException();
         return output.ToString();
     }
-    public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct,Action? markPrivate=null)
+    public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct,Action? markPrivate=null,bool localOnly=false)
     {
         if(hub){
-            using var req=Request(HttpMethod.Post,"stream");
+            using var req=Request(HttpMethod.Post,localOnly?"local":"stream");
             req.Content=Body(new{message=text,event_id=Guid.NewGuid().ToString("N")});
             using var response=await ChatClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
             if(response.StatusCode==HttpStatusCode.Conflict){

@@ -358,6 +358,9 @@ def _build(args, out):
                 "MainWindow.xaml",
                 "MainWindow.xaml.cs",
                 "DesktopClient.cs",
+                "OwnerClient.cs",
+                "OwnerPanel.cs",
+                "CompanionWindow.cs",
                 "Bian.csproj",
                 "Orbit.cs",
             )

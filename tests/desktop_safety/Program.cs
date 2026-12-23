@@ -27,6 +27,12 @@ if (args.Length == 2 && args[1] is "pair-state" or "rediscover" or "confirm") {
     Console.WriteLine(DesktopClient.PairingStatus(state));
     return;
 }
+if (args.Length == 2 && args[1] == "companion") {
+    await OwnerChecks.Run();
+    Console.WriteLine(await DesktopClient.Chat("描述星空", true, "", "talk",
+        Array.Empty<Turn>(), _ => {}, CancellationToken.None, localOnly:true));
+    return;
+}
 if (args.Length == 2 && args[1] == "meter") {
     foreach (var question in new[] {"算一下二加三", "再算一次", "你好"}) {
         Console.WriteLine(await DesktopClient.Chat(question, true, "", "talk",
