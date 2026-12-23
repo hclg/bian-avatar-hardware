@@ -75,7 +75,7 @@ class Hub:
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
-        self.software_chat = config.get("software_chat") is True
+        self.software_allowed = config.get("software_chat") is True
         self.software_epoch = secrets.token_hex(16)
         self.owner_chat = config.get("owner_chat") is True
         self.owner_events = Deliveries(config["database"], "browser:" + config.get("profile", ""))
@@ -89,6 +89,10 @@ class Hub:
         self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
+
+    @property
+    def software_chat(self):
+        return self.software_allowed and self.session.prefs.get("software_paused",False) is False
 
     @property
     def compatible(self):
@@ -130,6 +134,7 @@ class Hub:
             message += "（已保存的绑定当前未生效）"
         pairing = dict(stored=stored, online=online, authorized=authorized, status=status, message=message)
         return dict(snapshot, candidate=candidate, pairing=pairing, local=True,
+                    software_allowed=self.software_allowed, software_chat=self.software_chat,
                     local_only=True, agent_enabled=bool(self.agent), usage=self.meter.usage.summary(),
                     local_model=bian_owner.local(self.provider.cfg, 'llm'),
                     reminder=bool(self.agent and self.agent.due()))
@@ -529,6 +534,8 @@ class Hub:
                     result = await self.update_pairing(data)
                 else:
                     result = self.session.update(data)
+                if data.get("op")=="software_paused":
+                    self.software_epoch = secrets.token_hex(16)
                 if data.get("op") in ("pair", "clear"):
                     if self.agent:
                         self.agent.expire(all_pending=True)

@@ -199,14 +199,28 @@ async def check(args,root,stack):
     process,online=await restart()
     def event(s,text):
         return dict(op="chat",id=secrets.token_hex(16),view=s["view"],text=text)
+    async def pause(flag):
+        async with http.post(pc_url+"/api/v4/update",headers={"Authorization":"Bearer "+pc_env["BIAN_DESKTOP_TOKEN"]},
+                             json=dict(op="software_paused",value=flag)) as result:
+            assert (await result.json())["ok"]
+    await pause(True)
+    assert (await api())["computer"]=="restricted"
+    await pause(False)
+    stale=dict(event(online,"晴天是什么颜色？"),windows=online["windows"])
+    assert (await api(stale))["outcome"]=="denied"
+    online=await api()
     request=event(online,"一加一等于几？")
     request["windows"]=online["windows"]
-    assert (await api(request))["via"]=="windows_model"
+    answer=await api(request)
+    assert (answer["via"],answer["outcome"])==("windows_model","replied")
+    print(json.dumps({"pc_answer":answer["message"]},ensure_ascii=False),flush=True)
     await api(request,409)
     process.kill()
     await process.wait()
     offline=await until(lambda:connected(False))
-    assert (await api(event(offline,"春天有哪些花？")))["via"]=="gateway_model"
+    answer=await api(event(offline,"春天有哪些花？"))
+    assert (answer["via"],answer["outcome"])==("gateway_model","replied")
+    print(json.dumps({"gateway_answer":answer["message"]},ensure_ascii=False),flush=True)
     process,recovered=await restart()
     assert recovered["windows"]!=online["windows"]
     await api(request,409)

@@ -1,8 +1,10 @@
 # 彼岸云端伴侣与 Windows 协同
 
-电脑关机时，主人可以用手机或电脑浏览器访问自有云的 `/companion/`。文字问候、时间、帮助由网关处理。要查设备或发送播报、停播、只停请求，机器人还须有当前有效的认证 WebSocket 连接。**云端无法唤醒离线设备**。正式板按键开启短会话，收音窗口最多 30 秒，半双工播报期间没有语音上行。页面不会开麦、延长会话、修改主备地址或开启电机。
+**先用软件可直接看[无设备初始化](SOFTWARE.md)和[双端清单](PARITY.md)。以下设备权限和单题约束适用于设备主人码。**
 
-**已有站点先读[保留现有手控的后端预检](PREVIEW.md)。** 本文的网页和 Caddyfile.owner 只用于独立新入口的隔离演练，尚未批准公开设计。不可将独立配置整站替换到现有 `/app/` 的域名。不接管既有发现、WS、手控、Windows 或代理。后端预检包排除网页、公开路由和常驻服务。
+电脑关机时，主人可以用手机或电脑浏览器访问自有云的 `/companion/`。文字问候、时间、帮助由网关处理。要查设备或发送播报、停播、只停请求，机器人还须有当前有效的认证 WebSocket 连接。**云端无法唤醒离线设备**。正式板按键开启短会话，收音窗口最多 30 秒，半双工播报期间没有语音上行。页面可按用户操作调用浏览器本地听写，不会打开车端麦克风、延长会话、修改主备地址或开启电机。
+
+**已有站点先读[保留现有手控的后端预检](PREVIEW.md)。** 本文的网页和 Caddyfile.owner 只用于独立新入口的隔离演练，尚未获准公开部署。不可将独立配置整站替换到现有 `/app/` 的域名。不接管既有发现、WS、手控、Windows 或代理。后端预检包排除网页、公开路由和常驻服务。
 
 ## 版本与权限
 
@@ -36,7 +38,7 @@ umask 077
   --output data/owner-once.txt
 ```
 
-3. 网关沿用 `server/bian_runtime.py data/gateway.toml`。仅在已获准的代理上显式选择 `runtime/ops/Caddyfile.owner` 和 `--adapter caddyfile`，设置 BIAN_DOMAIN、BIAN_CERT、BIAN_CERT_KEY 及匹配的 BIAN_VOICE_PORT、BIAN_OTA_PORT。严格保留 Host、Origin、Authorization 和 WebSocket 子协议。仅增加 `/companion/`、`/companion/app.css`、`/companion/app.js`、`/companion/api`，不转发前缀通配、8010、健康状态、数据库或管理接口。禁用缓存、跨源访问和请求内容日志。回环 `/ready` 在启用网页时允许 Hub 离线，仍检查原有必需资源。就绪不代表已授权、设备在线或模型有应答。
+3. 网关沿用 `server/bian_runtime.py data/gateway.toml`。仅在已获准的代理上显式选择 `runtime/ops/Caddyfile.owner` 和 `--adapter caddyfile`，设置 BIAN_DOMAIN、BIAN_CERT、BIAN_CERT_KEY 及匹配的 BIAN_VOICE_PORT、BIAN_OTA_PORT。严格保留 Host、Origin、Authorization 和 WebSocket 子协议。仅增加 `/companion/`、`/companion/app.css`、`/companion/app.js`、`/companion/star.png`、`/companion/pair.png`、`/companion/api`，不转发前缀通配、8010、健康状态、数据库或管理接口。禁用缓存、跨源访问和请求内容日志。回环 `/ready` 在启用网页时允许 Hub 离线，仍检查原有必需资源。就绪不代表已授权、设备在线或模型有应答。
 4. 在手机或电脑进入同源 HTTPS 的 `/companion/`，输入专用访问码。页面每 4 秒在前台查询连接，也可手动刷新。机器人和桥的 WS 心跳分别为 20 和 15 秒，网络黑洞须等协议超时才能判定失联。电脑未连接时程序、文件、私人记忆和审批不可用，页面不会排队或补做。失联时页面停用操作，超时、迟到或无回执均须人工核实。
 
 ## 能力与费用
@@ -66,7 +68,7 @@ umask 077
   --device "$BIAN_DEVICE_ID" --client "$BIAN_CLIENT_ID"
 ```
 
-撤下四条浏览器路由并恢复默认 Caddyfile，移除 owner_origin、owner_database 和 Hub 的 owner_chat。必要时恢复 #6 同批角色包及其原配置，保留最新注册、撤权、去重及预算记录。核实旧访问码失效、原有发现和 WS 仍受鉴权、电脑仍须配对。不要回灌旧库或重发结果未知的请求。此变更不需要刷机。
+撤下专属浏览器路由并恢复默认 Caddyfile，移除 owner_origin、owner_database 和 Hub 的 owner_chat。必要时恢复 #6 同批角色包及其原配置，保留最新注册、撤权、去重及预算记录。核实旧访问码失效、原有发现和 WS 仍受鉴权、电脑仍须配对。不要回灌旧库或重发结果未知的请求。此变更不需要刷机。
 
 ## 离线复验
 

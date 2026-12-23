@@ -66,7 +66,46 @@ def check(origin, credential, chromium, target, mode):
                     capture("-float")
                     loc("#fold").click()
                     expect(loc("#companion")).to_be_hidden()
+                elif name=="desktop":
+                    loc("#float").click()
+                    expect(loc("#float")).to_contain_text("收起")
+                    active=page.evaluate("!!window.documentPictureInPicture?.window")
+                    if active:
+                        assert page.evaluate("""() => {
+                            const w=documentPictureInPicture.window;
+                            const image=w.document.querySelector('.portrait');
+                            return image.offsetWidth>40&&w.getComputedStyle(image).backgroundImage.includes('pair.png')
+                        }""")
+                        for _ in range(50):
+                            if page.evaluate("documentPictureInPicture.window.document.querySelector('#companion .portrait').offsetHeight>40"):
+                                break
+                            page.wait_for_timeout(50)
+                        else:
+                            raise ValueError("empty document picture-in-picture")
+                        page.evaluate("documentPictureInPicture.window.document.querySelector('#swap').click()")
+                        expect(loc("#miniature")).to_have_attribute("aria-pressed","true")
+                    print("Document PiP active:",active,flush=True)
+                    loc("#float").click()
+                    expect(loc("#companion")).to_be_hidden()
                 loc("#miniature").click()
+                # Synthetic local-only browser speech. Never acquire a microphone.
+                page.evaluate("""() => {
+                    class LocalSpeech {
+                        get processLocally(){return this.local}
+                        set processLocally(value){this.local=value}
+                        static async available(opts){return opts.processLocally?'available':'unavailable'}
+                        start(){
+                            if(!this.local)throw Error();
+                            queueMicrotask(()=>{this.onresult({results:[[{transcript:'听写样本'}]]});this.onend()})
+                        }
+                        abort(){}
+                    }
+                    Object.defineProperty(window,'SpeechRecognition',{value:LocalSpeech});
+                }""")
+                loc("#listen").click()
+                expect(loc("#text")).to_have_value("听写样本")
+                expect(loc("#messages .mine")).to_have_count(0)
+                loc("#text").fill("")
                 tab("memory")
                 loc("#memo").fill("仅本页样本")
                 loc("#jot button").click()

@@ -158,7 +158,7 @@ class Session:
                 self.epoch = uuid.uuid4().hex
             elif op == "mode" and data["value"] in MODES:
                 self._set("mode", data["value"])
-            elif op in ("voice", "autowatch") and isinstance(data["value"], bool):
+            elif op in ("voice", "autowatch", "software_paused") and isinstance(data["value"], bool):
                 self._set(op, data["value"])
             elif op == "alias":
                 name = str(data["value"]).strip()

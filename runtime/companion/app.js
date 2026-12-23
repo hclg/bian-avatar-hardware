@@ -305,17 +305,24 @@ el("float").onclick=async()=>{
         const win=await window.documentPictureInPicture.requestWindow({width:270,height:345});
         if(stamp!==generation){win.close();return;}
         pip=win;
-        win.document.head.append(document.querySelector("link[rel=stylesheet]").cloneNode());
+        // PiP's about:blank document may never load a cloned link. Use the
+        // stylesheet already loaded from this origin, or fall back in-page.
+        const source=document.querySelector("link[rel=stylesheet]").sheet;
+        const sheet=new win.CSSStyleSheet();
+        sheet.replaceSync(Array.from(source.cssRules,rule=>rule.cssText).join("\n"));
+        win.document.adoptedStyleSheets=[sheet];
         win.document.body.className="floating";
         el("windowNote").textContent="陪伴小窗 · 拖动标题栏调整位置";
         win.document.body.append(small);
+        small.hidden=false;
+        if(small.querySelector(".portrait").offsetHeight<40)throw Error();
         win.addEventListener("pagehide",()=>{if(pip===win)fold();},{once:true});
     }catch{
         if(stamp!==generation)return;
         fold();
         el("windowNote").textContent="页内小窗 · 拖动左侧手柄";
     }finally{opening=false;}
-    small.hidden=false;el("float").textContent="收起小窗";
+    small.hidden=false;if(!pip)resize(0);el("float").textContent="收起小窗";
 };
 function position(x,y){
     small.style.left=Math.max(0,Math.min(x,innerWidth-small.offsetWidth))+"px";

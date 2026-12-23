@@ -313,7 +313,7 @@ def _build(args, out):
         "runtime/voice-local.example.toml",
         "runtime/requirements.lock",
         f"runtime/{role}.example.toml",
-        "docs/BIAN_RUNTIME.md", "docs/PARITY.md", "docs/CLOUD.md", "docs/PREVIEW.md",
+        "docs/BIAN_RUNTIME.md", "docs/PARITY.md", "docs/SOFTWARE.md", "docs/CLOUD.md", "docs/PREVIEW.md",
         "docs/OPERATIONS.md",
         "global.json",
     ]

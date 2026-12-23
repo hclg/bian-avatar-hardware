@@ -318,7 +318,9 @@ public partial class MainWindow : Window
             Line("电脑电源、锁屏、鼠标、滚轮、开关程序、命令与文件使用现场电脑或原受信工具，不通过主人服务转交。");
             Heading("彼岸 Rover");Line(robot);
             if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"报告运动中":"未确认静止"));
-            Command("急停并核验底盘",async()=>Toast(await Brake()));
+            if(hub||rover!=null||!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")))
+                Command("请求急停并核验回执",async()=>Toast(await Brake()));
+            else Line("没有直达地址或中枢，急停不可用。紧急时请现场停机。");
             if(hub && ScopedHub && Paired(state)){
                 Heading("新板手控 · 仅仿真");
                 Command("准备单次点动",async()=>Toast(await DesktopClient.Manual("prepare")));
@@ -364,6 +366,19 @@ public partial class MainWindow : Window
             Heading("Windows 原生桌面   ·   4.1");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
             Command("显示悬浮陪伴",ShowCompanion);
+            Heading("软件问答授权");
+            if(state?["software_allowed"]?.GetValue<bool>()==true){
+                var enabled=state["software_chat"]?.GetValue<bool>()==true;
+                Line("只处理网关单次转交的问题，不访问桌面工具或私人记忆。暂停跨重启保留。");
+                Command(enabled?"暂停接收软件问题":"恢复接收软件问题",async()=>{
+                    try{
+                        var result=await Post("update",new{op="software_paused",value=enabled});
+                        if(result["ok"]?.GetValue<bool>()!=true)throw new InvalidOperationException();
+                        await Refresh();Go(5);
+                        Toast(enabled?"已暂停接收软件问题":"已恢复接收软件问题，仍需逐次同意");
+                    }catch{Toast("授权变化未确认，请刷新核实");}
+                });
+            }else Line("接收软件问题需本机模型、出站桥及 software_chat 授权。当前不可用。");
             Heading("用量与费用 · 本机中枢");
             Line(OwnerPanel.Usage(state?["usage"]));
             Line("本进程累计，按配置单价估算，未知未计入。网关用量在云端面板另列。");
