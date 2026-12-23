@@ -32,8 +32,8 @@ class Relay(unittest.IsolatedAsyncioTestCase):
         from pathlib import Path
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        env = patch.dict(os.environ, CREDENTIALS_DIRECTORY=tmp.name)
+        self.root = Path(tmp.name).resolve()
+        env = patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(self.root))
         env.start()
         self.addCleanup(env.stop)
         self.secret = secrets.token_urlsafe(32)

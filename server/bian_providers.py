@@ -1,10 +1,15 @@
 """Explicit local binaries or opt-in OpenAI-compatible providers. No autodiscovery."""
 
 import asyncio
+from contextlib import contextmanager
+import errno
 import json
 import os
 import re
 from pathlib import Path
+import stat
+import struct
+import sys
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -172,19 +177,82 @@ def companion_channel(cfg):
     return cfg.get("software_only") is True
 
 
-def relay_secret():
-    """Read the dedicated systemd LoadCredential file, never an ambient API key."""
-    root = Path(os.getenv("CREDENTIALS_DIRECTORY", ""))
-    path = root / "BIAN_AG_KEY"
+@contextmanager
+def _relay_fd(directory, uid):
+    """Pin each component. Do not follow links, block on FIFOs or reopen by name."""
+    if directory.anchor != "/" or ".." in directory.parts or len(directory.parts) < 2:
+        raise ValueError()
+    flags = os.O_NOFOLLOW | os.O_CLOEXEC
+    search = flags | os.O_DIRECTORY | getattr(os, "O_PATH", os.O_RDONLY)
+    parent = os.open("/", search)
     try:
-        if (not root.is_absolute() or root.is_symlink() or path.is_symlink()
-                or not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 4098):
+        for part in directory.parts[1:]:
+            child = os.open(part, search, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        info = os.fstat(parent)
+        if info.st_uid not in (0, uid) or info.st_mode & 0o022:
             raise ValueError()
-        value = path.read_bytes().removesuffix(b"\n").removesuffix(b"\r")
+        fd = os.open("BIAN_AG_KEY", flags | os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
+
+def _systemd_read_acl(uid):
+    # Linux UAPI posix_acl_xattr v2. Compare the entire canonical ACL, including
+    # undefined IDs, so even extra masked, duplicate or malformed entries fail.
+    undefined = 0xffffffff
+    entries = (
+        (0x01, 4, undefined),  # owner (root)
+        (0x02, 4, uid),        # named service user
+        (0x04, 0, undefined),  # owning group
+        (0x10, 4, undefined),  # group class mask, reflected in st_mode
+        (0x20, 0, undefined),  # other
+    )
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+
+
+def _relay_metadata(fd, uid):
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 16 <= info.st_size <= 4098:
+        raise ValueError()
+    mode = stat.S_IMODE(info.st_mode)
+    private = mode in (0o400, 0o600) and info.st_uid == uid
+    if not private and not (sys.platform == "linux" and mode == 0o440 and 0 < uid < 0xffffffff
+                            and info.st_uid == info.st_gid == 0):
+        raise ValueError()
+    if sys.platform == "linux":
+        try:
+            acl = os.getxattr(fd, "system.posix_acl_access")
+        except OSError as exc:
+            if not private or exc.errno != errno.ENODATA:
+                raise
+        else:
+            if private or acl != _systemd_read_acl(uid):
+                raise ValueError()
+    # Exclude atime, which the read itself may change.
+    return info.st_size, (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+                          info.st_ctime_ns, info.st_mtime_ns)
+
+
+def relay_secret():
+    """Read the dedicated credential only after checking the open file itself."""
+    try:
+        uid = os.geteuid()
+        with _relay_fd(Path(os.getenv("CREDENTIALS_DIRECTORY", "")), uid) as fd:
+            size, version = _relay_metadata(fd, uid)
+            raw = os.read(fd, 4099)
+            if len(raw) != size or _relay_metadata(fd, uid) != (size, version):
+                raise ValueError()
+        value = raw.removesuffix(b"\n").removesuffix(b"\r")
         if not re.fullmatch(rb"[!-~]{16,4096}",value):
             raise ValueError()
         return value.decode("ascii")
-    except (ValueError, OSError):
+    except (ValueError, OSError, TypeError, AttributeError, NotImplementedError):
         raise ValueError("missing or invalid dedicated relay credential") from None
 
 
