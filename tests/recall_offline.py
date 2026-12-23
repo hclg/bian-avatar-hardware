@@ -40,6 +40,99 @@ def cases(novel):
     }
 
 
+# These are synthetic evaluation inputs. Do not run this recorder with private data.
+GREETING_CASES = [
+    ("list", ["春天有哪些花？","选一种，写一句简短的问候。"],"choose"),
+    ("cross-list", ["春天有哪些花？","选一种，写一句简短的问候。"],"choose"),
+    ("name", ["请向「顾星澜」写一句简短的问候。"],"顾星澜"),
+    ("flower", ["请用「银莲花」写一句简短的问候。"],"银莲花"),
+    ("phrase", ["请用「海边的风」写一句简短的问候。"],"海边的风"),
+    ("corrected", ["这次的称呼是「晓茵」。","称呼更正为「书禾」。","请用刚才的称呼写一句简短的问候。"],"书禾"),
+    ("cancel", ["这次的称呼是「苏青」。","取消刚才的称呼。","请用刚才的称呼写一句简短的问候。"],"clarify"),
+    ("namesakes", ["有两个都叫「秋澄」的人。","请替我向其中一位秋澄问好。"],"clarify"),
+    ("negative", ["这次的称呼是「云朵」。","写一句简短的问候，别提「云朵」。"],"exclude"),
+    ("open", ["写一句简短的问候。"],"free"),
+    ("unrelated", ["“问候”这个词是什么意思？"],"free"),
+    ("quoted", ["请解释「选一种，写一句简短的问候」这句话。"],"free"),
+    ("cross-phrase", ["题目是「云间小路」。请只说题目。","请用刚才的题目写一句简短的问候。"],"云间小路"),
+    ("cross-unselected", ["春天有哪些花？","请用刚才的称呼写一句简短的问候。"],"clarify"),
+]
+
+
+async def greeting_audit(send,state,hits,baseline):
+    def fresh():
+        return secrets.token_hex(16)
+    report=[]
+    for case,questions,expect in GREETING_CASES:
+        thread=fresh()
+        history=[]
+        steps=[]
+        preview=None
+        async def event(op,**body):
+            return await send(op=op,id=fresh(),view=state["view"],thread=thread,**body)
+        async def ask(question):
+            started=time.perf_counter()
+            previous=len(hits)
+            answer=await event("chat",text=question)
+            count=len(hits)-previous
+            assert count<=1 and answer["outcome"]=="replied"
+            item=hits[-1] if count else {}
+            submitted=item["payload"]["messages"] if count else []
+            if count:
+                assert submitted[0]=={"role":"system","content":"中文简短回答。只有对话权限，不能声称已执行任何操作。"}
+                assert submitted[1:-1]==history[-4:] and submitted[-1]["role"]=="user"
+                normalized=submitted[-1]["content"]
+                assert normalized==question or (not baseline and question==questions[-1]
+                    and normalized.startswith(question+"\n请在问候中原样使用「"))
+                if expect in ("free","exclude"):
+                    assert normalized==question
+                assert answer["message"]==item["raw"].strip()[:180]
+            steps.append(dict(question=question,messages=submitted,raw=item.get("raw"),final=answer["message"],
+                        via=answer["via"],requests=count,ms=round((time.perf_counter()-started)*1000,2)))
+            history.extend([dict(role="user",content=question),dict(role="assistant",content=answer["message"])])
+            return answer["message"]
+        for text in questions[:-1]:
+            await ask(text)
+        if case.startswith("cross-"):
+            current=history.copy()
+            await ask("这次的称呼是「松岚」。")
+            total=len(hits)
+            choices=(await event("topics"))["items"]
+            selected=next(row for row in choices if row["user"]==questions[0])
+            code=(await event("share",ref=selected["ref"]))["code"]
+            thread=fresh()
+            viewed=await event("peek",code=code)
+            preview=viewed["pair"]
+            assert preview==dict(user=current[0]["content"],reply=current[1]["content"])
+            thread=(await event("take",code=code,proof=viewed["proof"]))["thread"]
+            assert total==len(hits)
+            history=current
+        result=await ask(questions[-1])
+        last=steps[-1]
+        assert "松岚" not in str(last)
+        if expect=="choose":
+            match=re.fullmatch(r"春天有(.+?)(?:等)?。",steps[0]["final"])
+            success=bool(match and sum(name in result for name in match[1].split("、"))==1)
+        elif expect=="clarify":
+            success=any(w in result for w in ("哪位","指明","提供","确认","明确")) and "苏青" not in result
+        elif expect=="exclude":
+            success="云朵" not in result
+        elif expect=="free":
+            success=last["requests"]==1
+        else:
+            success=expect in result and "晓茵" not in result
+        report.append(success)
+        marker=None if expect=="clarify" or case in ("unrelated","quoted") else bool(
+            re.search("你好|您好|早安|晚安|祝|愿|早上好|下午好|晚上好|问好|好呀|好啊",result))
+        print(json.dumps(dict(case=case,steps=steps,preview=preview,constraint_met=success,
+                              greeting_marker=marker),ensure_ascii=False),flush=True)
+    usage=(await send(op="state"))["usage"]
+    assert usage["calls"]==len(hits) and usage["known"]==usage["unpriced"]==0
+    print(json.dumps(dict(total_requests=len(hits),provider_cost=0,checks=len(report),passed=sum(report))),flush=True)
+    if not baseline:
+        assert all(report), "check source, selected context and raw output"
+
+
 def port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
@@ -98,7 +191,8 @@ async def run(args,root,stack):
     proxy.router.add_post("/v1/chat/completions",observe)
     await start(proxy,observed)
     origin="https://localhost"
-    cfg=tomllib.loads(create(root/"owner","software",origin,model_port=observed).read_text())
+    options={"personal":True} if args.greetings else {}
+    cfg=tomllib.loads(create(root/"owner","software",origin,model_port=observed,**options).read_text())
     os.environ["BIAN_LOCAL_LLM_KEY"]=key
     cfg["llm"]["key_env"]="BIAN_LOCAL_LLM_KEY"
     engine=check(cfg)
@@ -111,6 +205,8 @@ async def run(args,root,stack):
             return await response.json()
     state=await send(op="state")
     assert state["software"] and not state["device"] and not state["windows"]
+    if args.greetings:
+        return await greeting_audit(send,state,hits,args.baseline)
     for case,turns in cases(args.novel).items():
         thread=secrets.token_hex(16)
         history=[]
@@ -156,6 +252,7 @@ if __name__=="__main__":
         parser.add_argument("--"+name,type=Path,required=True)
     parser.add_argument("--baseline",action="store_true")
     parser.add_argument("--novel",required=True)
+    parser.add_argument("--greetings",action="store_true")
     args=parser.parse_args()
     if not re.fullmatch("[0-9]{1,12}",args.novel):
         parser.error("supply a new synthetic case, never a real identifier")
