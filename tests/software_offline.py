@@ -221,6 +221,20 @@ async def check(args,root,stack):
             if turn:
                 await page.screenshot(path=args.screens/(name+".png"))
     print("PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub",flush=True)
+    for name,page,_ in clients:
+        before=len(calls)
+        for prompt in ("这张卡片的编号是1639，请重复编号，只输出数字。",
+                       "上一条消息中卡片的编号是什么？只输出数字。"):
+            rows=page.locator("#messages div")
+            n=await rows.count()
+            await page.fill("#text",prompt)
+            await page.click("#ask")
+            await expect(rows).to_have_count(n+2)
+            await expect(rows.last.locator("span")).to_have_text("1639")
+            await expect(rows.last.locator("small")).to_contain_text("本地规则")
+        assert len(calls)==before
+        await page.screenshot(path=args.screens/(name+"-exact.png"))
+    print("PASS original question and exact follow-up in both viewports, no inference",flush=True)
     # The explicit quotation must now bypass inference. See recall_offline.py for raw baseline.
     attempt=len(calls)
     replay=await api(dict(op="chat",id=secrets.token_hex(16),view=state["view"],text="这张卡片的编号是1639，请重复编号，只输出数字。",thread=secrets.token_hex(16)))
@@ -489,6 +503,47 @@ async def check(args,root,stack):
     for page in (desk,phone):
         assert await page.evaluate("localStorage.length+sessionStorage.length")==0
     print("PASS desktop browser selected 1 of 2 to native owner, no inferred sharing, exactly one follow-up",flush=True)
+    # A phone can also originate a handoff. Only its own new exchange
+    # is selectable. First revoke after preview and prove no import.
+    await phone.click("#topicOpen")
+    await expect(phone.locator("#topicItems option")).to_have_count(2)
+    await phone.select_option("#topicItems",index=1)
+    await expect(phone.locator("#pairPreview")).to_contain_text("刚才庭院里")
+    await phone.screenshot(path=args.screens/"mobile-select.png")
+    await phone.click("#topicShare")
+    await expect(phone.locator("#displayCode")).to_be_visible()
+    await desk.click("#topicOpen")
+    await desk.fill("#topicCode",await phone.inner_text("#displayCode"))
+    await desk.click("#topicPeek")
+    await expect(desk.locator("#topicTake")).to_be_visible()
+    await desk.screenshot(path=args.screens/"desktop-preview.png")
+    await phone.click("#topicClose")
+    await expect(phone.locator("#topic")).not_to_be_visible()
+    await desk.click("#topicTake")
+    await expect(desk.locator("#topicHint")).to_contain_text("撤销")
+    await desk.click("#topicClose")
+    await expect(desk.locator("#topic")).not_to_be_visible()
+    await expect(desk.locator("#messages")).to_contain_text("池塘")
+    assert len(calls)==count+5
+    print("PASS mobile withdrew after desktop preview, no import or model request",flush=True)
+
+    await phone.click("#topicOpen")
+    await phone.select_option("#topicItems",index=1)
+    await phone.click("#topicShare")
+    await expect(phone.locator("#displayCode")).to_be_visible()
+    code=await phone.inner_text("#displayCode")
+    follow="再说一遍刚才的树名。"
+    receiver=await terminal("receive",follow)
+    receiver.stdin.write((code+"\n").encode())
+    assert await line(receiver)=="刚才庭院里有什么树？请只说树名。" and len(calls)==count+5
+    receiver.stdin.write(b"confirm\n")
+    result=await line(receiver)
+    assert await asyncio.wait_for(receiver.wait(),8)==0 and len(calls)==count+6
+    check_topic("刚才庭院里有什么树？请只说树名。",calls[count+1]["answer"],follow,"桃")
+    assert calls[-1]["answer"]==result
+    await phone.click("#topicClose")
+    await expect(phone.locator("#topic")).not_to_be_visible()
+    print("PASS mobile to native owner, only the new selected pair, one inference",flush=True)
     if args.mixed:
         await registered_offline(gateway,root,cfg,service,public,link,cloud_key,auth,api,
                                  cloud_service,stack,clients,calls,prompts,event,select,turn_on)
