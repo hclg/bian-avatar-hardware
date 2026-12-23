@@ -170,5 +170,43 @@ class Assets(unittest.TestCase):
             args = local_llm.command(binary, model, small=True, key_file=key)
             self.assertIn(str(key), args)
             self.assertNotIn("x"*32, str(args))
+            self.assertNotIn("--chat-template",args)
+            with self.assertRaises(ValueError):
+                local_llm.command(binary,model,small=True,companion=True,context=2048)
+            pinned=local_llm.command(binary,model,small=True,key_file=key,companion=True,context=2048)
+            for name,val in {"--chat-template":"chatml","--parallel":"1","--threads":"2","-c":"2048",
+                             "--host":"127.0.0.1","-ngl":"0"}.items():
+                self.assertEqual(pinned[pinned.index(name)+1],val)
             with self.assertRaises(ValueError):
                 local_llm.command(binary, model)
+
+    def test_companion_capability_probe_rejects_mismatched_servers(self):
+        import local_llm
+        cfg=dict(total_slots=1,eos_token="<|im_end|>",default_generation_settings=dict(
+            n_ctx=2048,params=dict(ignore_eos=False,stop=[],temperature=.8,top_p=.95,top_k=40)))
+        msg=dict(role="assistant",content="雨")
+        choice=dict(message=msg,finish_reason="stop")
+        usage=dict(prompt_tokens=3,completion_tokens=2)
+        def request(path,body=None):
+            if path=="/props":
+                return cfg
+            if path=="/apply-template":
+                self.assertEqual([m["role"] for m in body["messages"]],["system","user","assistant","user"])
+                return dict(prompt=local_llm.template(body["messages"])+extra)
+            if path=="/tokenize":
+                return dict(tokens=[1,2,3])
+            self.assertEqual(path,"/v1/chat/completions")
+            return dict(choices=[choice],usage=usage)
+        extra=""
+        self.assertTrue(local_llm.inspect_companion(request)["exact"])
+        for mapping,key,bad in ((cfg,"total_slots",2),(cfg,"eos_token",""),
+                                (cfg["default_generation_settings"],"n_ctx",512),
+                                (cfg["default_generation_settings"]["params"],"stop",["."]),
+                                (choice,"finish_reason","length"),(usage,"prompt_tokens",2),
+                                (msg,"role","system"),(msg,"content","<think>"),
+                                (msg,"tool_calls",["action"]),(msg,"reasoning_content","trial")):
+            with patch.dict(mapping,{key:bad}),self.assertRaises(ValueError):
+                local_llm.inspect_companion(request)
+        extra="extra"
+        with self.assertRaises(ValueError):
+            local_llm.inspect_companion(request)
