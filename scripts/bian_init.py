@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"server"))
 import bian_owner
 
 
-def create(folder, role, origin=None, *, tasks=False, personal=False, model_port=8080):
-    if role not in ("software","pc") or not 1<=model_port<=65535:
+def create(folder, role, origin=None, *, tasks=False, personal=False, model_port=8080, model_free=False):
+    if role not in ("software","pc") or not 1<=model_port<=65535 or model_free and role!="software":
         raise ValueError("invalid role or port")
     folder = folder.absolute()
     config = folder / ("gateway.toml" if role=="software" else "hub.toml")
@@ -35,9 +35,8 @@ database = {json.dumps(str(folder/"hub.sqlite"))}
 agent = {str(tasks).lower()}
 apps = []
 '''
-    text += f'''move = false
-share_context = false
-[llm]
+    text += 'move = false\nshare_context = false\n'
+    text += 'gateway_inference = "off"\n' if model_free else f'''[llm]
 url = "http://127.0.0.1:{model_port}/v1"
 model = "bian-local"
 '''
@@ -55,11 +54,13 @@ if __name__=="__main__":
     p.add_argument("folder",type=Path)
     p.add_argument("--origin")
     p.add_argument("--model-port",type=int,default=8080)
+    p.add_argument("--model-free",action="store_true",help="software gateway with no local inference")
     p.add_argument("--personal-continuation",action="store_true",help="individual software grant only, never shared")
     p.add_argument("--tasks",action="store_true",help="opt into local PC tasks and preferences")
     args=p.parse_args()
     try:
-        path=create(args.folder,args.role,args.origin,tasks=args.tasks,personal=args.personal_continuation,model_port=args.model_port)
+        path=create(args.folder,args.role,args.origin,tasks=args.tasks,personal=args.personal_continuation,
+                    model_port=args.model_port,model_free=args.model_free)
         print("Created",path)
         print("Private 24h software code in owner-once.txt" if args.role=="software" else
               "Start with runtime/ops/windows.ps1 -Personal -Config <hub.toml>")

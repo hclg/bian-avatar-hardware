@@ -178,9 +178,10 @@ def companion_channel(cfg):
 
 
 @contextmanager
-def _relay_fd(directory, uid):
+def _relay_fd(directory, uid, name="BIAN_AG_KEY"):
     """Pin each component. Do not follow links, block on FIFOs or reopen by name."""
-    if directory.anchor != "/" or ".." in directory.parts or len(directory.parts) < 2:
+    if (name not in ("BIAN_AG_KEY","BIAN_QWEN_KEY") or directory.anchor != "/"
+            or ".." in directory.parts or len(directory.parts) < 2):
         raise ValueError()
     flags = os.O_NOFOLLOW | os.O_CLOEXEC
     search = flags | os.O_DIRECTORY | getattr(os, "O_PATH", os.O_RDONLY)
@@ -193,7 +194,7 @@ def _relay_fd(directory, uid):
         info = os.fstat(parent)
         if info.st_uid not in (0, uid) or info.st_mode & 0o022:
             raise ValueError()
-        fd = os.open("BIAN_AG_KEY", flags | os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
+        fd = os.open(name, flags | os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
         try:
             yield fd
         finally:
@@ -239,11 +240,11 @@ def _relay_metadata(fd, uid):
                           info.st_ctime_ns, info.st_mtime_ns)
 
 
-def relay_secret():
+def relay_secret(name="BIAN_AG_KEY"):
     """Read the dedicated credential only after checking the open file itself."""
     try:
         uid = os.geteuid()
-        with _relay_fd(Path(os.getenv("CREDENTIALS_DIRECTORY", "")), uid) as fd:
+        with _relay_fd(Path(os.getenv("CREDENTIALS_DIRECTORY", "")), uid, name) as fd:
             size, version = _relay_metadata(fd, uid)
             raw = os.read(fd, 4099)
             if len(raw) != size or _relay_metadata(fd, uid) != (size, version):
@@ -254,6 +255,39 @@ def relay_secret():
         return value.decode("ascii")
     except (ValueError, OSError, TypeError, AttributeError, NotImplementedError):
         raise ValueError("missing or invalid dedicated relay credential") from None
+
+
+def remote_config(cfg):
+    """A software gateway with no primary, local fallback or device model."""
+    if (cfg.get("role")!="gateway" or cfg.get("software_only") is not True
+            or cfg.get("software_owner") is not True or cfg["gateway_inference"]!="off"
+            or {"llm","fallback","voice_stock","asr","tts"} & cfg.keys()):
+        raise ValueError("gateway_inference must be off on a software-only gateway without local models")
+    channels = {}
+    for name,credential in (("qwen","BIAN_QWEN_KEY"),("ag","BIAN_AG_KEY")):
+        item=cfg.get(name,{"enabled":False})
+        if not isinstance(item,dict) or type(item.get("enabled")) is not bool:
+            raise ValueError("expected explicit "+name+".enabled")
+        if not item["enabled"]:
+            continue
+        if (item.keys()-{"enabled","cloud","url","model","credential","stream","max_tokens"}
+                or item.get("cloud") is not True or item.get("credential")!=credential
+                or not isinstance(item.get("url"),str) or type(item.get("stream",False)) is not bool
+                or type(item.get("max_tokens")) is not int or not 64<=item["max_tokens"]<=1024
+                or not isinstance(item.get("model"),str)
+                or not re.fullmatch(r"[A-Za-z0-9._/-]{1,64}",item["model"])
+                or not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/v1",endpoint(item))
+                or urlsplit(item["url"]).port==0):
+            raise ValueError("invalid "+name+" endpoint, model, output limit or dedicated credential reference")
+        if name=="qwen":
+            if (item["model"]!="Qwen/Qwen2.5-7B-Instruct" or item.get("stream")
+                    or endpoint(item)!="https://api.siliconflow.cn/v1" and urlsplit(item["url"]).hostname!="127.0.0.1"):
+                raise ValueError("expected approved SiliconFlow Qwen2.5 7B non-streaming endpoint")
+        elif (not item["model"].startswith("gemini-") or urlsplit(item["url"]).hostname=="api.siliconflow.cn"
+              or "qwen" in channels and endpoint(item)==endpoint(channels["qwen"])):
+            raise ValueError("use a separate approved Gemini endpoint and model")
+        channels[name]=item.copy()
+    return channels
 
 
 def relay_config(cfg):
@@ -321,7 +355,26 @@ class Providers:
         if "text_profile" in llm and not companion_channel(cfg):
             raise ValueError("companion requires local non-streaming software chat or standalone PC")
         self.budget = DailyLimit(cfg)
-        self.relay = relay_config(cfg)
+        self.model_free = "gateway_inference" in cfg
+        if not self.model_free and ("qwen" in cfg or "qwen_calls_per_day" in cfg or "qwen_budget_database" in cfg):
+            raise ValueError("Qwen requires explicit gateway_inference off")
+        self.remote = remote_config(cfg) if self.model_free else {}
+        self.relay = None if self.model_free else relay_config(cfg)
+        self.external_limits = {"ag":self.budget}
+        if "qwen" in self.remote:
+            self.external_limits["qwen"]=DailyLimit(dict(cloud_calls_per_day=cfg.get("qwen_calls_per_day",0),
+                                                         budget_database=cfg.get("qwen_budget_database")))
+        for name in self.remote:
+            if not self.external_limits[name].limit:
+                raise ValueError("configure a separate positive "+name+" daily limit and database")
+        self.unavailable = set()
+        for name,item in self.remote.items():
+            try:
+                relay_secret(item["credential"])
+            except ValueError:
+                self.unavailable.add(name)
+        if len(self.remote)==2 and not self.unavailable and relay_secret()==relay_secret("BIAN_QWEN_KEY"):
+            raise ValueError("independent provider credentials required")
         asr = cfg.get("asr", {})
         self.guard = None
         self.read_only = asr.get("engine") == "paraformer-small"
@@ -399,10 +452,10 @@ class Providers:
             return None
         return turn.attempt(stage, route, budget=receipt)
 
-    async def relay_chat(self, text, history, turn, authorized):
+    async def relay_chat(self, text, history, turn, authorized, *, provider=None):
         """One attempt. Buffer upstream SSE and release only validated visible text."""
-        cfg = self.relay
-        if not cfg or not authorized():
+        cfg = self.remote.get(provider) if provider else self.relay
+        if not cfg or provider in self.unavailable or not authorized():
             raise Unavailable()
         messages = [dict(role="system", content=(
             "用自然的中文回应，遵循用户最新的要求和纠正。倾诉时先倾听。"
@@ -411,13 +464,21 @@ class Providers:
         for pair in history[-2:]:
             messages.extend([dict(role="user",content=pair["user"]),dict(role="assistant",content=pair["reply"])])
         messages.append(dict(role="user",content=text))
-        key = await self.begin(turn, "llm", "primary", True)
+        if provider:
+            receipt = {}
+            if not await self.external_limits[provider].admit(receipt):
+                turn.budget_denied += 1
+                raise BudgetDenied()
+            key = turn.attempt("llm","primary",budget=receipt)
+            turn.events[key]["external_provider"]=provider
+        else:
+            key = await self.begin(turn, "llm", "primary", True)
         if key is None:
             raise BudgetDenied()
         event = turn.events[key]
         event["wire"] = "not_sent"
         try:
-            bearer = relay_secret()
+            bearer = relay_secret(cfg["credential"])
             if not authorized():
                 raise Unavailable()
             payload = dict(model=cfg["model"], messages=messages, max_tokens=cfg["max_tokens"],

@@ -20,7 +20,7 @@ from bian_providers import Providers
 def storage(config):
     """Protect SQLite files and their sidecars from accidental journal appends."""
     occupied = []
-    for key in ("registry", "database", "budget_database", "owner_database", "journal"):
+    for key in ("registry", "database", "budget_database", "qwen_budget_database", "owner_database", "journal"):
         value = config.get(key)
         if value is None or (key=="database" and value==":memory:"):
             continue
@@ -46,6 +46,11 @@ def storage(config):
 
 
 def check(config):
+    if ((Path(__file__).resolve().parents[1]/"runtime/model-free").exists()
+            and config.get("gateway_inference")!="off"):
+        raise ValueError("model-free media requires gateway_inference off")
+    if "gateway_inference" in config and {"llm","fallback","voice_stock","asr","tts"} & config.keys():
+        raise ValueError("remove all local model settings for a model-free gateway")
     configure(config)
     role = config["role"]
     if role not in ("gateway", "hub"):
@@ -163,6 +168,11 @@ if __name__ == "__main__":
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
         prepared = check(settings)
+        if prepared and prepared.providers.model_free:
+            print("gateway local inference off; remote options:",
+                  ", ".join(sorted(prepared.providers.remote)) or "none",flush=True)
+            for name in sorted(prepared.providers.unavailable):
+                print(name+" disabled: missing or invalid dedicated credential",file=sys.stderr,flush=True)
         if args.hub_port:
             if settings["role"] != "hub":
                 raise ValueError("wrong role")

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 import bian_dialogue
+import bian_remote
 from bian_facts import Facts
 import bian_identity as identity
 import bian_status
@@ -73,7 +74,7 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
     path, origin = settings(cfg) or (None,None)
     if personal and (not software or not output):
         raise ValueError('personal continuation requires a new, individual software grant')
-    if online and (not software or not output or cfg.get("software_only") is not True
+    if online and (not software or not output or "gateway_inference" in cfg or cfg.get("software_only") is not True
                    or cfg.get("ag",{}).get("enabled") is not True):
         raise ValueError("online chat needs a new software grant on an enabled software-only gateway")
     if not path or path.is_symlink() or not 1 <= hours <= 168:
@@ -93,6 +94,8 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
         db.execute("CREATE TABLE IF NOT EXISTS personal_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS online_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
         db.execute("BEGIN IMMEDIATE")
+        if software and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_pages'").fetchone():
+            db.execute("DELETE FROM remote_pages")
         db.execute("DELETE FROM personal_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM online_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM owner WHERE id=?", (ident,))
@@ -164,7 +167,8 @@ TOPICS = dict(topics=set(),share={"ref"},peek={"code"},take={"code","proof"},dis
 def relay_safe(text):
     # The page separately fences its own contents and recoverable drafts.
     return not re.search(r"便签|备忘录|待办|笔记|提醒我|本页工具|回执|私密|私人|密码|口令|密钥|令牌|验证码|"
-                         r"软件码|访问码|身份证|银行卡|手机号码|个人记忆|[0-9]{11,}|"
+                         r"软件码|访问码|身份证|银行卡|手机号码|个人记忆|[0-9]{11,}|我叫|我住在|家庭住址|"
+                         r"设备权限|指令回执|审批码|[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}|"
                          r"password|bearer|api[_-]?key|secret|token|[a-z0-9_-]{32,}|<\|",re.sub(r"\s+","",text),re.I)
 
 
@@ -187,6 +191,7 @@ class Console:
         self.ident = SOFTWARE if software else gateway.ident
         self.threads = {}
         self.online_pairs = {}
+        self.cleanup_remote = None
         self.facts = {}
         self.handoffs = {}
         self.leases = {}
@@ -236,6 +241,46 @@ class Console:
             return bool(row and hmac.compare_digest(row[0], digest))
         except (OSError,TypeError,ValueError,sqlite3.Error):
             return False
+
+    def access(self,data,digest):
+        provider=data["provider"]
+        if (not self.software or provider not in self.g.providers.remote
+                or provider in self.g.providers.unavailable or not bian_remote.HEX.fullmatch(data["proof"])):
+            raise web.HTTPForbidden()
+        return digest,provider,identity.digest(data["proof"])
+
+    def allowed(self,access):
+        return self.permitted(access[0]) and bian_remote.expires(self.path,self.g.cfg,access)
+
+    def sweep_remote(self):
+        if self.cleanup_remote:
+            self.cleanup_remote.cancel()
+            self.cleanup_remote=None
+        # Revocation via the offline administrator process needs no browser poll.
+        active={}
+        def keep(access):
+            if access not in active:
+                active[access]=self.allowed(access)
+            return active[access]
+        for key,entry in list(self.online_pairs.items()):
+            if len(entry)>2 and not keep(entry[2]):
+                self.online_pairs.pop(key,None)
+        for permit,lease in list(self.leases.items()):
+            if lease.get("access") and not keep(lease["access"]):
+                self.forget(permit)
+        if any(active.values()):
+            self.cleanup_remote=asyncio.get_running_loop().call_later(1,self.sweep_remote)
+
+    def remote_status(self,data,digest):
+        if set(data)!={"op","provider","proof"}:
+            raise ValueError()
+        access=self.access(data,digest)
+        if data["op"]=="release":
+            released=bian_remote.expires(self.path,self.g.cfg,access,release=True)
+            self.sweep_remote()
+            return dict(released=bool(released))
+        until=self.allowed(access)
+        return dict(until=until or 0,request=bian_remote.ticket(self.g.cfg,*access,int(time.time())))
 
     def drop_topic(self, code):
         item = self.handoffs.pop(code,None)
@@ -381,7 +426,8 @@ class Console:
         binding = caps.get("automatic")
         ticket = self.ticket(caps,view)
         if (ticket and isinstance(binding,str) and EVENT.fullmatch(binding)
-                and type(caps.get("ready")) is bool and local(self.g.cfg,"llm")):
+                and type(caps.get("ready")) is bool and (local(self.g.cfg,"llm") or
+                    self.software and "qwen" in self.g.providers.remote and "qwen" not in self.g.providers.unavailable)):
             return identity.digest("auto-v1"+binding+ticket)
 
     def forget(self,permit):
@@ -399,7 +445,8 @@ class Console:
         permit = data["permit"]
         lease = self.leases.get(permit)
         if lease and (digest,data["thread"]) == lease["owner"]:
-            if lease["view"] != self.view(self.peer(),digest):
+            if (lease["view"] != self.view(self.peer(),digest)
+                    or lease.get("access") and not self.allowed(lease["access"])):
                 self.forget(permit)
             else:
                 return lease
@@ -438,14 +485,20 @@ class Console:
             if self.lease(data,digest):
                 self.forget(data["permit"])
             return {"cancelled":True}
-        if (set(data)!={"op","thread","id","offer","view"} or not EVENT.fullmatch(data["id"])
+        fields={"op","thread","id","offer","view"}
+        access=None
+        if self.g.providers.model_free:
+            if data.get("provider")!="qwen" or not self.allowed(access:=self.access(data,digest)):
+                raise web.HTTPForbidden()
+            fields.update(("provider","proof"))
+        if (set(data)!=fields or not EVENT.fullmatch(data["id"])
                 or not re.fullmatch("[a-f0-9]{64}",data["offer"])):
             raise ValueError()
         if await self.events.admit(data["id"])!="new":
             raise web.HTTPConflict()
         peer = self.peer()
         _,caps = await self.computer(peer)
-        if (not self.permitted(digest) or peer is not self.peer()
+        if (not self.permitted(digest) or access and not self.allowed(access) or peer is not self.peer()
                 or data["view"]!=self.view(peer,digest) or data["offer"]!=self.offer(caps,data["view"])):
             raise web.HTTPConflict()
         for old,lease in list(self.leases.items()):
@@ -457,6 +510,9 @@ class Console:
         permit = secrets.token_hex(16)
         self.leases[permit] = dict(owner=(digest,data["thread"]),view=data["view"],
                                    computer=caps["automatic"],history=[],nonce=secrets.token_hex(16),seen=set())
+        if access:
+            self.leases[permit].update(access=access,external_history=[])
+            self.sweep_remote()
         self.touch(permit)
         return {"permit":permit}
 
@@ -493,6 +549,8 @@ class Console:
 
         state["offer"] = self.offer(caps,view)
         state["text_timeout"] = self.g.providers.text_timeout
+        if self.g.providers.model_free:
+            state["remote"] = {k:k not in self.g.providers.unavailable for k in self.g.providers.remote}
         if self.online(digest):
             relay = self.g.providers.relay
             state["online"] = dict(task_mode=relay.get("task_mode",False),local_on_limit=relay.get("local_on_limit",False),
@@ -548,7 +606,9 @@ class Console:
             if not self.permitted(digest):
                 raise web.HTTPUnauthorized()
             op = data["op"]
-            if op in TOPICS:
+            if op in ("access","release"):
+                result=self.remote_status(data,digest)
+            elif op in TOPICS:
                 result = await self.topic(data,digest)
             elif op=="end_online" and set(data)=={"op","thread","ref"} and self.software:
                 key = (digest,data["thread"])
@@ -598,6 +658,17 @@ class Console:
                         raise ValueError()
                     fields.add("ag")
                     if data["ag"]=="follow":
+                        if not EVENT.fullmatch(data["ref"]):
+                            raise ValueError()
+                        fields.add("ref")
+                if op=="chat" and "remote" in data:
+                    if ("permit" in data or "windows" in data or "ag" in data or not data.get("thread")
+                            or data["remote"] not in ("once","start","follow")):
+                        raise ValueError()
+                    fields.update(("remote","provider","proof"))
+                    if not self.allowed(self.access(data,digest)):
+                        raise web.HTTPForbidden()
+                    if data["remote"]=="follow":
                         if not EVENT.fullmatch(data["ref"]):
                             raise ValueError()
                         fields.add("ref")
@@ -750,6 +821,16 @@ class Console:
             return reply("事件重复或达到本会话上限，未派发。","denied")
         lease["nonce"] = secrets.token_hex(16)
         lease["seen"].add(data["id"])
+        access=lease.get("access")
+        if access:
+            if not relay_safe(data["text"]):
+                return reply("含私密信息，未派发。","denied")
+            facts=lease.setdefault("facts",Facts())
+            fact=facts.respond(data["text"])
+            if fact is not None:
+                return dict(reply(fact,"replied"),source="fact")
+            if any(value and value in data["text"] for pair in facts.values.values() for value in pair):
+                return reply("含会话事实，未派发。","denied")
         via = "windows_model" if route["auto_mode"]=="pc" else "gateway_model"
         message = bian_dialogue.rule(data["text"],lease["history"])
         if message is not None:
@@ -763,6 +844,13 @@ class Console:
                 result = await self.g.link.call(self.g.alias,"owner_chat",peer_session=peer.session,**fields)
             if socket is self.g.link.socket and result.get("epoch")==caps["epoch"]:
                 message = result.get("answer")
+        elif access:
+            # Only new turns on this destination. Never forward PC history.
+            generation=self.g.link.generation
+            def still_offline():
+                return current() and socket is self.g.link.socket and generation==self.g.link.generation
+            return await self.online_chat(data,data["text"],lease["owner"],lease["external_history"],
+                                          turn,still_offline,access=access,lease=lease)
         elif local(self.g.cfg,"llm"):
             try:
                 message = await self.g.providers.chat(data["text"],lease["history"],turn,primary_only=True)
@@ -774,44 +862,55 @@ class Console:
         self.touch(data["permit"])
         return reply(message,"replied",via)
 
-    async def online_chat(self, data, text, key, history, turn, valid):
+    async def online_chat(self, data, text, key, history, turn, valid, *, access=None, lease=None):
         def allowed():
-            return valid() and self.online(key[0])
+            return valid() and (self.allowed(access) if access else self.online(key[0]))
 
+        provider=access[1] if access else None
+        name,via=("远端 Qwen","qwen") if provider=="qwen" else ("Gemini","gemini")
+        mode=data.get("remote") if access else data["ag"]
+        retry="" if access else "可选择本地重答。"
         facts = self.facts.get(key)
         repeated = facts and any(value and value in text for pair in facts.values.values() for value in pair)
         if not allowed() or not relay_safe(text) or repeated:
             return reply("未外发。请核对联网授权，私密内容请留在本地。","denied")
-        use_local = data["ag"] == "task" and not reasoning_task(text)
+        use_local = mode == "task" and not reasoning_task(text)
         if not use_local:
             try:
-                answer = await self.g.providers.relay_chat(text, history, turn, allowed)
+                answer = await self.g.providers.relay_chat(text, history, turn, allowed, provider=provider)
             except BudgetDenied:
+                if access:
+                    return reply(name+" 日限已用尽或无法核验。未外发，未切换。","unavailable")
                 if not self.g.providers.relay.get("local_on_limit"):
                     return reply("未外发。联网限额已用尽或无法核验，可选择本地重答。","unavailable")
             except PartialAnswer as partial:
                 if not allowed():
                     return reply("联网授权已变化，结果未确认。","unknown")
-                return reply(partial.visible, "unknown", "gemini_partial")
+                return reply(partial.visible, "unknown", via+"_partial")
             except ChatDeadline:
-                return reply("等待 Gemini 超时，可能已计费。未重试，可选择本地重答。","unknown")
+                return reply("等待 "+name+" 超时，可能已计费。未重试。"+retry,"unknown")
             except UnverifiedAction:
                 return reply("模型不能执行或安排操作，未获得工具回执。没有重试。","denied")
             except ProviderRejected as exc:
                 reason = {401:"鉴权失败",403:"拒绝访问",429:"上游限流"}.get(exc.status,"请求失败")
-                return reply("Gemini "+reason+"。未重试，费用以实际账单为准。","unknown")
+                return reply(name+" "+reason+"。未重试，费用以实际账单为准。","unknown")
             except Unavailable:
-                return reply("Gemini 未返回可用正文，可能已计费。未重试，可选择本地重答。","unknown")
+                return reply(name+" 未返回可用正文，可能已计费。未重试。"+retry,"unknown")
             else:
                 if not allowed():
                     return reply("联网授权已变化，结果未确认。","unknown")
-                result = reply(answer,"replied","gemini")
-                if data["ag"] in ("start","follow") and relay_safe(answer):
+                result = reply(answer,"replied",via)
+                if lease is not None:
+                    lease["external_history"]=(history+[dict(user=text,reply=answer)])[-2:] if relay_safe(answer) else []
+                    self.touch(data["permit"])
+                elif mode in ("start","follow") and relay_safe(answer):
                     # Separate, short-lived and non-exportable. Advance only on
                     # receipt of the preceding turn's one-use opaque reference.
                     self.remember(key,self.threads.get(key,[]))
                     result["online_ref"] = secrets.token_hex(16)
-                    self.online_pairs[key] = result["online_ref"], (history+[dict(user=text,reply=answer)])[-2:]
+                    self.online_pairs[key] = result["online_ref"], (history+[dict(user=text,reply=answer)])[-2:], access
+                    if access:
+                        self.sweep_remote()
                 return result
         if not allowed():
             return reply("授权已变化，未继续。","unknown")
@@ -827,7 +926,9 @@ class Console:
         text = data["text"].strip()
         key = (digest,data.get("thread"))
         previous = self.online_pairs.pop(key,None)
-        if data.get("ag")=="follow" and (not previous or not hmac.compare_digest(previous[0],data["ref"])):
+        access=self.access(data,digest) if "remote" in data else None
+        if data.get("remote",data.get("ag"))=="follow" and (not previous or previous[2]!=access
+                or not hmac.compare_digest(previous[0],data["ref"])):
             return reply("联网对话已结束。未外发，请重新选择。","denied")
         plain = text.rstrip("。！!?？")
         if self.software and plain in ("帮助","你能做什么","怎么用"):
@@ -866,10 +967,12 @@ class Console:
                     self.facts[key] = facts
                 if answer is not None:
                     return dict(reply(answer,"replied"),source="fact")
-            if literal is None and "ag" in data:
-                online_history = previous[1] if data["ag"]=="follow" else []
-                return await self.online_chat(data, text, key, online_history, turn, valid)
+            if literal is None and ("ag" in data or access):
+                online_history = previous[1] if data.get("remote",data.get("ag"))=="follow" else []
+                return await self.online_chat(data,text,key,online_history,turn,valid,access=access)
             if literal is None and not local(self.g.cfg,"llm"):
+                if self.g.providers.model_free:
+                    return reply("网关未运行模型。请选择已授权的电脑或获准远端模型。本页便签、待办和基础问答仍可用。")
                 return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
             try:
                 if literal is not None:

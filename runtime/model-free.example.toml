@@ -1,0 +1,32 @@
+# Fresh isolated copy only. Keep the existing origin and owner DB on migration.
+role = "gateway"
+gateway_inference = "off"
+software_only = true
+software_owner = true
+owner_origin = "https://companion.example.invalid"
+owner_database = "/protected/test/owner.sqlite"
+move = false
+share_context = false
+timeout = 25
+text_timeout = 25
+bridge = false
+qwen_calls_per_day = 0
+qwen_budget_database = "/protected/test/qwen-budget.sqlite"
+cloud_calls_per_day = 0
+budget_database = "/protected/test/ag-budget.sqlite"
+
+[qwen]
+enabled = false
+cloud = true
+url = "https://api.siliconflow.cn/v1"
+model = "Qwen/Qwen2.5-7B-Instruct"
+credential = "BIAN_QWEN_KEY"
+max_tokens = 256
+
+[ag]
+enabled = false
+cloud = true
+url = "https://relay.example.invalid/v1"
+model = "gemini-approved-placeholder"
+credential = "BIAN_AG_KEY"
+max_tokens = 256
