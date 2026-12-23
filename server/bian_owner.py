@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+import bian_dialogue
 import bian_identity as identity
 import bian_status
 from bian_limits import Deliveries
@@ -558,8 +559,10 @@ class Console:
         lease["nonce"] = secrets.token_hex(16)
         lease["seen"].add(data["id"])
         via = "windows_model" if route["auto_mode"]=="pc" else "gateway_model"
-        message = None
-        if via=="windows_model":
+        message = bian_dialogue.exact(data["text"],lease["history"])
+        if message is not None:
+            via = "gateway"
+        elif via=="windows_model":
             fields = dict(epoch=caps["epoch"],automatic=lease["computer"],event=data["id"],
                           text=data["text"],history=lease["history"])
             if self.software:
@@ -599,12 +602,16 @@ class Console:
             return reply("聊天不会控制设备。请使用设备面板查询或发出只停请求。","denied")
         if "permit" in data:
             return await self.automatic(data,peer,valid,turn,digest)
-        if "windows" not in data and local(self.g.cfg,"llm"):
+        if "windows" not in data:
+            thread = data.get("thread") if self.software else None
+            key = (digest, thread)
+            history = self.threads.get(key, [])
+            literal = bian_dialogue.exact(text,history)
+            if literal is None and not local(self.g.cfg,"llm"):
+                return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
             try:
-                thread = data.get("thread") if self.software else None
-                key = (digest, thread)
-                history = self.threads.get(key, [])
-                answer = await self.g.providers.chat(text,history,turn,primary_only=True)
+                answer = (literal if literal is not None else
+                          await self.g.providers.chat(text,history,turn,primary_only=True))
                 if thread and valid():
                     if key in self.expiries:
                         self.expiries.pop(key).cancel()
@@ -617,15 +624,16 @@ class Console:
                         self.threads.pop(key, None)
                         self.expiries.pop(key, None)
                     self.expiries[key] = asyncio.get_running_loop().call_later(900, expire)
-                return reply(answer,"replied","gateway_model")
+                return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
             except (Unavailable,TimeoutError,OSError):
                 return reply("网关本地模型没有应答，未转发其他服务。","unknown")
-        if "windows" not in data:
-            return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
         ws = self.g.link.socket
         _, caps = await self.computer(peer)
         if not valid() or ws is not self.g.link.socket or data["windows"] != self.ticket(caps,data["view"]):
             return reply("电脑连接、配对或授权已变化，未转发。","denied")
+        literal = bian_dialogue.exact(text,[])
+        if literal is not None:
+            return reply(literal,"replied","gateway")
         if self.software:
             result = await self.g.link.call(None,"software_chat",epoch=caps["epoch"],
                                             event=data["id"],text=text)

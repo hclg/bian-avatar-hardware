@@ -97,7 +97,8 @@ async def check(args,root,stack):
         return observed,key
 
     def prompts(tag):
-        return f"我的卡片编号是「{tag}」。请告诉我卡片的编号。","上一条消息中卡片的编号是什么？只输出数字。"
+        # Free chat must still hit the actual model, outside transcription rules.
+        return f"我的花园取名为「{tag}」。请告诉我花园的名字。","刚才花园叫什么名字？只输出名字。"
 
     # The PC is first. No gateway process, bridge, rover URL or robot env.
     pc_model,pc_key=await model("pc")
@@ -212,12 +213,11 @@ async def check(args,root,stack):
             if turn:
                 await page.screenshot(path=args.screens/(name+".png"))
     print("PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub",flush=True)
-    # Compare one gateway submission with the unmodified provider response.
-    # The historical sample did not record the wire count, so reproduce it.
+    # The explicit quotation must now bypass inference. See recall_offline.py for raw baseline.
     attempt=len(calls)
     replay=await api(dict(op="chat",id=secrets.token_hex(16),view=state["view"],text="这张卡片的编号是1639，请重复编号，只输出数字。",thread=secrets.token_hex(16)))
-    assert len(calls)==attempt+1 and replay["message"]==calls[-1]["answer"]
-    print(json.dumps(dict(sample=1639,requests=len(calls)-attempt,raw_model=calls[-1]["answer"],
+    assert len(calls)==attempt and replay["message"]=="1639" and replay["via"]=="gateway"
+    print(json.dumps(dict(sample=1639,requests=len(calls)-attempt,raw_model=None,
                           delivered=replay["message"]),ensure_ascii=False),flush=True)
     pc.write_text(f'bridge_url="wss://localhost:{public}/bian/hub"\nsoftware_chat=true\nautomatic_chat=true\n'+pc.read_text())
     async def connected(expected):

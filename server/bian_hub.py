@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 import bian_apps
+import bian_dialogue
 import bian_agent
 import bian_plan
 import bian_owner
@@ -493,6 +494,12 @@ class Hub:
         turn = self.meter.turn()
         status = "failed"
         try:
+            literal = bian_dialogue.exact(text,s.messages) if local_only else None
+            if literal is not None:
+                with s.changed:
+                    s._add("pc",text,literal)
+                status = "replied"
+                return literal
             if bian_agent.matches(cmd):
                 if not self.agent:
                     status = "denied"
