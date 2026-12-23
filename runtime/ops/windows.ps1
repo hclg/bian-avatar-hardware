@@ -31,7 +31,7 @@ try {
         } catch { Start-Sleep -Milliseconds 300 }
     }
     if (!$ready) { throw "Hub unavailable" }
-    foreach ($name in @("BIAN_LINK_TOKEN", "BIAN_MEMORY_TOKEN", "BIAN_MODEL_KEY", "BIAN_ROVER_TOKEN")) {
+    foreach ($name in @("BIAN_LINK_TOKEN", "BIAN_MEMORY_TOKEN", "BIAN_MODEL_KEY", "BIAN_LOCAL_LLM_KEY", "BIAN_ROVER_TOKEN")) {
         Remove-Item "Env:$name" -ErrorAction SilentlyContinue
     }
     $ui = Start-Process -FilePath $desktop -PassThru

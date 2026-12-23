@@ -186,6 +186,7 @@ async def check(args,root,stack):
             text=await answer.inner_text()
             print(json.dumps(dict(name=name,turn=turn,answer=text,expected=tag),ensure_ascii=False),flush=True)
             assert "云端 · 模型回答" in text and tag in text
+            assert all(other not in text for who,_,other in clients if who!=name)
             if turn:
                 await page.screenshot(path=args.screens/(name+".png"))
     print("PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub",flush=True)
