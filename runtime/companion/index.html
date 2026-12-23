@@ -95,6 +95,12 @@
       <p>只保存便签和待办。开启后更改会自动保存。同一浏览器、同一有效访问码可恢复。换码或过期后无法恢复，清理站点数据会丢失，请勿在共用设备开启。</p>
       <div class="vaultTools"><button id="saveLocal">开启保存</button><button id="restoreLocal">恢复</button><button id="eraseLocal">删除副本</button></div>
       <p id="storageStatus" role="status"></p>
+      <section id="fileTools" hidden>
+        <h3>换码前备份</h3>
+        <p>用独立口令加密本页列表。换码前先下载，再打开文件预览核对。新码不能直接恢复旧副本。</p>
+        <div class="vaultTools"><button id="exportBook">导出加密备份</button><button id="importBook">预览与导入</button></div>
+        <p id="fileStatus" role="status"></p>
+      </section>
       <button id="forget">清空本页对话</button>
       <h3>电脑私人记忆</h3><p>称呼、偏好和记忆对照留在 Windows。改写偏好需本机审批。</p>
       <button class="handoff">查看电脑入口</button>
@@ -124,6 +130,23 @@
     </section>
   </div>
 </main>
+<dialog id="bookFile" aria-labelledby="fileTitle">
+  <h2 id="fileTitle"></h2>
+  <p id="fileCurrent"></p>
+  <p id="fileHelp"></p>
+  <div id="fileInputs">
+    <label id="chooseFile">选择本机备份<input id="bookSource" type="file"></label>
+    <label>独立备份口令<input id="bookPassword" type="password" autocomplete="new-password" spellcheck="false" maxlength="128"></label>
+    <label id="repeatPassword">再次输入口令<input id="bookRepeat" type="password" autocomplete="new-password" spellcheck="false" maxlength="128"></label>
+  </div>
+  <p id="fileHint" role="status"></p>
+  <details id="fileDetails" hidden><summary>逐项核对</summary><ol id="fileRows"></ol></details>
+  <div class="vaultTools">
+    <button id="filePrepare" class="primary"></button>
+    <button id="fileCommit" class="primary" hidden>确认追加并加密保存</button>
+    <button id="fileCancel">取消</button>
+  </div>
+</dialog>
 <dialog id="topic" aria-labelledby="topicTitle">
   <h2 id="topicTitle">让彼岸接着聊</h2>
   <p>两端分别登录同一份个人软件授权。只接一轮普通问答，不带权限、记忆或任务。请排除隐私。</p>

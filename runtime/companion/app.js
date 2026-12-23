@@ -284,6 +284,8 @@ function controls() {
     for(const b of document.querySelectorAll(".chips button")) b.disabled=el("ask").disabled;
 }
 function render(s) {
+    el("fileTools").hidden=!s?.software;
+    if(!s?.software||s.view!==state?.view)closeBookFile();
     if(!s||s.view!==state?.view)endOnline();
     if (!s || s.windows!==state?.windows) el("usePc").checked=false;
     if (state && (!s || state.view!==s.view)) badge("receipt","设备会话已变化，先前的读数已失效。");
@@ -721,6 +723,8 @@ function storageStatus(note){
     el("restoreLocal").disabled=!vault||vault.copy===null||vault.active;
 }
 function resetStorage(){
+    closeBookFile();
+    el("fileStatus").textContent="";
     vault=null;book=[];storageStatus("默认仅本页保留。");
 }
 async function initStorage(){
@@ -742,25 +746,35 @@ function conflict(store){
     if(store!==vault)return true;
     const current=localStorage.getItem(store.slot);
     if(current===store.copy)return false;
-    store.copy=current;store.active=false;store.retry=false;
+    store.copy=current;store.saved=null;store.active=false;store.retry=false;
     storageStatus("其他页面已更改副本，已暂停保存。请检查后恢复或重新保存。");return true;
+}
+async function encryptedCopy(store,rows){
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const bytes=await crypto.subtle.encrypt({name:"AES-GCM",iv},store.key,encode(JSON.stringify(rows)));
+    return JSON.stringify([...iv,...new Uint8Array(bytes)]);
+}
+// Serialize read/compare/write across this version's tabs. Legacy clients
+// without Web Locks keep their previous local-save behavior.
+function bookWrite(callback){
+    return navigator.locks?navigator.locks.request("bian-book-write",callback):callback();
 }
 function persist(){
     const store=vault;
     if(!store?.active)return store?.retry?"failed":"page";
     storageStatus("正在保存，请稍候…");
-    const snapshot=encode(JSON.stringify(book));
+    const snapshot=book;
     writing=writing.then(async()=>{
         if(store!==vault||!store.active)return "failed";
-        const iv=crypto.getRandomValues(new Uint8Array(12));
-        const bytes=await crypto.subtle.encrypt({name:"AES-GCM",iv},store.key,snapshot);
-        const copy=JSON.stringify([...iv,...new Uint8Array(bytes)]);
-        if(conflict(store)||!store.active)return "failed";
-        localStorage.setItem(store.slot,copy);
-        if(localStorage.getItem(store.slot)!==copy)throw Error();
-        store.copy=copy;store.retry=false;appliedDraft="";
-        storageStatus("已加密保存在此浏览器，更改将自动保存。");
-        return "saved";
+        const copy=await encryptedCopy(store,snapshot);
+        return bookWrite(()=>{
+            if(conflict(store)||!store.active)return "failed";
+            localStorage.setItem(store.slot,copy);
+            if(localStorage.getItem(store.slot)!==copy)throw Error();
+            store.copy=copy;store.saved=snapshot;store.retry=false;appliedDraft="";
+            storageStatus("已加密保存在此浏览器，更改将自动保存。");
+            return "saved";
+        });
     }).catch(()=>{
         if(store!==vault)return;
         store.active=false;store.retry=true;
@@ -775,7 +789,6 @@ el("saveLocal").onclick=()=>{
 el("restoreLocal").onclick=async()=>{
     const store=vault, previous=book;
     if(!store||store.active||!store.copy)return;
-    if(book.length&&!confirm("恢复会替换本页便签和待办，继续吗？"))return;
     try{
         if(store.copy.length>400000)throw Error();
         const bytes=new Uint8Array(JSON.parse(store.copy));
@@ -784,21 +797,228 @@ el("restoreLocal").onclick=async()=>{
         if(!Array.isArray(entries)||entries.length>100||!entries.every(({kind,text,due})=>
             ["queue","notes"].includes(kind)&&typeof text==="string"&&text.length<=120&&
             (due===null||Number.isSafeInteger(due)&&due>0)))throw Error();
-        if(conflict(store)||book!==previous)return;
-        book=entries;bookFocus=null;store.active=true;store.retry=false;displayBook();
+        if(conflict(store)||book!==previous||store.active)return;
+        if((book.length||store.retry)&&!confirm("副本有 "+entries.length+" 项。恢复会替换本页 "+book.length+
+            " 项，未保存的更改会丢失。建议先取消并导出本页备份。确认替换吗？"))return;
+        book=entries;store.saved=book;bookFocus=null;store.active=true;store.retry=false;displayBook();
         storageStatus("已恢复，后续更改自动保存。");
     }catch{if(store===vault)storageStatus("无法验证此副本，未覆盖本页。");}
 };
-el("eraseLocal").onclick=()=>{
-    if(!vault||!confirm("删除此访问码的本机副本并关闭保存？本页暂时保留。"))return;
+el("eraseLocal").onclick=async()=>{
+    const store=vault, copy=store?.copy;
+    if(!store||!confirm("删除此访问码的本机副本并关闭保存？本页暂时保留。"))return;
     try{
-        if(conflict(vault))return;
-        vault.active=false;
-        localStorage.removeItem(vault.slot);vault.copy=null;vault.retry=false;
-        storageStatus("已删除副本并关闭保存。");
-    }catch{storageStatus("删除未确认，请检查浏览器存储。");}
+        await bookWrite(()=>{
+            if(conflict(store)||store.copy!==copy)return;
+            localStorage.removeItem(store.slot);
+            store.active=false;store.copy=null;store.saved=null;store.retry=false;
+            storageStatus("已删除副本并关闭保存。");
+        });
+    }catch{if(store===vault)storageStatus("删除未确认，请检查浏览器存储。");}
 };
 el("storageLink").onclick=()=>{openPage("memory");el("vault").scrollIntoView();};
+// Portable files contain only authenticated, bounded book rows. They never
+// carry a grant, an origin-bound key, a conversation or an executable plan.
+const bookHeader=encode("BIANBOOK1"), fileLimit=100*1024;
+async function fileKey(password,salt,usage){
+    const source=await crypto.subtle.importKey("raw",encode(password),"PBKDF2",false,["deriveKey"]);
+    return crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt,iterations:600000},
+        source,{name:"AES-GCM",length:256},false,[usage]);
+}
+function portableRows(rows){
+    if(!Array.isArray(rows)||!rows.length||rows.length>100)throw Error();
+    return rows.map(row=>{
+        const {kind,text,due}=row;
+        if(Object.keys(row).length!==3||!["notes","queue"].includes(kind)||
+           typeof text!=="string"||!text.trim()||text.length>120||
+           (due!==null&&(kind!=="queue"||!Number.isSafeInteger(due)||due<1||due>8640000000000000))||
+           /[a-z0-9_-]{43}|bearer\s+\S|-----BEGIN .*PRIVATE KEY|(?:密钥|访问码|api[_-]?key|token)\s*[:：=]\s*\S/i.test(text))
+            throw Error();
+        return {kind,text,due};
+    });
+}
+async function sealBook(rows,password){
+    const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+    const key=await fileKey(password,salt,"encrypt");
+    const data=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:bookHeader},key,
+        encode(JSON.stringify(portableRows(rows))));
+    const blob=new Blob([bookHeader,salt,iv,data],{type:"application/octet-stream"});
+    if(blob.size>fileLimit)throw Error();
+    return blob;
+}
+async function openBookFile(file,password){
+    const n=bookHeader.length;
+    if(!file||file.size<=n+44||file.size>fileLimit)throw Error();
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    if(!bookHeader.every((b,i)=>bytes[i]===b))throw Error();
+    const key=await fileKey(password,bytes.slice(n,n+16),"decrypt");
+    const data=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(n+16,n+28),
+        additionalData:bookHeader},key,bytes.slice(n+28));
+    return portableRows(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(data)));
+}
+
+const fileDialog=el("bookFile");
+let fileSession=null;
+function clearFileInputs(){
+    for(const id of ["bookPassword","bookRepeat","bookSource"])el(id).value="";
+}
+function closeBookFile(){
+    fileSession=null;
+    clearFileInputs();
+    el("fileDetails").open=false;
+    el("fileRows").replaceChildren();
+    for(const id of ["fileHint","fileCurrent"])el(id).textContent="";
+    fileDialog.close();
+}
+el("fileCancel").onclick=closeBookFile;
+fileDialog.oncancel=event=>{event.preventDefault();closeBookFile();};
+function bookCounts(rows){
+    const tasks=rows.filter(row=>row.kind==="queue").length;
+    return "便签 "+(rows.length-tasks)+" 条，待办 "+tasks+" 条（含计时 "+rows.filter(row=>row.due).length+" 条）";
+}
+function startBookFile(exporting){
+    if(!state?.software||fileSession)return;
+    const drafts=["memo","todo"].filter(id=>el(id).value.trim()).length;
+    const saved=vault?.saved||[];
+    const unsaved=book.filter(r=>!saved.includes(r)).length;
+    const removed=saved.filter(r=>!book.includes(r)).length;
+    const current="本页"+bookCounts(book)+"。"+(unsaved?"其中 "+unsaved+" 项未保存。":"")+
+        (removed?"另有 "+removed+" 项旧记录已更改或移除，尚未保存。":"")+
+        (drafts?"\n另有 "+drafts+" 个未提交的输入框，不会备份或改动。":"");
+    const hiddenCopy=vault?.copy!=null&&!vault.active;
+    fileSession={exporting,rows:book,store:vault,copy:vault?.copy,view:state.view};
+    el("fileStatus").textContent="";
+    el("fileTitle").textContent=exporting?"导出加密备份":"预览加密备份";
+    el("fileCurrent").textContent=current+(hiddenCopy?"\n还有未载入或保存失败前的副本。文件只含本页列表，导入前请先恢复副本或重试保存。":"");
+    el("fileHelp").textContent=exporting?
+        "仅导出上述列表，含未保存项。请先排除密钥等私密凭证。用至少 12 字的独立长口令，勿用访问码。口令遗失无法找回，请与文件分开保管。":
+        "仅在本机解密。请使用本人备份，核对后再追加。不会替换已有项目，已到期的提醒只显示状态。";
+    el("chooseFile").hidden=exporting;
+    el("repeatPassword").hidden=!exporting;
+    el("fileInputs").hidden=el("filePrepare").hidden=false;
+    el("fileDetails").hidden=el("fileCommit").hidden=true;
+    el("filePrepare").textContent=exporting?"加密并下载":"解密预览";
+    el("filePrepare").disabled=exporting&&!book.length;
+    if(el("filePrepare").disabled)badge("fileHint","本页列表为空。如有浏览器副本，请先恢复。","warn");
+    fileDialog.showModal();
+}
+el("exportBook").onclick=()=>startBookFile(true);
+el("importBook").onclick=()=>startBookFile(false);
+
+// Recheck software access as for a local tool. Only the ordinary state request
+// crosses the network. A closed or superseded dialog cannot use a late response.
+function sameBook(s){
+    return s===fileSession&&fileDialog.open&&state?.software&&state.view===s.view&&
+        book===s.rows&&vault===s.store&&vault?.copy===s.copy;
+}
+async function authorizeBook(s){
+    if(!sameBook(s))throw Error();
+    const auth=await send({op:"state"});
+    if(!sameBook(s)||!auth?.software||auth.view!==s.view||auth.actions?.chat!=="")throw Error();
+}
+function previewBook(s,rows){
+    const extra=[];
+    let duplicate=0,conflict=0;
+    for(const row of rows){
+        const same=entry=>entry.kind===row.kind&&entry.text===row.text;
+        const exact=entry=>same(entry)&&entry.due===row.due;
+        let status="追加";
+        if(book.some(exact)||extra.some(exact)){status="重复，跳过";duplicate++;}
+        else if(book.some(same)){
+            const due=book.find(same).due;
+            status="时间冲突，保留本页（"+(due?new Date(due).toLocaleString("zh-CN"):"未计时")+"）";
+            conflict++;
+        }
+        else extra.push(row);
+        const li=document.createElement("li");
+        li.textContent=status+" · "+bookName(row.kind)+" · "+row.text+
+            (row.due?" · "+(row.due<=Date.now()?"已到期 ":"")+new Date(row.due).toLocaleString("zh-CN"):"");
+        el("fileRows").append(li);
+    }
+    const reason=!vault?"无法使用此浏览器的加密存储。":
+        vault.copy!==null&&!vault.active?"请先恢复本机副本或重试保存。":
+        !navigator.locks?"请使用支持网页锁的新版浏览器。":
+        book.length+extra.length>100?"合计超过 100 项，未导入。":
+        !extra.length?"没有可追加项。":"";
+    badge("fileHint","备份含"+bookCounts(rows)+"。\n可追加 "+extra.length+" 项，重复 "+duplicate+
+        " 项，时间冲突 "+conflict+" 项。重复和冲突都跳过。\n"+
+        (reason||"确认后将本页全部内容一起加密保存到当前码，后续更改自动保存。"),reason?"warn":"");
+    el("fileDetails").hidden=false;
+    el("fileInputs").hidden=el("filePrepare").hidden=true;
+    if(!reason){
+        s.next=[...book,...extra];
+        el("fileCommit").disabled=false;
+        el("fileCommit").hidden=false;
+    }
+}
+async function commitBook(s){
+    const store=s.store;
+    const copy=await encryptedCopy(store,s.next);
+    await authorizeBook(s);
+    // Never queue an already-authorized import behind another tab.
+    await navigator.locks.request("bian-book-write",{ifAvailable:true},lock=>{
+        if(!lock||!sameBook(s)||localStorage.getItem(store.slot)!==s.copy)throw Error();
+        // One atomic storage write. No in-memory replacement on quota failure.
+        localStorage.setItem(store.slot,copy);
+        store.copy=copy;store.active=true;store.retry=false;store.saved=book=s.next;
+        appliedDraft="";bookFocus=null;
+        displayBook();
+        storageStatus("已导入并加密保存，后续更改自动保存。");
+        closeBookFile();
+        badge("fileStatus","已追加 "+(book.length-s.rows.length)+" 项。请核对便签、待办与时间。");
+    });
+}
+el("fileCommit").onclick=async()=>{
+    const s=fileSession;
+    if(!s?.next||el("fileCommit").disabled)return;
+    el("fileCommit").disabled=true;
+    badge("fileHint","正在核验并保存…");
+    try{await commitBook(s);}
+    catch(error){
+        if(s!==fileSession)return;
+        if(error===401){logout(failures[401]);return;}
+        badge("fileHint","未导入。请检查授权、存储空间和其他页面的更改，再重新预览。","warn");
+    }
+};
+el("filePrepare").onclick=async()=>{
+    const s=fileSession;
+    if(!s||el("filePrepare").disabled||s.next)return;
+    const password=el("bookPassword").value,source=el("bookSource").files[0];
+    const matches=password===el("bookRepeat").value;
+    el("bookPassword").value=el("bookRepeat").value="";
+    if(!password||s.exporting&&(!matches||Array.from(password.trim()).length<12||
+        password.includes(token)||/^[a-z0-9_-]{43}$/i.test(password.trim()))){
+        badge("fileHint","请检查口令。导出时两次输入须相同，至少 12 字，不能含访问码。","warn");return;
+    }
+    if(!s.exporting&&(!source||source.size>fileLimit)){
+        badge("fileHint","请选择不超过 100 KiB 的备份文件。","warn");return;
+    }
+    el("filePrepare").disabled=true;
+    el("fileInputs").hidden=true;
+    badge("fileHint","正在本机处理…");
+    try{
+        await writing;
+        if(!sameBook(s))throw Error();
+        const result=s.exporting?await sealBook(s.rows,password):await openBookFile(source,password);
+        await authorizeBook(s);
+        if(!s.exporting){clearFileInputs();previewBook(s,result);return;}
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(result);
+        link.download="bian-"+Date.now()+".bian";
+        try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
+        closeBookFile();
+        badge("fileStatus","已请求下载。换码前请确认文件已存到本机，再点「预览与导入」核对后取消。");
+    }catch(error){
+        if(s!==fileSession)return;
+        if(error===401){logout(failures[401]);return;}
+        el("filePrepare").disabled=false;
+        el("fileInputs").hidden=false;
+        badge("fileHint",s.exporting?"未导出。请检查授权、列表变化和疑似凭据，重新打开后再试。":
+            "无法验证。请检查口令、文件、授权和列表状态。未更改本页。","warn");
+    }
+};
+
+const armed=new WeakSet();
 function displayBook(){
     for(const timer of timers)clearTimeout(timer);
     timers.clear();el("alarm").hidden=true;
@@ -811,9 +1031,10 @@ function displayBook(){
         remove.textContent=kind==="notes"?"删除":due&&!overdue?"取消":"完成";
         remove.onclick=()=>{bookFocus=null;book=book.filter(entry=>entry!==row);displayBook();persist();};
         item.append(label,remove);el(kind).append(item);
-        if(overdue){
+        if(overdue&&armed.delete(row)){
             el("alarm").hidden=!el("tasks").hidden;el("alarm").textContent="有提醒到期，去任务查看";
-        }else if(due){
+        }else if(due&&!overdue){
+            armed.add(row);
             timers.add(setTimeout(displayBook,Math.min(Math.max(1,due-Date.now()),2147483647)));
         }
     }
