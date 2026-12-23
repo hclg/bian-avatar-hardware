@@ -224,7 +224,14 @@ async def run(args,root,stack):
                       finish=item.get("finish"),tokens=item.get("tokens"))
             if count:
                 payload=item["payload"]
-                assert payload["messages"][1:]==history[-4:]+[dict(role="user",content=question)]
+                current=question
+                if case=="chat" and index==1 and not args.baseline:
+                    # The current user request alone can carry the resolved
+                    # literal. The preceding history must still be verbatim.
+                    first=history[-1]["content"].removeprefix("春天有").split("、")[0]
+                    current+="\n请在问候中原样使用「"+first+"」。"
+                    data["submitted"]=payload["messages"]
+                assert payload["messages"][1:]==history[-4:]+[dict(role="user",content=current)]
                 assert payload["max_tokens"]==128 and not payload["stream"]
                 if case=="original":
                     async with http.post(model+"/apply-template",headers=headers,

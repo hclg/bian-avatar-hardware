@@ -68,9 +68,15 @@ async def check(args,root,stack):
             return response.status==200
 
     calls=[]
-    async def model(role):
+    # Reserve a port without listening. Both products must explain the
+    # missing inference service and recover on the user's next question.
+    def reserve():
+        sock=stack.enter_context(socket.socket())
+        sock.bind(("127.0.0.1",0))
+        return sock,sock.getsockname()[1],secrets.token_hex(24)
+
+    async def model(role,sock,observed,key):
         number=port()
-        key=secrets.token_hex(24)
         private=root/(role+".secret")
         private.write_text(key)
         argv=command(args.binary,args.model,small=True,key_file=private,port=number)
@@ -92,16 +98,15 @@ async def check(args,root,stack):
         runner=web.AppRunner(app,access_log=None)
         await runner.setup()
         stack.push_async_callback(runner.cleanup)
-        observed=port()
+        sock.close()
         await web.TCPSite(runner,"127.0.0.1",observed).start()
-        return observed,key
 
     def prompts(tag):
         # Free chat must still hit the actual model, outside transcription rules.
         return f"我的花园取名为「{tag}」。请告诉我花园的名字。","刚才花园叫什么名字？只输出名字。"
 
     # The PC is first. No gateway process, bridge, rover URL or robot env.
-    pc_model,pc_key=await model("pc")
+    idle_pc,pc_model,pc_key=reserve()
     pc_port=port()
     pc_url=f"http://127.0.0.1:{pc_port}"
     run(python(hub),hub/"scripts/bian_init.py","pc","pc","--tasks","--model-port",str(pc_model))
@@ -116,12 +121,28 @@ async def check(args,root,stack):
         await until(lambda: healthy(pc_url+"/health"))
         return process
     process=await boot()
+    offline=await asyncio.create_subprocess_exec("dotnet",args.native,str(pc_port),"brain",
+        "请说一句关于晚霞的问候。","你好",cwd=root,env=dict(env,**pc_env),stdout=subprocess.PIPE)
+    lines=(await asyncio.wait_for(offline.communicate(),25))[0].decode().strip().splitlines()
+    assert offline.returncode==0 and "模型是否已启动" in lines[0] and "我在" in lines[1] and not calls,lines
+    print(json.dumps(dict(native_missing=lines),ensure_ascii=False),flush=True)
+    await model("pc",idle_pc,pc_model,pc_key)
     tag=str(1000+secrets.randbelow(9000))
     native=await asyncio.create_subprocess_exec("dotnet",args.native,str(pc_port),"brain",*prompts(tag),
              cwd=root,env=dict(env,**pc_env),stdout=subprocess.PIPE)
     lines=(await asyncio.wait_for(native.communicate(),60))[0].decode().strip().splitlines()
     print(json.dumps(dict(native=lines,expected=tag),ensure_ascii=False),flush=True)
     assert native.returncode==0 and len(lines)==2 and all(tag in line for line in lines)
+    before=len(calls)
+    native=await asyncio.create_subprocess_exec("dotnet",args.native,str(pc_port),"brain",
+        "春天有哪些花？","选一种，写一句简短的问候。",cwd=root,env=dict(env,**pc_env),stdout=subprocess.PIPE)
+    lines=(await asyncio.wait_for(native.communicate(),30))[0].decode().strip().splitlines()
+    assert native.returncode==0 and len(calls)==before+2
+    assert lines==[call["answer"] for call in calls[before:]]
+    chosen=lines[0].removeprefix("春天有").split("、")[0]
+    assert [m["content"] for m in calls[-1]["messages"][-3:-1]]==["春天有哪些花？",lines[0]]
+    print(json.dumps(dict(native_list=lines,requests=len(calls)-before,submitted=calls[-1]["messages"],
+                          named=chosen in lines[1]),ensure_ascii=False),flush=True)
     async def local(message):
         async with http.post(pc_url+"/api/v4/local",headers={"Authorization":"Bearer "+pc_env["BIAN_DESKTOP_TOKEN"]},
                 json=dict(message=message,event_id=secrets.token_hex(16))) as r:
@@ -150,7 +171,7 @@ async def check(args,root,stack):
     print("PASS PC alone, real C# client, private approval/readback and reminder cancellation",flush=True)
 
     # Software owner initialization before any Hub connects.
-    cloud_model,cloud_key=await model("gateway")
+    idle_gateway,cloud_model,cloud_key=reserve()
     public,service=port(),port()
     origin=f"https://localhost:{public}"
     run(python(gateway),gateway/"scripts/bian_init.py","software","web","--personal-continuation","--origin",origin,
@@ -199,12 +220,54 @@ async def check(args,root,stack):
             if route.request.url.startswith(origin+"/companion/") else route.abort())
         page=await context.new_page()
         page.set_default_timeout(15000)
+        await page.add_init_script("Object.defineProperty(window,'documentPictureInPicture',{value:null})")
         await page.goto(origin+"/companion/")
+        await page.click("#login summary")
+        await expect(page.locator("#login details")).to_contain_text("单独启动")
+        await page.screenshot(path=args.screens/(name+"-first.png"),full_page=True)
         await page.fill("#token",auth["Authorization"][7:])
         await page.click("#loginForm button")
         await expect(page.locator("#robot")).to_have_text("未授权")
         await expect(page.locator("#stop")).to_be_disabled()
+        before=len(calls)
+        await page.fill("#text","说一句关于晚霞的问候。")
+        await page.click("#ask")
+        await expect(page.locator("#messages")).to_contain_text("模型是否已启动",timeout=16000)
+        await page.locator(".chips button").first.click()
+        await expect(page.locator("#messages")).to_contain_text("不用连接机器人")
+        assert len(calls)==before
+        await page.screenshot(path=args.screens/(name+"-missing.png"))
+        await page.click("#human")
+        await expect(page.locator("#human")).to_have_attribute("aria-pressed","true")
+        await page.evaluate("async()=>{const image=new Image();image.src='pair.png';await image.decode()}")
+        await page.screenshot(path=args.screens/(name+"-human.png"))
+        await page.click("#float")
+        await expect(page.locator("#windowNote")).to_contain_text("页内")
+        previous=await page.locator("#companion").bounding_box()
+        await page.click("#larger")
+        assert (await page.locator("#companion").bounding_box())["width"]>previous["width"]
+        await page.click("#swap")
+        await expect(page.locator("#miniature")).to_have_attribute("aria-pressed","true")
+        assert await page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert await page.evaluate("""() => {
+            for(const selector of ["#ask","#text",'nav [data-page="home"]']){
+                const item=document.querySelector(selector),r=item.getBoundingClientRect();
+                if(!item.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))return false;
+            }
+            return true;
+        }""")
+        await page.screenshot(path=args.screens/(name+"-fallback.png"))
+        await page.click("#fold")
+        await expect(page.locator("#companion")).to_be_hidden()
+        await page.click('nav [data-page="settings"]')
+        await page.click("#logout")
+        await expect(page.locator("#login")).to_be_visible()
+        await page.fill("#token",auth["Authorization"][7:])
+        await page.click("#loginForm button")
+        await expect(page.locator("#robot")).to_have_text("未授权")
         clients.append((name,page,str((5000 if clients else 1000)+secrets.randbelow(4000))))
+    await model("gateway",idle_gateway,cloud_model,cloud_key)
+    print("PASS two cold logins, unavailable model, basic greeting, two forms, inline fallback, logout and re-entry",flush=True)
     assert clients[0][2]!=clients[1][2]
     for turn in (0,1):
         for name,page,tag in clients:
@@ -456,6 +519,8 @@ async def check(args,root,stack):
     assert await phone.evaluate("document.getElementById('topic').scrollWidth<=innerWidth")
     await phone.screenshot(path=args.screens/"mobile-topic.png")
     await phone.click("#topicTake")
+    await expect(phone.locator("#topic")).not_to_be_visible()
+    await expect(phone.locator("#messages div")).to_have_count(2)
     await expect(phone.locator("#messages")).to_contain_text("本人接续")
     sender.stdin.write(b"done\n")
     assert await asyncio.wait_for(sender.wait(),8)==0 and len(calls)==count+1
@@ -544,6 +609,81 @@ async def check(args,root,stack):
     await phone.click("#topicClose")
     await expect(phone.locator("#topic")).not_to_be_visible()
     print("PASS mobile to native owner, only the new selected pair, one inference",flush=True)
+    async def fresh_page(page):
+        await page.click('nav [data-page="memory"]')
+        await page.click("#forget")
+        await page.click('nav [data-page="home"]')
+        await expect(page.locator("#messages")).to_be_empty()
+
+    async def browser_turn(page,question):
+        rows=page.locator("#messages div")
+        n=await rows.count()
+        total=len(calls)
+        await page.fill("#text",question)
+        await page.click("#ask")
+        await expect(rows).to_have_count(n+2)
+        assert len(calls)==total+1 and calls[-1]["role"]=="gateway"
+        assert await rows.last.locator("span").inner_text()==calls[-1]["answer"]
+        return calls[-1]["answer"]
+
+    async def share_first(page,question,filename):
+        await page.click("#topicOpen")
+        await expect(page.locator("#topicItems option")).to_have_count(3)
+        await page.select_option("#topicItems",index=1)
+        await expect(page.locator("#pairPreview")).to_contain_text(question)
+        await page.screenshot(path=args.screens/filename)
+        await page.click("#topicShare")
+        await expect(page.locator("#displayCode")).to_be_visible()
+        return await page.inner_text("#displayCode")
+
+    await fresh_page(desk)
+    before=len(calls)
+    question="春天有哪些花？"
+    response=await browser_turn(desk,question)
+    chosen=response.removeprefix("春天有").split("、")[0]
+    await browser_turn(desk,"天空是蓝色的。请只说天空的颜色。")
+    code=await share_first(desk,question,"desktop-list.png")
+    await phone.click("#topicOpen")
+    await phone.fill("#topicCode",code)
+    await phone.click("#topicPeek")
+    await expect(phone.locator("#topicTake")).to_be_visible()
+    preview=await phone.inner_text("#pairPreview")
+    assert response in preview and "天空" not in preview and not await phone.input_value("#topicCode")
+    await phone.screenshot(path=args.screens/"mobile-list.png")
+    await phone.click("#topicTake")
+    await expect(phone.locator("#topic")).not_to_be_visible()
+    await expect(phone.locator("#messages div")).to_have_count(2)
+    await expect(phone.locator("#messages")).to_contain_text("本人接续")
+    await expect(phone.locator("#messages")).to_contain_text(response)
+    await desk.click("#topicClose")
+    await expect(desk.locator("#topic")).not_to_be_visible()
+    assert len(calls)==before+2
+    follow="选一种，写一句简短的问候。"
+    result=await browser_turn(phone,follow)
+    assert len(calls)==before+3
+    assert [m["content"] for m in calls[-1]["messages"][1:-1]]==[question,response]
+    assert calls[-1]["messages"][-1]["content"].startswith(follow)
+    await phone.screenshot(path=args.screens/"mobile-greeting.png")
+    print(json.dumps(dict(desktop_to_phone=preview,submitted=calls[-1]["messages"],
+                          final=result,named=chosen in result,requests=len(calls)-before),ensure_ascii=False),flush=True)
+
+    await fresh_page(phone)
+    question="题目是「风铃草」。请只说题目。"
+    response=await browser_turn(phone,question)
+    await browser_turn(phone,"天空是蓝色的。请只说天空的颜色。")
+    code=await share_first(phone,question,"mobile-subject.png")
+    follow="请用刚才的题目写一句简短的问候。"
+    receiver=await terminal("receive",follow)
+    receiver.stdin.write((code+"\n").encode())
+    assert await line(receiver)==question and len(calls)==before+5
+    receiver.stdin.write(b"confirm\n")
+    result=await line(receiver)
+    assert await asyncio.wait_for(receiver.wait(),8)==0 and len(calls)==before+6
+    check_topic(question,response,follow+"\n请在问候中原样使用「风铃草」。","风铃草")
+    assert result==calls[-1]["answer"]
+    await phone.click("#topicClose")
+    await expect(phone.locator("#topic")).not_to_be_visible()
+    print("PASS greetings after one-turn selection desktop to mobile and mobile to native, no other context",flush=True)
     if args.mixed:
         await registered_offline(gateway,root,cfg,service,public,link,cloud_key,auth,api,
                                  cloud_service,stack,clients,calls,prompts,event,select,turn_on)
