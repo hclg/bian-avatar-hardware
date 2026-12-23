@@ -31,6 +31,9 @@ class Hub:
         if "owner_chat" in config and (type(config["owner_chat"]) is not bool or
                 config["owner_chat"] and (not config.get("bridge_url") or not bian_owner.local(config,"llm"))):
             raise ValueError("owner_chat requires a bridge and a local primary model")
+        if "software_chat" in config and (type(config["software_chat"]) is not bool or
+                config["software_chat"] and (not config.get("bridge_url") or not bian_owner.local(config,"llm"))):
+            raise ValueError("software_chat needs an explicit bridge and local primary model")
         bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
@@ -72,6 +75,8 @@ class Hub:
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
+        self.software_chat = config.get("software_chat") is True
+        self.software_epoch = secrets.token_hex(16)
         self.owner_chat = config.get("owner_chat") is True
         self.owner_events = Deliveries(config["database"], "browser:" + config.get("profile", ""))
         self.seen = {}
@@ -204,6 +209,8 @@ class Hub:
             return {"allow": False}
         if not self.compatible:
             return {}
+        if device is None and op in ("software_capabilities", "software_chat"):
+            return await self.software_dispatch(data)
         sid = data.get("peer_session")
         if (not isinstance(device,str) or not re.fullmatch("[a-f0-9]{32}",device)
                 or not isinstance(sid,str) or not re.fullmatch("[a-f0-9]{32}",sid)):
@@ -290,6 +297,39 @@ class Hub:
             return session.bridge(data)
         return {}
 
+    async def software_dispatch(self, data):
+        # Dedicated opt-in. Never create a paired voice peer or call desktop().
+        if not self.software_chat:
+            return {"software_chat":False}
+        if data["op"] == "software_capabilities":
+            return dict(software_chat=True, epoch=self.software_epoch)
+        socket = self.control.socket
+        def current():
+            return (self.software_chat and self.compatible and socket is self.control.socket
+                    and data.get("epoch")==self.software_epoch and time.time()<data["expires"])
+        text, event = data.get("text"), data.get("event")
+        if (not current() or self.busy or not isinstance(text,str) or not 0<len(text.strip())<=180
+                or not isinstance(event,str) or not bian_owner.EVENT.fullmatch(event)):
+            return {}
+        self.busy = True
+        try:
+            if await self.owner_events.admit(event)!="new" or not current():
+                return {}
+            turn = self.meter.turn()
+            outcome = "unavailable"
+            try:
+                answer = await self.provider.chat(text,[],turn,primary_only=True)
+                if current():
+                    outcome = "replied"
+                    return dict(epoch=self.software_epoch,answer=answer)
+            except (Unavailable,TimeoutError,OSError):
+                pass
+            finally:
+                turn.defer(outcome)
+            return {}
+        finally:
+            self.busy = False
+
     async def outbound(self):
         async def reject_redirect(*args):
             raise ValueError("bridge redirects disabled")
@@ -321,6 +361,7 @@ class Hub:
                         if self.timed:
                             self.timing = HubProbe()
                             self.timing.loop.start()
+                        self.software_epoch = secrets.token_hex(16)
                         self.connected = True
                         self.control.socket = ws
                         async for msg in ws:

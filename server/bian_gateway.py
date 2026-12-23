@@ -139,25 +139,52 @@ class Gateway:
         self.cfg = config
         if type(config.get("voice_timing",False)) is not bool:
             raise ValueError("voice_timing must be boolean")
-        self.registry = config.get("registry")
-        if "registry" in config and not self.registry:
-            raise ValueError("missing device registry")
-        self.token = None if self.registry else secret("BIAN_ROVER_TOKEN")
-        self.device = os.environ["BIAN_DEVICE_ID"].lower()
-        self.client = os.environ["BIAN_CLIENT_ID"]
-        if (
-            not self.device
-            or not self.client
-            or not self.device.isascii()
-            or not self.client.isascii()
-        ):
-            raise ValueError("empty rover identity")
-        self.ident = identity.key(self.device, self.client)
-        credential = (identity.active(self.registry, self.ident) if self.registry
-                      else identity.digest(self.token))
-        if not credential:
-            raise ValueError("register the device before startup")
-        self.alias = self.pair_id(credential)
+        self.software_only = config.get("software_only", False)
+        software = config.get("software_owner", False)
+        if (type(self.software_only) is not bool or type(software) is not bool
+                or software and not bian_owner.settings(config)):
+            raise ValueError("software access requires owner settings")
+        if self.software_only:
+            if (not software or any(key in config for key in (
+                    "registry", "advertise", "legacy_discovery", "offer_release", "asr", "tts",
+                    "require_voice", "agent", "condition_reads", "fallback", "ota_port"))
+                    or config.get("llm") and not bian_owner.local(config, "llm")):
+                raise ValueError("use software_owner without board settings or paid providers")
+            self.registry = self.token = self.device = self.client = self.ident = self.alias = None
+        else:
+            self.registry = config.get("registry")
+            if "registry" in config and not self.registry:
+                raise ValueError("missing device registry")
+            self.token = None if self.registry else secret("BIAN_ROVER_TOKEN")
+            self.device = os.environ["BIAN_DEVICE_ID"].lower()
+            self.client = os.environ["BIAN_CLIENT_ID"]
+            if (
+                not self.device
+                or not self.client
+                or not self.device.isascii()
+                or not self.client.isascii()
+            ):
+                raise ValueError("empty rover identity")
+            self.ident = identity.key(self.device, self.client)
+            credential = (identity.active(self.registry, self.ident) if self.registry
+                          else identity.digest(self.token))
+            if not credential:
+                raise ValueError("register the device before startup")
+            self.alias = self.pair_id(credential)
+            self.endpoint = config["advertise"]
+            u = urlsplit(self.endpoint)
+            if (
+                not u.hostname
+                or u.username
+                or u.password
+                or u.query
+                or u.fragment
+                or not (
+                    u.scheme == "wss"
+                    or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1"))
+                )
+            ):
+                raise ValueError("advertise a wss endpoint or ws loopback")
         self.link = Broker(
             secret("BIAN_LINK_TOKEN") if config.get("bridge") is True else None
         )
@@ -176,20 +203,6 @@ class Gateway:
             identity.route(config["offer_release"]["url"], "https")
             if not re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){2}", config["offer_release"]["version"]):
                 raise ValueError("invalid release version")
-        self.endpoint = config["advertise"]
-        u = urlsplit(self.endpoint)
-        if (
-            not u.hostname
-            or u.username
-            or u.password
-            or u.query
-            or u.fragment
-            or not (
-                u.scheme == "wss"
-                or (u.scheme == "ws" and u.hostname in ("127.0.0.1", "::1"))
-            )
-        ):
-            raise ValueError("advertise a wss endpoint or ws loopback")
         self.version = config.get("version", 1)
         if self.version not in (1, 2, 3):
             raise ValueError("unsupported protocol")
@@ -198,10 +211,12 @@ class Gateway:
             raise ValueError("invalid addressing mode")
         self.providers = Providers(config)
         budget = self.providers.budget
-        self.delivery = Deliveries(budget.path, "gateway:" + self.ident) if budget.limit else None
+        self.delivery = Deliveries(budget.path, "gateway:" + (self.ident or "software")) if budget.limit else None
         self.meter = Meter(config.get("journal"), config.get("prices"), role="gateway")
         self.active = None
-        self.console = bian_owner.Console(self) if bian_owner.settings(config) else None
+        self.software = bian_owner.Console(self, software=True) if software else None
+        self.console = (self.software if self.software_only else
+                        bian_owner.Console(self) if bian_owner.settings(config) else None)
         self.seen = {}
         self.stop_workers = None
         self.stop_slots = asyncio.BoundedSemaphore(2)
@@ -453,11 +468,13 @@ class Gateway:
             app.on_startup.append(self.start_workers)
             app.on_cleanup.append(self.close_stop_workers)
             app.on_cleanup.append(self.flush_usage)
-            app.router.add_get("/xiaozhi/v1/", self.socket)
+            if not self.software_only:
+                app.router.add_get("/xiaozhi/v1/", self.socket)
             if self.link.token:
                 app.router.add_get("/bian/hub", self.link.connect)
-                app.router.add_get("/bian/uplink", uplink)
-        if side != "voice":
+                if not self.software_only:
+                    app.router.add_get("/bian/uplink", uplink)
+        if side != "voice" and not self.software_only:
             for method in ("GET", "POST"):
                 app.router.add_route(method, "/xiaozhi/ota/", self.ota)
         return app

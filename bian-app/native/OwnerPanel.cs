@@ -28,7 +28,7 @@ internal sealed class OwnerPanel : StackPanel
 
     public OwnerPanel()
     {
-        Children.Add(Line("仅使用专用限时主人码。不会转交本机历史、桌面令牌、文件或审批。退出清空面板，撤销需维护者操作。"));
+        Children.Add(Line("输入限时软件码即可聊天，无需机器人。设备操作需另用设备主人码。不会转交本机历史、桌面令牌、文件或审批。退出清空面板，撤销需维护者操作。"));
         try{
             Children.Add(Line("受信来源  "+OwnerClient.ValidateOrigin(origin).GetLeftPart(UriPartial.Authority)));
         }catch{
@@ -94,11 +94,13 @@ internal sealed class OwnerPanel : StackPanel
         if(next==null){status.Text=client==null?"还未连接":"网关失联，不会补发。";return;}
         var pc=next["computer"]?.ToString() switch{
             "paired"=>"已配对","unpaired"=>"未配对","offline"=>"离线","disabled"=>"未启用",
-            "no_device"=>"桥在线","incompatible"=>"需升级",_=>"未核实"};
+            "ready"=>"本机模型可选","restricted"=>"未授权","no_device"=>"桥在线","incompatible"=>"需升级",_=>"未核实"};
         var model=next["model"]?.GetValue<bool>()==true?"网关规则与本地模型":"网关规则";
         var robot=next["device"]?.GetValue<bool>()==true?"在线":"离线";
-        status.Text=$"{model} · 电脑{pc} · 机器人{robot}。"+string.Join("。",limits)
-            +(once.IsEnabled?"":" 电脑转交需当前配对与模型授权。")
+        var software=next["software"]?.GetValue<bool>()==true;
+        if(software)robot="未授权";
+        status.Text=(software?"软件会话 · 网关本地模型最多保留两轮，15 分钟闲置失效。":"")+$"{model} · 电脑{pc} · 机器人{robot}。"+string.Join("。",limits)
+            +(once.IsEnabled?"":software?" 转交需电脑开启软件问答授权。":" 电脑转交需当前配对与模型授权。")
             +(next["playing"]?.GetValue<bool>()==true?" 正在播报。":"");
     }
 

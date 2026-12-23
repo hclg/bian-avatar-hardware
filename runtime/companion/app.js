@@ -1,9 +1,9 @@
 "use strict";
 const el = id => document.getElementById(id);
-const pcNames = {offline:"离线", disabled:"未启用", incompatible:"需要升级", unknown:"未核实",
+const pcNames = {ready:"本机模型可选", restricted:"未授权", offline:"离线", disabled:"未启用", incompatible:"需要升级", unknown:"未核实",
     unpaired:"未配对", paired:"已配对", no_device:"桥在线"};
 const labels = {gateway:"云端 · 本地规则", gateway_model:"云端 · 模型回答，非操作回执", windows_model:"电脑 · 模型回答，非操作回执"};
-let token = "", state = null, generation = 0, poll = 0, pending = false, sequence = 0, brakeSequence = 0;
+let thread="", token = "", state = null, generation = 0, poll = 0, pending = false, sequence = 0, brakeSequence = 0;
 const failures = {400:"请求格式有误。",401:"访问码无效、已过期或已撤销，请重新连接。",
     403:"访问来源不匹配。",409:"连接已变化或请求重复，未重发。请刷新核对。",
     429:"上次请求尚未结束，未排队。",503:"当前无法核验请求，请稍后检查。"};
@@ -73,10 +73,20 @@ function render(s) {
     el("model").textContent=!s?"云端连接中断。":s.model?"优先使用云端规则。已配置本地模型，可用性以本次应答为准。":
         "基础问答由云端处理。"+(s.windows?"可单次选择电脑模型。":"未配置可用的本地模型。");
     if(s&&!s.actions)el("model").textContent="请成套升级网关，操作已禁用。";
+    if(s?.software){
+        badge("robot","未授权");
+        badge("headline","软件陪伴 · 无需机器人");
+        badge("route","软件码没有设备权限。请退出后使用另行签发的设备主人码。");
+        badge("note","设备读数、车端收音、播报和制动均不可用。");
+        badge("pcNote",s.windows?"可逐次授权电脑回答当前问题，不转交历史、任务或私人记忆。":
+            "转交需电脑在线并单独开启软件问答授权。无需配对机器人。");
+        badge("model","软件会话 · "+(s.model?"网关本地模型保留最近两轮，闲置 15 分钟失效。":"网关仅基础问答，未配置本地模型。"));
+    }
     el("permission").hidden=!s?.windows;
     controls();
 }
 function bubble(text,source) {
+    el("forget").textContent="清空本页对话";
     const div=document.createElement("div");
     if (!source) div.className="mine";
     else {
@@ -119,6 +129,7 @@ async function action(op,text) {
     if(op==="chat"){
         stopListening();
         if(el("usePc").checked && state.windows)data.windows=state.windows;
+        if(state.software)data.thread=thread;
         el("usePc").checked=false;
         bubble(text);
         el("text").value="";
@@ -153,6 +164,7 @@ async function action(op,text) {
 el("loginForm").onsubmit=async e=>{
     e.preventDefault();
     generation++;
+    thread=crypto.randomUUID().replaceAll("-","");
     token=el("token").value.trim();el("token").value="";
     if(!token)return;
     el("loginNote").textContent="正在核验设备授权…";
@@ -207,6 +219,7 @@ el("jot").onsubmit=e=>{
     el("memo").value="";
 };
 el("forget").onclick=()=>{
+    thread=crypto.randomUUID().replaceAll("-","");
     el("messages").replaceChildren();lastReply="";window.speechSynthesis?.cancel();
     el("forget").textContent="已清空本页对话";
 };
@@ -324,7 +337,7 @@ el("larger").onclick=()=>resize(40);
 el("smaller").onclick=()=>resize(-40);
 window.addEventListener("resize",()=>resize(0));
 function resetPage(){
-    fold();stopListening();openPage("home");window.speechSynthesis?.cancel();
+    thread="";fold();stopListening();openPage("home");window.speechSynthesis?.cancel();
     for(const timer of timers)clearTimeout(timer);
     timers.clear();lastReply="";
     for(const id of ["queue","notes","cost","pcNote","note","route","headline","alarm"])el(id).replaceChildren();

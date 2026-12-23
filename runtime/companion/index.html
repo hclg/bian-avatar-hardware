@@ -21,10 +21,11 @@
     <h1>我在，<br>今天想聊点什么？</h1>
     <form id="loginForm" autocomplete="off">
       <label for="token">主人访问码</label>
-      <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="请输入专用访问码">
+      <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="软件码或设备主人码">
       <button class="primary">连接彼岸</button>
     </form>
     <p class="hint" role="status" id="loginNote">访问码只在本页内存中使用。请勿输入设备密钥。</p>
+    <details><summary>第一次使用，没有机器人？</summary><p>在自己的服务主机运行随包的 bian_init.py software，使用生成的限时软件码。托管用户请向维护者领取。聊天无需绑定机器人。</p></details>
   </section>
   <div id="panel" hidden>
     <nav aria-label="主菜单">
@@ -40,7 +41,7 @@
       <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
       <div class="dock">
         <p id="model"></p>
-        <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 基础问答仍由网关处理</label>
+        <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 只转本题，基础问答仍由网关处理</label>
         <form id="question" class="composer">
           <button id="more" type="button" aria-label="打开设备">＋</button>
           <input id="text" required maxlength="180" placeholder="和彼岸说点什么…" aria-label="文字问题" autocomplete="off">

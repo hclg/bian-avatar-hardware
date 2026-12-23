@@ -50,9 +50,9 @@ def check(config):
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")
-    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat"}.intersection(config):
+    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat", "software_chat"}.intersection(config):
         raise ValueError("profiles, tasks and memory belong on the Windows Hub")
-    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing", "owner_database", "owner_origin"}.intersection(config):
+    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing", "owner_database", "owner_origin", "software_only", "software_owner"}.intersection(config):
         raise ValueError("device and speech settings belong on the gateway")
     if "condition_reads" in config and (role != "gateway" or type(config["condition_reads"]) is not bool
             or config["condition_reads"] and config.get("bridge") is not True):
@@ -66,6 +66,7 @@ def check(config):
     ports = (
         [config.get("hub_port", 8010)]
         if role == "hub"
+        else [config.get("voice_port", 8000)] if config.get("software_only") is True
         else [config.get("voice_port", 8000), config.get("ota_port", 8003)]
     )
     if any(type(n) is not int or not 1 <= n <= 65535 for n in ports) or len(set(ports)) != len(ports):
@@ -116,7 +117,8 @@ def check(config):
             raise ValueError("missing voice")
     if role == "gateway":
         gateway = Gateway(config)
-        Codec(config.get("libopus"), 60).close()
+        if not gateway.software_only:
+            Codec(config.get("libopus"), 60).close()
         return gateway
     else:
         if not config.get("database"):
@@ -128,6 +130,8 @@ def check(config):
 def applications(config, gateway=None):
     if config["role"] == "gateway":
         gateway = gateway or Gateway(config)
+        if gateway.software_only:
+            return [(config.get("voice_port", 8000), gateway.application("voice"))]
         return [
             (config.get("voice_port", 8000), gateway.application("voice")),
             (config.get("ota_port", 8003), gateway.application("ota")),

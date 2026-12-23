@@ -4,6 +4,14 @@ using Bian;
 
 // Keep both clients on the test runner's ephemeral loopback servers.
 var port = int.Parse(args[0]);
+if (args.Length==4 && args[1]=="brain") {
+    if (!DesktopClient.ScopedHub || port.ToString()!=Environment.GetEnvironmentVariable("BIAN_HUB_PORT")
+        || Environment.GetEnvironmentVariable("BIAN_ROVER_URL")!=null)throw new Exception();
+    foreach(var question in args[2..])
+        Console.WriteLine(await DesktopClient.Chat(question,true,"","talk",Array.Empty<Turn>(),
+            _=>{},CancellationToken.None,localOnly:true));
+    return;
+}
 var rover = new Uri(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")!);
 if (!rover.IsLoopback || !DesktopClient.ScopedHub) throw new InvalidOperationException();
 if (port.ToString() != Environment.GetEnvironmentVariable("BIAN_HUB_PORT")) throw new Exception();

@@ -62,13 +62,23 @@ def scope(ident, fingerprint):
     return identity.digest("owner-v1:" + ident + ":" + fingerprint)
 
 
-def provision(cfg, device, client, output=None, hours=24):
+SOFTWARE = "software-owner-v1"
+
+
+def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False):
     """Local CLI only. The device key never becomes a browser credential."""
-    path, _ = settings(cfg) or (None,None)
-    if (not path or path.is_symlink() or not 1 <= hours <= 168
-            or (device.lower(),client) != (os.environ["BIAN_DEVICE_ID"].lower(),os.environ["BIAN_CLIENT_ID"])):
-        raise ValueError("check explicit target and owner settings")
-    ident = identity.key(device,client)
+    path, origin = settings(cfg) or (None,None)
+    if not path or path.is_symlink() or not 1 <= hours <= 168:
+        raise ValueError("invalid owner settings")
+    if software:
+        if cfg.get("software_owner") is not True or device is not None or client is not None:
+            raise ValueError("enable independent software identity without device parameters")
+        ident = SOFTWARE
+    else:
+        if (cfg.get("software_only") or not device or not client or
+                (device.lower(),client) != (os.environ["BIAN_DEVICE_ID"].lower(),os.environ["BIAN_CLIENT_ID"])):
+            raise ValueError("check explicit device target")
+        ident = identity.key(device,client)
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS owner (id TEXT PRIMARY KEY, binding TEXT, token TEXT, until INTEGER)")
@@ -76,7 +86,7 @@ def provision(cfg, device, client, output=None, hours=24):
         db.execute("DELETE FROM owner WHERE id=?", (ident,))
         if output is None:
             return
-        fingerprint = registration(cfg,ident)
+        fingerprint = identity.digest(origin) if software else registration(cfg,ident)
         if not fingerprint:
             raise ValueError("registration unavailable")
         token = secrets.token_urlsafe(32)
@@ -92,8 +102,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation",choices=("grant","revoke"))
     parser.add_argument("config",type=Path)
-    parser.add_argument("--device",required=True)
-    parser.add_argument("--client",required=True)
+    parser.add_argument("--software",action="store_true",help="independent, chat only; no device rights")
+    parser.add_argument("--device")
+    parser.add_argument("--client")
     parser.add_argument("--output",type=Path)
     parser.add_argument("--hours",type=int,default=24)
     args = parser.parse_args()
@@ -104,7 +115,7 @@ def main():
         with args.config.open("rb") as file:
             cfg = tomllib.load(file)
         storage(cfg)
-        provision(cfg,args.device,args.client,args.output,args.hours)
+        provision(cfg,args.device,args.client,args.output,args.hours,software=args.software)
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
         raise SystemExit("Owner change unconfirmed. Check target, paths, permissions and registration.") from None
     print("Owner change committed locally.")
@@ -120,10 +131,14 @@ def local(cfg, name):
 
 
 class Console:
-    def __init__(self, gateway):
+    def __init__(self, gateway, *, software=False):
+        self.software = software
+        self.ident = SOFTWARE if software else gateway.ident
+        self.threads = {}
+        self.expiries = {}
         self.g = gateway
         self.path, self.origin = settings(gateway.cfg)
-        self.events = Deliveries(self.path,"owner:"+gateway.ident)
+        self.events = Deliveries(self.path,"owner:"+self.ident)
         self.urgent = Deliveries(None,"owner-stop")
         self.boot = secrets.token_hex(16)
         self.busy = False
@@ -135,12 +150,12 @@ class Console:
 
     def permitted(self, digest):
         try:
-            fingerprint = registration(self.g.cfg,self.g.ident)
+            fingerprint = identity.digest(self.origin) if self.software else registration(self.g.cfg,self.ident)
             if not fingerprint or self.path.is_symlink():
                 return False
             with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=0)) as db:
-                row = db.execute("SELECT binding,token,until FROM owner WHERE id=?", (self.g.ident,)).fetchone()
-            return bool(row and row[0] == scope(self.g.ident,fingerprint)
+                row = db.execute("SELECT binding,token,until FROM owner WHERE id=?", (self.ident,)).fetchone()
+            return bool(row and row[0] == scope(self.ident,fingerprint)
                         and hmac.compare_digest(digest,row[1]) and time.time() < row[2]
                         and digest != fingerprint
                         and (not self.g.link.token or digest != identity.digest(self.g.link.token)))
@@ -148,6 +163,8 @@ class Console:
             return False
 
     def peer(self):
+        if self.software:
+            return None
         peer = self.g.active
         if peer and not peer.ws.closed and peer.valid():
             return peer
@@ -164,6 +181,14 @@ class Console:
             return "offline", {}
         if not link.compatible:
             return "incompatible", {}
+        if self.software:
+            caps = await link.call(None, "software_capabilities")
+            if ws is not link.socket or not link.compatible:
+                return "unknown", {}
+            if (caps.get("software_chat") is True and isinstance(caps.get("epoch"), str)
+                    and EVENT.fullmatch(caps["epoch"])):
+                return "ready", caps
+            return ("restricted" if caps == {"software_chat":False} else "unknown"), {}
         if not peer:
             return "no_device", {}
         result = await link.call(self.g.alias,"capabilities",peer_session=peer.session)
@@ -177,7 +202,7 @@ class Console:
         return "unknown", {}
 
     def ticket(self, capabilities, view):
-        if capabilities.get("owner_chat") is True:
+        if capabilities.get("software_chat" if self.software else "owner_chat") is True:
             return identity.digest(view + capabilities["epoch"] + self.g.link.generation)
 
     async def snapshot(self, peer, digest):
@@ -188,7 +213,11 @@ class Console:
         config = self.g.cfg
         if self.account != digest and self.permitted(digest):
             self.account, self.usage = digest, Usage()
-        state = dict(cloud="online", device=bool(peer), computer=pc, view=view,
+            self.threads.clear()
+            for timer in self.expiries.values():
+                timer.cancel()
+            self.expiries.clear()
+        state = dict(software=self.software, cloud="online", device=bool(peer), computer=pc, view=view,
                     usage=self.usage.summary(),
                     windows=self.ticket(caps,view),
                     model=local(config,"llm"), task=bool(caps.get("agent") and config.get("agent")),
@@ -201,7 +230,7 @@ class Console:
                     stop=bool(peer and (peer.control.mode or "self.chassis.move" in peer.tools)),
                     uplink=peer.uplink if peer else "disconnected", motion=False)
 
-        offline = "" if peer else "机器人离线"
+        offline = "软件身份没有设备权限" if self.software else "" if peer else "机器人离线"
         reads = offline or ("" if state["reads"] else "缺少状态工具")
         state["actions"] = dict(
             chat="", volume=reads, battery=reads, silence=offline,
@@ -234,6 +263,12 @@ class Console:
         if len(headers)!=1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}",headers[0]):
             raise web.HTTPUnauthorized()
         digest = identity.digest(headers[0][7:])
+        software = self.g.software
+        if software is not None and software is not self and software.permitted(digest):
+            return await software.authorized_api(request,digest)
+        return await self.authorized_api(request,digest)
+
+    async def authorized_api(self, request, digest):
         if not self.permitted(digest):
             raise web.HTTPUnauthorized()
         if not request.content_length or request.content_length > 4096:
@@ -252,7 +287,13 @@ class Console:
                 finally:
                     self.clients -= 1
             else:
+                if self.software and op != "chat":
+                    raise web.HTTPForbidden()
                 fields = {"op","id","view"}
+                if self.software and "thread" in data:
+                    if not EVENT.fullmatch(data["thread"]):
+                        raise ValueError()
+                    fields.add("thread")
                 if op in ("chat","speak"):
                     fields.add("text")
                     if not (isinstance(data["text"],str) and 0 < len(data["text"].strip()) <= 180):
@@ -322,7 +363,7 @@ class Console:
             if not valid():
                 raise web.HTTPConflict(text="session_changed")
             turn = self.g.meter.turn()
-            result = await self.execute(data,peer,valid,turn)
+            result = await self.execute(data,peer,valid,turn,digest)
             status = result["outcome"]
             if status not in ("verified","accepted","replied","denied","cancelled"):
                 status = "unavailable"
@@ -338,10 +379,10 @@ class Console:
                     self.usage.add(turn.events)
                 turn.defer(status)
 
-    async def execute(self, data, peer, valid, turn):
+    async def execute(self, data, peer, valid, turn, digest):
         op = data["op"]
         if op=="chat":
-            return await self.chat(data,peer,valid,turn)
+            return await self.chat(data,peer,valid,turn,digest)
         if not peer:
             return reply("机器人离线，未向设备发送请求。")
         if op=="speak":
@@ -392,9 +433,11 @@ class Console:
         finally:
             turn.record(key,"local",calls=1)
 
-    async def chat(self, data, peer, valid, turn):
+    async def chat(self, data, peer, valid, turn, digest):
         text = data["text"].strip()
         plain = text.rstrip("。！!?？")
+        if self.software and plain in ("帮助","你能做什么","怎么用"):
+            return reply("软件模式可以连续聊天。便签与提醒只留在当前端。车端功能需另行授权。","replied")
         if plain in ("你好","在吗","彼岸","你好彼岸","彼岸你好"):
             return reply("我在。可以问我时间、查看连接，或用设备面板发送请求。","replied")
         if plain in ("现在几点","现在几点了","几点了","今天几号","今天星期几"):
@@ -402,13 +445,30 @@ class Console:
             return reply(stamp.strftime("北京时间 %m 月 %d 日 %H:%M") + "，星期" + "一二三四五六日"[stamp.weekday()]+"。","replied")
         if plain in ("帮助","你能做什么","怎么用"):
             return reply("聊天只回复文字。读数、播报、停播和请求制动请使用设备面板。电脑任务须在 Windows 端确认。","replied")
-        if re.search(r"打开|运行|执行|应用|程序|文件|记忆|偏好|确认任务|审批|记住|我叫|授权|提醒",text):
+        if self.software and re.match(r"^(?:请|帮我)?(?:打开|运行|执行|确认任务|审批|授权|提醒|急停|制动|刹车|播报)",text):
+            return reply("软件聊天没有执行权限。请使用本机任务或另行授权的设备面板。","denied")
+        if not self.software and re.search(r"打开|运行|执行|应用|程序|文件|记忆|偏好|确认任务|审批|记住|我叫|授权|提醒",text):
             return reply("电脑任务和个人数据只可在已授权的 Windows 端处理。本次未执行，不会补做。","denied")
-        if re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
+        if not self.software and re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
             return reply("聊天不会控制设备。请使用设备面板查询或发出只停请求。","denied")
         if "windows" not in data and local(self.g.cfg,"llm"):
             try:
-                answer = await self.g.providers.chat(text,[],turn,primary_only=True)
+                thread = data.get("thread") if self.software else None
+                key = (digest, thread)
+                history = self.threads.get(key, [])
+                answer = await self.g.providers.chat(text,history,turn,primary_only=True)
+                if thread and valid():
+                    if key in self.expiries:
+                        self.expiries.pop(key).cancel()
+                    elif len(self.threads) >= 32:
+                        oldest = next(iter(self.threads))
+                        self.expiries.pop(oldest).cancel()
+                        del self.threads[oldest]
+                    self.threads[key] = (history + [dict(user=text, reply=answer)])[-2:]
+                    def expire():
+                        self.threads.pop(key, None)
+                        self.expiries.pop(key, None)
+                    self.expiries[key] = asyncio.get_running_loop().call_later(900, expire)
                 return reply(answer,"replied","gateway_model")
             except (Unavailable,TimeoutError,OSError):
                 return reply("网关本地模型没有应答，未转发其他服务。","unknown")
@@ -418,8 +478,12 @@ class Console:
         _, caps = await self.computer(peer)
         if not valid() or ws is not self.g.link.socket or data["windows"] != self.ticket(caps,data["view"]):
             return reply("电脑连接、配对或授权已变化，未转发。","denied")
-        result = await self.g.link.call(self.g.alias,"owner_chat",peer_session=peer.session,
-            epoch=caps["epoch"],event=data["id"],text=text)
+        if self.software:
+            result = await self.g.link.call(None,"software_chat",epoch=caps["epoch"],
+                                            event=data["id"],text=text)
+        else:
+            result = await self.g.link.call(self.g.alias,"owner_chat",peer_session=peer.session,
+                                            epoch=caps["epoch"],event=data["id"],text=text)
         if (valid() and ws is self.g.link.socket and result.get("epoch")==caps["epoch"]
                 and isinstance(result.get("answer"),str) and 0 < len(result["answer"]) <= 180):
             return reply(result["answer"],"replied","windows_model")

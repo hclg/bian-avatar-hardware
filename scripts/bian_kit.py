@@ -295,6 +295,7 @@ def _build(args, out):
         "server/addressee_detector.py",
         "scripts/bian_kit.py",
         "scripts/bian_build.py",
+        "scripts/bian_init.py",
         "scripts/check_bian_runtime.py",
         "docs/LOCAL_TASKS.md", "docs/CLOCKS.md",
         "docs/MIRROR.md", "docs/mirror-summary.json",
@@ -346,7 +347,7 @@ def _build(args, out):
     files += ["server/bian_" + m + ".py" for m in MODULES]
     files += [
         "runtime/ops/" + name
-        for name in (["windows.ps1"] if role == "hub" else ["bian.service", "Caddyfile", "Caddyfile.owner"])
+        for name in (["windows.ps1"] if role == "hub" else ["bian.service", "Caddyfile", "Caddyfile.owner", "Caddyfile.software"])
     ]
     files += ["runtime/companion/star.png", "runtime/companion/pair.png"]
     if role == "hub":

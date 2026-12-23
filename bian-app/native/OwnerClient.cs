@@ -17,6 +17,7 @@ internal sealed class OwnerClient : IDisposable
 {
     readonly HttpClient http;
     readonly Uri endpoint;
+    readonly string thread=Guid.NewGuid().ToString("N");
 
     public static Uri ValidateOrigin(string? origin)
     {
@@ -66,6 +67,7 @@ internal sealed class OwnerClient : IDisposable
             if(text.Trim().Length is <1 or >180)throw new ArgumentException();
             body["text"]=text.Trim();
         }
+        if(op=="chat" && state["software"]?.GetValue<bool>()==true)body["thread"]=thread;
         if(useComputer){
             if(op!="chat" || state["windows"]?.ToString() is not {Length:64} proof)
                 throw new InvalidOperationException();

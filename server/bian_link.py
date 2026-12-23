@@ -147,9 +147,9 @@ class Broker:
         key = uuid.uuid4().hex
         future = self.pending[key] = asyncio.get_running_loop().create_future()
         try:
-            async with asyncio.timeout(6 if op in ("agent", "owner_chat") else 4 if op == "app" else 1):
+            async with asyncio.timeout(6 if op in ("agent", "owner_chat", "software_chat") else 4 if op == "app" else 1):
                 await ws.send_json(dict(id=key, device=device, op=op, **fields,
-                                        expires=time.time() + (6 if op=="owner_chat" else 2)))
+                                        expires=time.time() + (6 if op in ("owner_chat","software_chat") else 2)))
                 return await future
         except (TimeoutError, ConnectionError, RuntimeError):
             return {}

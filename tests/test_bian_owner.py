@@ -147,6 +147,70 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.raw(data)).status,409)
         self.assertFalse(self.g.active.calls)
 
+    async def test_software_grant_survives_later_pairing_without_device_power(self):
+        cfg = dict(role="gateway",software_only=True,software_owner=True,
+                   owner_origin=ORIGIN,owner_database=str(self.db),llm=await self.model())
+        path=self.root/"personal"
+        with patch.dict(os.environ,{},clear=True):
+            owner.provision(cfg,output=path,software=True)
+            gateway=bian_runtime.check(cfg)
+            [(port,app)]=bian_runtime.applications(cfg,gateway)
+            self.server=await self.client(app)
+            self.assertEqual((await self.server.get("/xiaozhi/v1/")).status,404)
+            self.assertEqual((await self.server.get("/xiaozhi/ota/")).status,404)
+            self.assertEqual((await self.raw({"op":"state"})).status,401)
+            old=self.headers["Authorization"]
+            self.headers["Authorization"]="Bearer "+path.read_text().strip()
+            before=await self.state()
+            self.assertTrue(before["software"])
+            self.assertIsNone(gateway.ident)
+            self.assertEqual((await self.raw(dict(op="stop"))).status,403)
+            request=await self.event("chat",text="说说一朵云",thread=secrets.token_hex(16))
+            self.assertEqual((await self.act(request))["via"],"gateway_model")
+
+        self.cfg.update(software_owner=True,llm=cfg["llm"])
+        self.g=Gateway(self.cfg)
+        self.server=await self.client(self.g.application("voice"))
+        await self.add_hub(owner_chat=True,llm=cfg["llm"])
+        await self.connect()
+        await self.pair()
+        after=await self.state()
+        self.assertTrue(after["software"])
+        self.assertFalse(after["device"] or after["windows"])
+        self.assertTrue(after["actions"]["stop"])
+        self.assertEqual((await self.raw(request)).status,409)
+        request["view"]=after["view"]
+        self.assertEqual((await self.raw(request)).status,409)
+        for op in ("stop","silence","speak","battery","volume","app","pair","approve"):
+            self.assertEqual((await self.raw(await self.event(op))).status,403)
+        self.assertFalse(self.g.active.calls)
+        hardware=await self.raw(dict(op="state"),Authorization=old)
+        self.assertTrue((await hardware.json())["device"])
+        self.revoke()
+        self.assertEqual((await self.raw(dict(op="state"),Authorization=old)).status,401)
+        self.assertEqual((await self.act(await self.event("chat",text="讲一个故事")))["via"],"gateway_model")
+        owner.provision(cfg,software=True)
+        self.assertEqual((await self.raw({"op":"state"})).status,401)
+        self.assertEqual(len(self.hits),2)
+
+    async def test_software_requires_explicit_init_and_separate_origin(self):
+        cfg=dict(role="gateway",software_only=True,owner_origin=ORIGIN,owner_database=str(self.db))
+        with self.assertRaises(ValueError):
+            owner.provision(cfg,software=True)
+        cfg["software_owner"]=True
+        for option in ({"advertise":"wss://invalid/"},{"registry":"empty"},
+                       {"fallback":{}},{"llm":{"cloud":True}},{"offer_release":{}}):
+            with self.assertRaises(ValueError):
+                Gateway(dict(cfg,**option))
+        path=self.root/"signed"
+        owner.provision(cfg,output=path,software=True)
+        proof=bian_identity.digest(path.read_text().strip())
+        self.assertTrue(Gateway(cfg).console.permitted(proof))
+        self.assertFalse(Gateway(dict(cfg,owner_origin="https://other.invalid")).console.permitted(proof))
+        with self.assertRaises(FileExistsError):
+            owner.provision(cfg,output=path,software=True)
+        self.assertTrue(Gateway(cfg).console.permitted(proof))
+
     async def test_shared_actions_and_separate_usage(self):
         state = await self.state()
         self.assertEqual(state["actions"].keys(), owner.COMMANDS)
