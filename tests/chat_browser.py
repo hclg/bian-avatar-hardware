@@ -31,9 +31,17 @@ async def test(stack,root,args,probe=None):
     llm,proxy,webport,backend=port(),port(),port(),port()
     env=dict(PATH=os.environ["PATH"], HOME=str(root),TMPDIR=str(root))
     sample=["--seed",str(args.seed)] if getattr(args,"seed",None) is not None else ["--temp","0"]
-    argv=(probe.launch(secret,llm) if hasattr(probe,"launch") else
-          command(Path(os.environ["LLAMA"]),Path(os.environ["QWEN"]),
-                  small=True,key_file=secret,port=llm,context=2048)+["--parallel","1","--threads","2"])
+    pc4=getattr(args,"pc_4b",False)
+    companion=getattr(args,"companion",False) or pc4
+    if hasattr(probe,"launch"):
+        argv=probe.launch(secret,llm)
+    else:
+        options=dict(companion=True,pc4=pc4) if companion else {}
+        argv=command(Path(os.environ["LLAMA"]),Path(os.environ["QWEN"]),
+                     small=not (getattr(args,"medium",False) or pc4),key_file=secret,port=llm,
+                     context=2048,**options)
+        if not companion:
+            argv+=["--parallel","1","--threads","2"]
     proc=await asyncio.create_subprocess_exec(*argv,*sample,
         cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     async def close():
@@ -97,6 +105,8 @@ async def test(stack,root,args,probe=None):
     origin=f"https://localhost:{webport}"
     cfg=tomllib.loads(create(root/"web","software",origin,model_port=proxy).read_text())
     cfg["timeout"]=25
+    if companion:
+        cfg["llm"]["text_profile"]="companion"
     if hasattr(probe,"configure"):
         probe.configure(cfg)
     if args.long:
@@ -144,6 +154,8 @@ async def test(stack,root,args,probe=None):
         token=secrets.token_urlsafe(32)
         os.environ["BIAN_DESKTOP_TOKEN"]=token
         pc=tomllib.loads(create(root/"pc","pc",tasks=True,model_port=proxy).read_text())
+        if getattr(args,"companion",False):
+            pc["llm"]["text_profile"]="companion"
         def deny(*_):
             raise AssertionError("unexpected external action")
         hub=Hub(pc,launch=deny,probe=deny)
@@ -177,6 +189,9 @@ async def test(stack,root,args,probe=None):
         assert hub.agent.recent()["state"]=="cancelled"
         assert len(calls)==1
         output(pc="local_agent",state="cancelled",model=0)
+        if pc4:
+            assert not blocked
+            return
     driver=await stack.enter_async_context(async_playwright())
     browser=await driver.chromium.launch(executable_path=os.environ["CHROME"],headless=True,args=[
         "--no-proxy-server","--disable-background-networking","--disable-component-update",
@@ -246,6 +261,8 @@ async def test(stack,root,args,probe=None):
         assert api[-1]["via"]=="gateway"
         slow=await ask("slow","写一句带月光的晚安祝福",10.9 if name=="desktop" else 13.3)
         assert "月光" in slow and api[-1]["via"]=="gateway_model"
+        if companion:
+            await expect(loc("#messages>div:last-child small")).to_contain_text("看不到屏幕，不能执行任务")
         await capture("answer")
         if name=="desktop":
             await ask("follow","改得简短一点，保留月光两个字。",click=True)
@@ -289,6 +306,8 @@ async def test(stack,root,args,probe=None):
             for i,(question,needle) in enumerate(samples):
                 n=len(calls)
                 answer=await ask("free"+str(i+1),question)
+                if args.review:
+                    print("free"+str(i+1),repr(answer),file=sys.stderr)
                 assert len(calls)==n+1 and api[-1]["via"]=="gateway_model"
                 assert calls[-1]["context"]==min(2+2*i,6)
                 passed.append(answer.strip("。 .")==needle if i<4 else needle in answer.lower())
@@ -491,11 +510,18 @@ async def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output",type=Path)
     parser.add_argument("--screens",action="store_true")
+    parser.add_argument("--review",action="store_true",help="show synthetic free-chat replies locally on stderr")
+    size=parser.add_mutually_exclusive_group()
+    size.add_argument("--medium",action="store_true",help="expect the pinned 1.5B GGUF in QWEN")
+    size.add_argument("--pc-4b",action="store_true",help="exercise only the native PC checks with pinned Qwen3 4B")
+    parser.add_argument("--companion",action="store_true",help="opt in to the local text profile")
     parser.add_argument("--native",type=Path)
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--before",action="store_true")
     mode.add_argument("--long",action="store_true")
     args=parser.parse_args()
+    if args.pc_4b and not args.native:
+        parser.error("--pc-4b requires --native")
     args.output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
         async with AsyncExitStack() as stack:

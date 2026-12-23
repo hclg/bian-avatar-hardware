@@ -190,6 +190,8 @@ class Probe:
 async def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("output",type=Path)
+    parser.add_argument("--medium",action="store_true",help="expect the pinned 1.5B GGUF in QWEN")
+    parser.add_argument("--companion",action="store_true",help="opt in to the local text profile")
     parser.add_argument("--verify",action="store_true",help="require fact receipts on the fixed checkout")
     args=parser.parse_args()
     args.output.mkdir(parents=True)

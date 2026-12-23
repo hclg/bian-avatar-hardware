@@ -33,7 +33,7 @@ class Compare(Probe):
         binary=Path(os.environ["LLAMA"])
         if self.args.mode=="stock":
             return command(binary,self.args.model,**options)+["--parallel","1","--threads","2"]
-        return command(binary,self.args.model,companion=True,**options)
+        return command(binary,self.args.model,companion=True,pc4=self.args.size=="4",**options)
 
     def configure(self,cfg):
         if self.args.mode=="assist":
@@ -97,6 +97,8 @@ class Compare(Probe):
         actual=(await self.get("apply-template",self.payload))["prompt"]
         desired="".join("<|im_start|>"+r["role"]+"\n"+r["content"]+"<|im_end|>\n" for r in self.model)
         desired+="<|im_start|>assistant\n"
+        if self.args.size=="4":
+            desired+="<think>\n\n</think>\n\n"
         assert actual==desired
         tokens=await self.get("tokenize",dict(content=actual,add_special=True,parse_special=True))
         assert len(tokens["tokens"])==row["prompt_tokens"]
@@ -180,10 +182,12 @@ async def main():
     parser.add_argument("output",type=Path)
     parser.add_argument("--model",type=Path,required=True)
     parser.add_argument("--seed",choices=SEEDS,type=int,required=True)
-    parser.add_argument("--size",choices=["05","15"],required=True)
+    parser.add_argument("--size",choices=["05","15","4"],required=True)
     parser.add_argument("--mode",choices=["stock","explicit","ablation","assist"],default="stock")
     parser.add_argument("--reference",type=Path)
     args=parser.parse_args()
+    if args.size=="4" and args.mode=="stock":
+        parser.error("4B requires --mode explicit or assist")
     if (args.size!="05" or args.mode!="stock") and not args.reference:
         parser.error("supply the 0.5B baseline directory for this seed")
     args.native=args.long=args.before=False

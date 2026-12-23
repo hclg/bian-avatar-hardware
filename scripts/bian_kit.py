@@ -507,7 +507,9 @@ if __name__ == "__main__":
         if cmd == "install":
             p.add_argument("--with-speech", action="store_true")
         if cmd == "inference":
-            p.add_argument("--small", action="store_true", help="pin Qwen2.5 0.5B Q4_K_M")
+            choice=p.add_mutually_exclusive_group()
+            choice.add_argument("--small", action="store_true", help="pin Qwen2.5 0.5B Q4_K_M")
+            choice.add_argument("--pc-4b", action="store_true", help="pin Qwen3 4B Q4_K_M on Windows")
         if cmd == "voice":
             p.add_argument("--inference", action="store_true")
     args = parser.parse_args()
@@ -528,7 +530,7 @@ if __name__ == "__main__":
         sys.path.insert(0, str(ROOT / "server"))
         from bian_assets import stage_inference
         print("inference_digest", stage_inference(args.folder / "assets", args.destination,
-                                                 target, record["assets"], small=args.small))
+                                                 target, record["assets"], small=args.small,pc4=args.pc_4b))
     elif args.cmd == "voice":
         record = verify(args.folder, args.digest)
         if record["role"] != "gateway" or record["target"] != "linux":
