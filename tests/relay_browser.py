@@ -153,12 +153,50 @@ class Relay:
             return await loc("#messages>div:last-child").inner_text()
         await login(code)
         await expect(mode).to_be_hidden()
-        new=root/"new"
-        provision(cfg,output=new,software=True,online=True)
+        # The storage slot is bound to both this origin and this software code.
+        # Only synthetic entries in a new browser context. Never export the copy.
+        async def copies():
+            return await page.evaluate("""() => Object.fromEntries(Object.entries(localStorage)
+                .filter(([name])=>name.startsWith('bian.book.')))""")
+        assert "本页工具" in await ask("添加便签：旧码便签"+self.private)
+        assert "本页工具" in await ask("添加待办：旧码待办"+self.private)
+        await page.click('[data-page="memory"]')
+        await page.click("#saveLocal")
+        await expect(loc("#storageStatus")).to_contain_text("已加密")
+        old_copy=await copies()
+        assert len(old_copy)==1 and self.private not in str(old_copy)
         await page.reload()
+        await login(code)
+        await page.click('[data-page="memory"]')
+        await expect(loc("#restoreLocal")).to_be_enabled()
+        await page.click("#restoreLocal")
+        await expect(loc("#storageStatus")).to_contain_text("已恢复")
+        for selector in ("#notes","#queue"):
+            assert self.private in await loc(selector).text_content()
+        await page.click('[data-page="home"]')
+        await page.evaluate("""() => {
+            window.writeNormally=Storage.prototype.setItem;
+            Storage.prototype.setItem=()=>{throw new DOMException("quota","QuotaExceededError")};
+        }""")
+        assert "保存失败" in await ask("添加便签：切换前临时项"+self.private)
+        assert await loc("#notes li").count()==2 and await copies()==old_copy
+        await page.evaluate("() => {Storage.prototype.setItem=window.writeNormally}")
+        new=root/"new"
+        async with page.expect_response(lambda r:r.url==base+"api" and r.status==401, timeout=10000):
+            provision(cfg,output=new,software=True,online=True)
+        await expect(loc("#login")).to_be_visible()
+        assert await loc("#notes li,#queue li").count()==0
+        await page.fill("#token",code)
+        async with page.expect_response(lambda r:r.url==base+"api" and r.status==401):
+            await page.press("#token","Enter")
+        await expect(loc("#loginNote")).to_contain_text("无效")
         await login(new.read_text().strip())
         await expect(mode).to_be_visible()
         assert await mode.input_value()==""
+        await expect(loc("#storageStatus")).to_contain_text("尚未保存")
+        await expect(loc("#restoreLocal")).to_be_disabled()
+        assert await loc("#notes li,#queue li").count()==0 and await copies()==old_copy
+        assert not self.local and not self.remote
         assert "Qwen2.5 0.5B" in await ask("小雨天适合散步吗")
         assert "日常问答" in await ask("想聊聊晚风","task")
         assert "联网 Gemini" in await ask("怎么给薄荷浇水","task",external=1)
@@ -176,6 +214,8 @@ class Relay:
         await page.click('[data-page="memory"]')
         await page.click("#saveLocal")
         await expect(loc("#storageStatus")).to_contain_text("已加密")
+        both=await copies()
+        assert len(both)==2 and old_copy.items()<=both.items()
         await page.click('[data-page="home"]')
         await page.evaluate("""() => {
             window.writeNormally=Storage.prototype.setItem;
@@ -237,6 +277,7 @@ class Relay:
         assert any(e["units"].get("output")==211 and e["reasoning"]==183 for e in attempts)
         assert any(e["units"].get("output")==384 and e["reasoning"]==384 for e in attempts)
         print(json.dumps(dict(view="mobile" if mobile else "desktop",upstream_sse=mobile,
+            old_restored=True,rotated_http=401,unsaved_cleared=True,new_restore=False,old_copy_unchanged=True,
             page_stream=False,mock_calls=len(self.remote),local_qwen_calls=len(self.local),
             budget_slots=len(attempts),partial_chars=len(self.visible),leaks=0,errors=len(errors))))
         await ctx.close()

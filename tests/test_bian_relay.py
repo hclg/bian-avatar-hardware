@@ -127,6 +127,17 @@ class Relay(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.chat())["outcome"],"unknown")
         self.assertFalse(self.upstream)
 
+    async def test_private_credential_exposed_after_start_is_not_cached_or_forwarded(self):
+        self.file.chmod(0o440)  # real group read, no service-only ACL
+        result=await self.chat()
+        self.assertEqual(result["outcome"],"unknown")
+        self.assertFalse(self.upstream or self.hits)
+        self.assertEqual((await self.chat(mode=None))["via"],"gateway_model")
+        self.assertTrue(self.hits)
+        self.assertFalse(self.upstream)
+        await self.g.meter.drain()
+        self.assertTrue(self.secret not in str(result)+(self.root/"log").read_text())
+
     async def test_route_precedence_and_single_use_history(self):
         self.assertEqual((await self.chat("仅本地甲",None))["via"],"gateway_model")
         self.assertEqual((await self.chat("聊聊晚风","task"))["via"],"local_task")
