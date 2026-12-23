@@ -23,7 +23,7 @@ from bian_runtime import check
 from bian_owner import provision
 from bian_hub import Hub
 
-async def test(stack,root,args):
+async def test(stack,root,args,probe=None):
     out=args.output
     key=secrets.token_urlsafe(32)
     secret=root/"secret"
@@ -69,7 +69,12 @@ async def test(stack,root,args):
         async with http.post(url+"/v1/chat/completions",json=payload,headers={"Authorization":"Bearer "+key}) as r:
             raw=await r.read()
             result=json.loads(raw)
+            if probe:
+                probe.inference(payload["messages"],result["choices"][0]["message"]["content"])
+                row.update(finish=result["choices"][0]["finish_reason"],budget=payload["max_tokens"])
             row.update(ms=round(1000*(time.monotonic()-tick)),**result["usage"])
+        if probe:
+            wait=getattr(args,"seconds_per_token",0)*row["completion_tokens"]
         await asyncio.sleep(max(0,wait-(time.monotonic()-tick)))
         return web.Response(body=raw,content_type="application/json")
     async def start(app,number,cert=None):
@@ -95,6 +100,8 @@ async def test(stack,root,args):
         body=await req.read()
         if body:
             audit(json.loads(body))
+            if probe and json.loads(body)["op"]=="chat":
+                probe.before(engine.software,json.loads(body))
         headers={"Host":req.host}
         for h in ["Authorization","Origin","Content-Type"]:
             if h in req.headers:
@@ -104,6 +111,8 @@ async def test(stack,root,args):
                 data=await resp.read()
                 if body and json.loads(body)["op"]=="chat":
                     v=json.loads(data) if resp.status==200 else {}
+                    if probe:
+                        probe.after(engine.software,v)
                     api.append(dict(http=resp.status,via=v.get("via"),outcome=v.get("outcome")))
                     if hold:
                         arrived.set()
@@ -163,6 +172,10 @@ async def test(stack,root,args):
         "--host-resolver-rules=MAP localhost 127.0.0.1, MAP * ~NOTFOUND"])
     stack.push_async_callback(browser.close)
     base=origin+"/companion/"
+    if probe:
+        await probe.run(browser,base,code,cfg,root,calls)
+        assert not blocked
+        return
     errors=[]
     for name,w,h in [("desktop",1360,900),("mobile",390,844)]:
         ctx=await browser.new_context(viewport=dict(width=w,height=h),ignore_https_errors=True,
