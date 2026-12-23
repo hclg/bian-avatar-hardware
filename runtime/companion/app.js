@@ -2,7 +2,8 @@
 const el = id => document.getElementById(id);
 const pcNames = {ready:"本机模型可选", restricted:"未授权", offline:"离线", disabled:"未启用", incompatible:"需要升级", unknown:"未核实",
     unpaired:"未配对", paired:"已配对", no_device:"桥在线"};
-const labels = {gateway:"云端 · 本地规则", gateway_model:"云端 · 模型回答，非操作回执", windows_model:"电脑 · 模型回答，非操作回执"};
+const modelLabel = " · 模型回答 · 只读对话，看不到屏幕，不能执行任务";
+const labels = {gateway:"云端 · 本地规则", gateway_model:"云端"+modelLabel, windows_model:"电脑"+modelLabel};
 let thread="", token = "", state = null, generation = 0, poll = 0, pending = false, sequence = 0, brakeSequence = 0;
 const failures = {400:"请求格式有误。",401:"访问码无效、已过期或已撤销。请核对软件码或向维护者领取新码，重新连接。",
     403:"访问来源不匹配。",409:"连接已变化或请求重复，未重发。请刷新核对。",

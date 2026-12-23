@@ -505,6 +505,25 @@ class Owner(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 rt.Providers(dict(cfg,llm={**cfg["llm"],**options}))
 
+    async def test_standalone_pc_opt_in_keeps_partial_and_tool_answers_out_of_history(self):
+        cfg = dict(role="hub", database=":memory:", llm=dict(await self.model(), text_profile="companion"))
+        for option in (dict(bridge_url="ws://127.0.0.1"), dict(move=True), dict(share_context=True)):
+            with self.assertRaises(ValueError):
+                rt.Providers(dict(cfg, **option))
+        hub = rt.Hub(cfg)
+        await self.client(hub.application())
+        with patch("bian_providers.request") as request:
+            for finish, extra, expected in [("length", {}, "未返回完整"), ("stop", dict(tool_calls=[{}]), "未执行"),
+                                            ("stop", {}, "下雨了")]:
+                message = dict(role="assistant", content="下雨了", **extra)
+                request.return_value = json.dumps(dict(choices=[dict(message=message, finish_reason=finish)])).encode()
+                reply = await hub.desktop("陪我聊一会儿吧", local_only=True)
+                self.assertIn(expected, reply)
+                self.assertEqual(len(request.call_args.kwargs["json"]["messages"]), 2)
+            self.assertEqual([m["reply"] for m in hub.session.messages], ["下雨了"])
+            self.assertEqual(request.call_count, 3)
+            self.assertFalse(self.launches)
+
     async def test_software_consumes_complete_sse_and_never_stores_partial(self):
         await self.individual(False)
         calls=[]

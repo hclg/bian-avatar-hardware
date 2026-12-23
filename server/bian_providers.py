@@ -144,13 +144,22 @@ async def request(cfg, path, on_event=None, *, attempt=None, **kwargs):
             return bytes(buf)
 
 
+def companion_channel(cfg):
+    """Only the independent software gateway or a standalone, unshared PC."""
+    llm = cfg.get("llm", {})
+    if llm.get("text_profile") != "companion" or llm.get("cloud") or llm.get("stream"):
+        return False
+    if cfg.get("role") == "hub":
+        return not any(cfg.get(k) for k in ("bridge_url", "move", "share_context"))
+    return cfg.get("software_only") is True
+
+
 class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
         llm = cfg.get("llm",{})
-        if "text_profile" in llm and (llm["text_profile"]!="companion" or llm.get("cloud")
-                or llm.get("stream") or cfg.get("software_only") is not True):
-            raise ValueError("companion requires a local non-streaming software gateway")
+        if "text_profile" in llm and not companion_channel(cfg):
+            raise ValueError("companion requires local non-streaming software chat or standalone PC")
         self.budget = DailyLimit(cfg)
         asr = cfg.get("asr", {})
         self.guard = None
@@ -302,9 +311,7 @@ class Providers:
     async def chat(self, text, history, turn, sentence=None, *, primary_only=False, companion=False):
         instruction="中文简短回答。只有对话权限，不能声称已执行任何操作。"
         if companion:
-            llm=self.cfg.get("llm",{})
-            if (not primary_only or sentence is not None or llm.get("text_profile")!="companion"
-                    or llm.get("cloud") or llm.get("stream") or self.cfg.get("software_only") is not True):
+            if not primary_only or sentence is not None or not companion_channel(self.cfg):
                 raise Unavailable()
             instruction="你只能用文字交流。请结合上下文，用自然、具体的中文简短回应，尊重用户最新的要求。"
         messages = [dict(role="system", content=instruction)]
