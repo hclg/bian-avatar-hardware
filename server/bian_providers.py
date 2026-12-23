@@ -280,8 +280,10 @@ def remote_config(cfg):
                 or urlsplit(item["url"]).port==0):
             raise ValueError("invalid "+name+" endpoint, model, output limit or dedicated credential reference")
         if name=="qwen":
+            synthetic=(urlsplit(item["url"]).hostname=="127.0.0.1"
+                       and urlsplit(cfg["owner_origin"]).hostname in ("localhost","127.0.0.1","companion.invalid"))
             if (item["model"]!="Qwen/Qwen2.5-7B-Instruct" or item.get("stream")
-                    or endpoint(item)!="https://api.siliconflow.cn/v1" and urlsplit(item["url"]).hostname!="127.0.0.1"):
+                    or endpoint(item)!="https://api.siliconflow.cn/v1" and not synthetic):
                 raise ValueError("expected approved SiliconFlow Qwen2.5 7B non-streaming endpoint")
         elif (not item["model"].startswith("gemini-") or urlsplit(item["url"]).hostname=="api.siliconflow.cn"
               or "qwen" in channels and endpoint(item)==endpoint(channels["qwen"])):

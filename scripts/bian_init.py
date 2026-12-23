@@ -12,6 +12,8 @@ import bian_owner
 
 
 def create(folder, role, origin=None, *, tasks=False, personal=False, model_port=8080, model_free=False):
+    if (Path(__file__).resolve().parents[1]/"runtime/model-free").exists():
+        model_free = True
     if role not in ("software","pc") or not 1<=model_port<=65535 or model_free and role!="software":
         raise ValueError("invalid role or port")
     folder = folder.absolute()

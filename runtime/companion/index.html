@@ -25,7 +25,7 @@
       <button class="primary">连接彼岸</button>
     </form>
     <p class="hint" role="status" id="loginNote">刷新或退出后需重新输入，聊天记录会清空。请勿输入设备密钥。</p>
-    <details><summary>没有软件码或已过期？</summary><p>托管用户请向维护者领取有效软件码。自建用户首次运行随包的 bian_init.py software 后，从 owner-once.txt 读取限时软件码。聊天无需绑定机器人。自由问答还需单独启动网关本地模型。</p></details>
+    <details><summary>没有软件码或已过期？</summary><p>托管用户请向维护者领取有效软件码。自建用户首次运行随包的 bian_init.py software 后，从 owner-once.txt 读取限时软件码。聊天无需绑定机器人。自由问答需要已配置并获准的模型，连接后请核对回答端。</p></details>
   </section>
   <div id="panel" hidden>
     <nav aria-label="主菜单">
@@ -42,7 +42,7 @@
       <div class="dock">
         <p id="model"></p>
         <div id="waiting" hidden><span id="progress" role="status"></span><button id="endWait">停止等待</button></div>
-        <div class="routing"><button id="automatic" hidden>自动切换</button><span id="routeState" role="status"></span></div>
+        <div class="routing"><button id="remoteManage" hidden>远端许可</button><button id="automatic" hidden>自动切换</button><span id="routeState" role="status"></span></div>
         <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 只转本题，基础问答仍由网关处理</label>
         <div id="onlineChoice" hidden>
           <label>文字模型
@@ -51,6 +51,10 @@
               <option value="once">联网 Gemini · 仅本题</option>
               <option value="start">联网 Gemini · 连续对话</option>
               <option value="task" id="taskMode" hidden>按任务选择 · 仅本题</option>
+              <option value="qwen-once" hidden>远端 Qwen · 仅本题</option>
+              <option value="qwen-start" hidden>远端 Qwen · 连续对话</option>
+              <option value="ag-once" hidden>联网 Gemini · 仅本题</option>
+              <option value="ag-start" hidden>联网 Gemini · 连续对话</option>
             </select>
           </label>
           <div id="onlineNote" role="status"></div>
@@ -122,8 +126,8 @@
       <h2>设置<button id="logout">退出连接</button></h2>
       <h3>用量与费用</h3><p id="cost"></p>
       <p>仅当前授权在网关本进程完成的普通请求。按配置单价估算，未知费用不计入，电脑和其他服务另计。</p>
-      <h3>路由与隐私</h3><p>默认只在勾选时把本题交给电脑。开启自动切换后，普通问题先到网关，优先由核对过的电脑回答，电脑离线时新问题由网关本地模型回答。基础问答仍用网关规则。</p>
-      <p>自动模式只共享开启后的普通问答，最多附带本会话最近两轮。请勿输入私密内容。关闭、退出、清空、授权或配对变化、闲置 15 分钟后需重选。不会重试或另转付费模型。</p>
+      <h3>路由与隐私</h3><p>默认只在勾选时把本题交给电脑。开启自动切换后优先由核对过的电脑回答。请先核对确认窗口中的离线回答端、费用和历史范围。基础问答仍用网关规则。</p>
+      <p>自动模式仅使用开启后的普通问答，最多附带最近两轮。请勿输入私密内容。关闭、退出、清空、授权或配对变化、闲置 15 分钟后需重选。结果不明不会重发。</p>
       <button id="routeHome">返回陪伴 · 选择回答端</button>
       <p>主人码须由维护者单独签发或撤销。退出只清本页，不撤销访问码或删除加密副本。</p>
       <button class="handoff">查看配对和权限</button>
@@ -164,10 +168,20 @@
   <button id="topicTake" class="primary" hidden>确认并新开对话</button>
   <button id="topicClose">关闭并撤销未接收的码</button>
 </dialog>
+<dialog id="remoteDialog" aria-labelledby="accessTitle">
+  <h2 id="accessTitle">本页远端许可</h2>
+  <p>许可仅限本人专用页面。请通过已核实的私密渠道向管理员提供申请串，勿提供软件码。批准后回到本页检查，再主动选择文字模型。</p>
+  <label>提供方 <select id="accessProvider"><option value="qwen">SiliconFlow · Qwen2.5 7B</option><option value="ag">AG · Gemini</option></select></label>
+  <textarea id="accessTicket" readonly rows="4" hidden aria-label="本页申请串" spellcheck="false"></textarea>
+  <p id="accessHint" role="status"></p>
+  <p>刷新或退出会丢失本页许可。联网可能计费，已发出的内容无法收回。关闭此窗口不会发出提问。</p>
+  <div class="vaultTools"><button id="accessCheck" class="primary">生成申请串</button><button id="accessDrop" hidden>撤销本页许可</button><button id="accessClose">关闭</button></div>
+</dialog>
 <dialog id="consent">
   <h2>本次会话优先用电脑</h2>
   <p>请与 Windows 设置中的电脑标识核对 <b id="pcMark"></b>。仅在确认是自己的电脑时开启。</p>
-  <p>新问题先到网关，优先由这台电脑回答。电脑离线时由网关本地模型接续，重新核实后切回。两端可看到自动模式下最近两轮问答。旧对话、便签、任务和私人记忆不会转交。</p>
+  <p id="localConsent">新问题先到网关，优先由这台电脑回答。电脑离线时由网关本地模型接续，重新核实后切回。两端可看到自动模式下最近两轮问答。旧对话、便签、任务和私人记忆不会转交。</p>
+  <p id="remoteConsent" hidden>优先由已核实的电脑回答。电脑或其模型离线时，允许把新问题发给 SiliconFlow 的远端 Qwen，可能计费。同一电脑恢复后切回。两端各自只用本次模式下自己最近两轮普通问答，不互传历史。网关不运行模型。</p>
   <p>只发普通问题，请勿输入私密内容。可随时关闭，闲置 15 分钟失效。结果未知不重发。</p>
   <div class="pair"><button id="decline">取消</button><button id="agree">核对并开启</button></div>
 </dialog>

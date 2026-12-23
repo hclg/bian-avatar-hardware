@@ -142,6 +142,34 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(before==self.owner())
         self.assertFalse(self.calls)
 
+    async def test_old_online_grant_is_not_a_page_permission(self):
+        # The legacy grant marker remains untouched but confers no new authority.
+        with closing(sqlite3.connect(self.cfg["owner_database"])) as db,db:
+            db.execute("INSERT INTO online_owner SELECT id,token FROM owner")
+        before=self.owner()
+        self.assertFalse((await self.state()).get("online"))
+        for p in ("ag","qwen"):
+            proof,_=await self.issue(p,approve=False)
+            self.assertEqual((await self.raw(await self.question(proof))).status,403)
+        legacy=await self.event("chat",thread=self.thread,text="聊天",ag="once")
+        self.assertEqual((await self.raw(legacy)).status,403)
+        with self.assertRaises(ValueError):
+            bian_owner.provision(self.cfg,output=self.root/"unused",software=True,online=True)
+        self.assertTrue(before==self.owner())
+        self.assertFalse(self.calls)
+
+    async def test_busy_database_is_not_code_revocation(self):
+        proof,_=await self.issue()
+        event=await self.question(proof)
+        with closing(sqlite3.connect(self.cfg["owner_database"])) as db:
+            db.execute("PRAGMA locking_mode=EXCLUSIVE")
+            db.execute("BEGIN EXCLUSIVE")
+            self.assertEqual((await self.raw(dict(op="state"))).status,503)
+            self.assertEqual((await self.raw(event)).status,503)
+        self.assertFalse(self.calls)
+        self.assertTrue((await self.state())["software"])
+        self.assertEqual((await self.act(await self.question(proof)))["via"],"qwen")
+
     async def test_expiry_rotation_config_change_and_old_request(self):
         proof,request=await self.issue()
         self.cfg["qwen"]["url"]="https://127.0.0.1:9786/v1"

@@ -208,17 +208,25 @@ class Console:
         self.account = None
         self.usage = Usage()
 
-    def permitted(self, digest):
+    def permitted(self, digest, *, authenticating=False):
+        standalone=self.software and self.g.cfg.get("gateway_inference")=="off"
         try:
             fingerprint = identity.digest(self.origin) if self.software else registration(self.g.cfg,self.ident)
             if not fingerprint or self.path.is_symlink():
                 return False
-            with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=0)) as db:
+            # Concurrent page checks can race WAL startup/last-close. Even a
+            # short SQLITE_BUSY must not look like revocation and erase drafts.
+            with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=.015 if standalone else 0)) as db:
                 row = db.execute("SELECT binding,token,until FROM owner WHERE id=?", (self.ident,)).fetchone()
             return bool(row and row[0] == scope(self.ident,fingerprint)
                         and hmac.compare_digest(digest,row[1]) and time.time() < row[2]
                         and digest != fingerprint
                         and (not self.g.link.token or digest != identity.digest(self.g.link.token)))
+        except sqlite3.OperationalError as error:
+            if (standalone and authenticating
+                    and (getattr(error,"sqlite_errorcode",0)&255) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)):
+                raise web.HTTPServiceUnavailable() from None
+            return False
         except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
             return False
 
@@ -263,7 +271,7 @@ class Console:
                 active[access]=self.allowed(access)
             return active[access]
         for key,entry in list(self.online_pairs.items()):
-            if len(entry)>2 and not keep(entry[2]):
+            if entry[2] and not keep(entry[2]):
                 self.online_pairs.pop(key,None)
         for permit,lease in list(self.leases.items()):
             if lease.get("access") and not keep(lease["access"]):
@@ -510,10 +518,12 @@ class Console:
         permit = secrets.token_hex(16)
         self.leases[permit] = dict(owner=(digest,data["thread"]),view=data["view"],
                                    computer=caps["automatic"],history=[],nonce=secrets.token_hex(16),seen=set())
+        self.touch(permit)
         if access:
             self.leases[permit].update(access=access,external_history=[])
             self.sweep_remote()
-        self.touch(permit)
+            if permit not in self.leases:
+                raise web.HTTPForbidden()
         return {"permit":permit}
 
     async def snapshot(self, peer, digest, data=None):
@@ -597,13 +607,13 @@ class Console:
         return await self.authorized_api(request,digest)
 
     async def authorized_api(self, request, digest):
-        if not self.permitted(digest):
+        if not self.permitted(digest,authenticating=True):
             raise web.HTTPUnauthorized()
         if not request.content_length or request.content_length > 4096:
             raise web.HTTPBadRequest()
         try:
             data = await request.json(loads=record)
-            if not self.permitted(digest):
+            if not self.permitted(digest,authenticating=True):
                 raise web.HTTPUnauthorized()
             op = data["op"]
             if op in ("access","release"):
@@ -677,7 +687,7 @@ class Console:
                 result = await self.command(data,digest)
         except (ValueError,TypeError,KeyError):
             raise web.HTTPBadRequest() from None
-        if not self.permitted(digest):
+        if not self.permitted(digest,authenticating=True):
             raise web.HTTPUnauthorized()
         return web.json_response(result,headers=HEADERS)
 
@@ -686,7 +696,7 @@ class Console:
         peer = self.peer()
         if data["view"] != self.view(peer,digest):
             raise web.HTTPConflict(text="session_changed")
-        if not self.permitted(digest):
+        if not self.permitted(digest,authenticating=True):
             raise web.HTTPUnauthorized()
         if op in ("stop","silence"):
             # A slow database writer, model or previous question must never queue a stop.

@@ -71,7 +71,7 @@ def expires(path,cfg,access,*,release=False):
     try:
         target = binding(cfg,owner,provider)
         mode = "rw" if release else "ro"
-        with closing(sqlite3.connect(path.as_uri()+"?mode="+mode,uri=True,timeout=0)) as db, db:
+        with closing(sqlite3.connect(path.as_uri()+"?mode="+mode,uri=True,timeout=.015)) as db, db:
             if release:
                 return disable(db,target,page)
             row = db.execute("SELECT until FROM remote_pages WHERE provider=? AND target=? AND page=?",
