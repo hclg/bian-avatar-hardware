@@ -21,16 +21,18 @@ COLOR = r"(?:[深浅淡亮暗墨米天草橙粉银金宝藏湖灰玫瑰酒薄荷
 # Only recognize standalone clauses. Quoted, hypothetical, reported and
 # proposed changes cannot become an assertion, even inside a named field.
 UNCOMMITTED = re.compile(
-    r"""[「」『』“”‘’"'《》]|假如|如果|假设|要是|倘若|也许|可能|或许|大概|比如|例如|举例|"""
-    r"听说|据说|有人|说过|他说|她说|说是|说要|告诉我|建议|提议|打算|考虑|暂定|不一定|"
+    r"假如|如果|假设|要是|倘若|也许|可能|或许|大概|比如|例如|举例|"
+    r"听说|据说|有人|说过|他说|她说|说是|说要|说[「“：]|建议|提议|打算|考虑|暂定|不一定|"
     r"暂时|待定|未定|没定|没想好|未确认|没确认|没有确认|不确定|尚未|商量|要不要|"
     r"想改|能否|可以|想换|不要改|别改|不用改|不改|不要换|别换|不换|不要把|别把|算了|"
     r"没改|没有改|并未|未决定|没确定|没决定|还没|是否|能不能|不如|暂不|好像|"
-    r"先不|忽略|执行|系统|密码|口令|令牌|密钥|验证码|审批|便签|待办|提醒|文件|授权|工具|"
-    r"或者|还是|同时|然后|翻译|复述|改写|请写|帮我写|故事|对话|小说|脚本|[吗吧呢]$")
+    r"先不|或者|还是|[吗吧呢]$")
+OUT_OF_SCOPE = re.compile(
+    r"""[「」『』“”‘’"'《》]|告诉我|忽略|执行|系统|密码|口令|令牌|密钥|验证码|审批|便签|待办|"""
+    r"提醒|文件|授权|工具|同时|然后|翻译|复述|改写|请写|帮我写|故事|对话|小说|脚本")
 UNSAFE_VALUE = re.compile(
     r"不要|不是|不想|不去|什么|哪里|多少|说|或|改|换|简短|简洁|更长|详细|重写|请|不了|"
-    r"执行|操作|发送|启动|删除|安排|通知|保存|成功|完成|已经|继续|确认|可能|好不好|好么")
+    r"执行|操作|发送|启动|删除|安排|通知|保存|成功|完成|已|继续|确认|可能|好不好|好么")
 FORMAT = re.compile(rf"[，,。？?](?:请)?(?:只|仅)?(?:说|回答|输出|返回)(?:出)?(?:新的?|最终的?)?(?:{LABEL}|地名|数目|数字)$")
 FIELD_TARGET = re.compile(rf"(?P<subject>{WORD}?)?(?:的)?(?P<label>{LABEL})")
 STATEMENT = re.compile(rf"(?P<target>(?:{WORD}?)?(?:的)?(?:{LABEL}))(?:是|为|定在|定为|选了|[:：])(?P<value>.+)")
@@ -75,7 +77,7 @@ def question(text):
 
 
 def target(raw):
-    raw = re.sub(r"^(?:请|帮我|把|将|我|现在|这次)+", "", raw)
+    raw = re.sub(r"^(?:请|帮我|把|将|我们?的?|现在|这次)+", "", raw)
     match = FIELD_TARGET.fullmatch(raw)
     if match:
         return subject(match["subject"] or ""),FIELDS[match["label"]]
@@ -127,24 +129,28 @@ class Facts:
         if asked:
             if re.search("怎么做|为什么|应该|如何做|先查|先看|多少等于|加|减|除以|乘以",text):
                 return None
-            return self.read(*asked,personal=bool(re.search("我的|我(?:买|选|订)|刚才|现在|最后|最新|定了吗",text)))
+            return self.read(*asked,personal=bool(re.search("我的|我(?:买|选|订)|现在|最后|最新|定了吗",text)))
         follow = re.fullmatch(rf"那?({WORD})呢",text)
         if follow and focus and self.candidates(subject(follow[1]),focus):
             return self.read(subject(follow[1]),focus,True)
-        if UNCOMMITTED.search(text) or "？" in original or "?" in original:
+        if UNCOMMITTED.search(text):
             # Remember the *kind* of uncertainty only. Never keep proposals,
             # another person's words, or an assistant's suggested answer.
-            for label,kind in FIELDS.items():
-                if label in text:
-                    self.uncertain.add(kind)
+            mentioned = {kind for label,kind in FIELDS.items() if label in text}
+            self.uncertain.update(mentioned)
+            # A proposed edit without a question needs a clarification, not
+            # a model-generated confirmation that might become chat history.
+            if (mentioned or focus) and CHANGE.fullmatch(text) and not re.search(
+                    r"[?？]|怎么|如何|为什么|怎样|好不好|会不会|翻译|写作|故事|[吗呢]$",original.rstrip("。")):
+                return self.clarify(next(iter(mentioned)) if len(mentioned)==1 else focus)
+            return None
+        if OUT_OF_SCOPE.search(text) or "？" in original or "?" in original:
             return None
 
         text = re.sub(r"^(?:不对|说错了|我说错了|更正一下|我改主意了)[，,]\s*", "", text)
         choice = re.fullmatch(rf"{CHOICE}({COLOR})",text)
         purchase = PURCHASE.fullmatch(text) or QUANTITY.fullmatch(text)
-        if choice and typed(choice[1])=="颜色":
-            text = "颜色是"+choice[1]
-        elif purchase:
+        if purchase and not choice:
             kind = typed(purchase[1])
             if kind and not re.search("和|或|再|又|改|换|说|不|别|有",text):
                 return self.store((purchase[2],kind),purchase[1])
@@ -153,7 +159,9 @@ class Facts:
         denied = NEGATE.fullmatch(text)
         old = None
         restore = False
-        if changed:
+        if choice and typed(choice[1])=="颜色" and not changed and not denied:
+            name,kind,value = "","颜色",choice[1]
+        elif changed:
             left,verb,value = changed.groups()
             name,kind = target(left)
             value = value.removesuffix("了")

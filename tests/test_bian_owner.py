@@ -452,7 +452,7 @@ class Owner(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await chat("建议一个面试地点。"))["via"],"gateway_model")
             self.assertIn("请指明",(await chat("面试在哪里？"))["message"])
             self.assertEqual((await chat("面试的地点是西门。"))["message"],"西门")
-            self.assertEqual((await chat("有人说地点改为东门。"))["via"],"gateway_model")
+            self.assertIn("没有更改",(await chat("有人说地点改为东门。"))["message"])
             self.assertEqual((await chat("面试在哪里？"))["message"],"西门")
         self.assertFalse(self.launches)
 

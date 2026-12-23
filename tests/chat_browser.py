@@ -30,8 +30,9 @@ async def test(stack,root,args,probe=None):
     secret.write_text(key)
     llm,proxy,webport,backend=port(),port(),port(),port()
     env=dict(PATH=os.environ["PATH"], HOME=str(root),TMPDIR=str(root))
+    sample=["--seed",str(args.seed)] if getattr(args,"seed",None) is not None else ["--temp","0"]
     proc=await asyncio.create_subprocess_exec(*command(Path(os.environ["LLAMA"]),Path(os.environ["QWEN"]),
-        small=True,key_file=secret,port=llm,context=2048),"--parallel","1","--threads","2","--temp","0",
+        small=True,key_file=secret,port=llm,context=2048),"--parallel","1","--threads","2",*sample,
         cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     async def close():
         if proc.returncode is None:
@@ -60,6 +61,8 @@ async def test(stack,root,args,probe=None):
         payload=await request.json()
         audit(payload)
         assert payload["stream"] is False
+        if hasattr(probe,"experiment"):
+            probe.experiment(payload)
         tick=time.monotonic()
         row=dict(context=len(payload["messages"]),stream=payload["stream"])
         calls.append(row)
@@ -74,7 +77,7 @@ async def test(stack,root,args,probe=None):
                 row.update(finish=result["choices"][0]["finish_reason"],budget=payload["max_tokens"])
             row.update(ms=round(1000*(time.monotonic()-tick)),**result["usage"])
         if probe:
-            wait=getattr(args,"seconds_per_token",0)*row["completion_tokens"]
+            wait=getattr(probe,"seconds_per_token",0)*row["completion_tokens"]
         await asyncio.sleep(max(0,wait-(time.monotonic()-tick)))
         return web.Response(body=raw,content_type="application/json")
     async def start(app,number,cert=None):
@@ -381,6 +384,30 @@ async def test(stack,root,args,probe=None):
             assert "修窗"+marker in await loc("#queue").text_content()
             await tab("home")
             await ordinary("restore")
+            # Cancel before the provider responds. A new turn while it is
+            # occupied must be recoverable, never silently queued or retried.
+            delay=10.9
+            n=len(calls)
+            requests=len(api)
+            await p.fill("#text","为什么电脑打开网页有时很慢？")
+            await p.press("#text","Enter")
+            async with asyncio.timeout(5):
+                while len(calls)==n:
+                    await asyncio.sleep(.05)
+            await p.click("#endWait")
+            tick=time.monotonic()
+            busy=await ask("busy-after-cancel","请用一句话解释什么是光纤")
+            assert "未排队" in busy and api[-1]["http"]==429
+            await loc("#messages .recover").last.click()
+            assert await p.input_value("#text")=="请用一句话解释什么是光纤"
+            current=await loc("#messages").text_content()
+            async with asyncio.timeout(18):
+                while len(api)<requests+2:
+                    await asyncio.sleep(.05)
+            assert current==await loc("#messages").text_content() and len(calls)==n+1
+            output(view=name,busy_ms=round(1000*(time.monotonic()-tick)),queued=False,late_calls=calls[n:])
+            await ask("manual-after-cancel",await p.input_value("#text"))
+            assert len(calls)==n+2 and calls[-1]["context"]==2 and api[-1]["outcome"]=="replied"
             # Hold an already-computed HTTP reply at the browser boundary.
             # On cancel, the old thread cannot appear in the new prompt.
             arrived.clear()
@@ -416,6 +443,19 @@ async def test(stack,root,args,probe=None):
             await p.unroute(base+"api",disconnect)
             await ordinary("reconnect")
             assert calls[-1]["context"]==2
+            # Explicit facts are not page tools, model responses, or durable
+            # preferences. A fresh session has no access to either value.
+            async def recall(value):
+                n=len(calls)
+                answer=await ask("fact","聚会的地点是"+value+"。" if value else "聚会现在在哪里？")
+                assert len(calls)==n and "会话事实" in await loc("#messages>div:last-child small").inner_text()
+                assert (answer==value if value else "请指明" in answer)
+            await recall("风筝公园")
+            await p.reload()
+            await login(code)
+            await expect(loc("#panel")).to_be_visible()
+            await recall(None)
+            await recall("竹林公园")
             # Revoke and replace in this same browser. Old encrypted entries
             # must neither restore nor become part of a fresh conversation.
             new=root/(name+".code")
@@ -431,6 +471,7 @@ async def test(stack,root,args,probe=None):
             assert await loc("#restoreLocal").is_disabled()
             assert marker not in await loc("body").text_content()
             await tab("home")
+            await recall(None)
             await ordinary("replacement")
             assert calls[-1]["context"]==2
             output(view=name,privacy="pass",leaks=len(blocked),storage="recovered",late="isolated")

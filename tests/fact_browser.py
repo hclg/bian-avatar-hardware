@@ -179,6 +179,8 @@ class Probe:
                          source=self.api.get("source"),model=self.model is not None,
                          checked=check,outcome=self.api["outcome"],past=len(self.past),kept=len(self.kept),
                          exact_prompt=self.model[-1]["content"]==question if self.model else None,
+                         inputs=calls[-1]["prompt_tokens"] if self.model else 0,
+                         outputs=calls[-1]["completion_tokens"] if self.model else 0,
                          tokens=calls[-1]["total_tokens"] if self.model else 0,
                          old_value=case in ("original","accepted-history") and i==2 and "蓝色" in answer)
             await context.close()

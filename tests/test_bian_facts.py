@@ -9,6 +9,13 @@ from bian_dialogue import prompt
 
 
 class Recall(unittest.TestCase):
+    def test_possessive_and_standalone_choice(self):
+        f=Facts()
+        self.assertEqual(f.respond("我的水壶颜色是深蓝色。"),"深蓝色")
+        self.assertEqual(f.respond("我选了银色。"),"银色")
+        self.assertEqual(f.respond("水壶是什么颜色？"),"银色")
+        self.assertEqual(f.respond("改回。"),"深蓝色")
+
     def test_same_attribute_needs_target_and_original_value(self):
         facts=Facts()
         for question,value in [
@@ -49,6 +56,9 @@ class Recall(unittest.TestCase):
             self.assertNotIn("小顾",repr(f))
         self.assertEqual(f.respond("讲师的名字改为顾老师。"),"顾老师")
         self.assertEqual(f.respond("讲师的名字改回去。"),"顾晴")
+        self.assertIn("没有更改",f.respond("同学提议名字改为小顾，没确定。"))
+        self.assertIsNone(f.respond("如果名字改为小顾会怎么样？"))
+        self.assertEqual(f.respond("讲师叫什么名字？"),"顾晴")
 
     def test_long_thread_capacity_and_unrelated_turns(self):
         f=Facts()
@@ -69,5 +79,9 @@ class Recall(unittest.TestCase):
         self.assertEqual(f.respond("开演时间改到下午一点。"),"下午一点")
 
     def test_unresolved_model_question_verbatim(self):
+        f=Facts()
+        self.assertIsNone(f.respond("我的展厅取名为「四季」。请告诉我展厅的名字。"))
+        self.assertIsNone(f.respond("刚才展厅叫什么名字？只输出名字。"))
+        self.assertFalse(f.values or f.uncertain)
         q="最后为什么换路线？"
         self.assertEqual(prompt(q,[dict(user="我改主意了，换到西边。",reply="好。")]),q)
