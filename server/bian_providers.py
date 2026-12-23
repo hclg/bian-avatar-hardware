@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import aiohttp
+import bian_dialogue
 from bian_limits import DailyLimit
 from bian_media import mono24, wav
 from bian_meter import unique
@@ -264,7 +265,7 @@ class Providers:
                     dict(role="assistant", content=old["reply"][:300]),
                 ]
             )
-        messages.append(dict(role="user", content=text))
+        messages.append(dict(role="user", content=bian_dialogue.prompt(text,history) if primary_only else text))
         attempted = None
         for name in (("llm",) if primary_only else ("llm", "fallback")):
             cfg = self.cfg.get(name)

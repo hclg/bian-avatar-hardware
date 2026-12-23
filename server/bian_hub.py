@@ -505,6 +505,12 @@ class Hub:
                 if literal is not None:
                     status = "replied"
                     return literal
+                clarification,_ = bian_dialogue.greeting(text,s.messages)
+                if clarification:
+                    with s.changed:
+                        s._add("pc",text,clarification)
+                    status = "replied"
+                    return clarification
             if bian_agent.matches(cmd):
                 if not self.agent:
                     status = "denied"
@@ -562,6 +568,8 @@ class Hub:
             status = "unavailable"
             if turn.budget_denied:
                 return "本端外部请求额度不足或无法核验，本机功能仍可用。"
+            if local_only:
+                return "本机模型未确认应答。请检查模型是否已启动、端口及密钥配置。没有重试或转交云端。"
             if self.provider.cfg.get("llm") or self.provider.cfg.get("fallback"):
                 return "对话服务未确认，本机功能仍可用。"
             return "本机未配置可用对话模型。"

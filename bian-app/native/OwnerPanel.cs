@@ -228,7 +228,7 @@ internal sealed class OwnerPanel : StackPanel
         var pc=next["computer"]?.ToString() switch{
             "paired"=>"已配对","unpaired"=>"未配对","offline"=>"离线","disabled"=>"未启用",
             "ready"=>"本机模型可选","restricted"=>"未授权","no_device"=>"桥在线","incompatible"=>"需升级",_=>"未核实"};
-        var model=next["model"]?.GetValue<bool>()==true?"网关规则与本地模型":"网关规则";
+        var model=next["model"]?.GetValue<bool>()==true?"网关模型已配置，以实际回答为准":"网关模型未配置，仅基础问答";
         var robot=next["device"]?.GetValue<bool>()==true?"在线":"离线";
         var software=next["software"]?.GetValue<bool>()==true;
         if(software)robot="未授权";

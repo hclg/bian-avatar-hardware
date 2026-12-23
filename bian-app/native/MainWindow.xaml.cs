@@ -285,7 +285,7 @@ public partial class MainWindow : Window
             Go(0);Input.Text=text;Input.Focus();Input.CaretIndex=text.Length;
         }
         if(n==1){
-            Line("本窗口保留最近 24 轮。对话模型按中枢或客户端配置使用。");
+            Line("本窗口保留最近 24 轮。本机输入只使用本机规则或本机主模型。");
             if(turns.Count==0)Heading("暂无对话记录");
             foreach(var t in turns.AsEnumerable().Reverse()){Heading(t.user);Line(t.reply,15);}
         }
@@ -366,6 +366,10 @@ public partial class MainWindow : Window
             Heading("Windows 原生桌面   ·   4.1");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
             Command("显示悬浮陪伴",ShowCompanion);
+            Heading("本机对话模型");
+            Line(!hub?"请用个人启动入口运行本机中枢。":state?["local_model"]?.GetValue<bool>()==true?
+                "已配置本机模型。请另外启动模型服务，能否回答以实际应答为准。":
+                "未检测到本机模型配置。请检查 hub.toml 的 llm 设置并启动模型服务。");
             Heading("软件问答授权");
             if(state?["auto_enabled"]?.GetValue<bool>()==true){
                 Line(state["auto_id"]?.ToString() is {Length:>0} id?

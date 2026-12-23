@@ -277,7 +277,7 @@ function render(s) {
         badge("note","设备读数、车端收音、播报和制动均不可用。");
         badge("pcNote",s.windows?"可逐次授权电脑回答当前问题，不转交历史、任务或私人记忆。":
             "转交需电脑在线并单独开启软件问答授权。无需配对机器人。");
-        badge("model","软件会话 · "+(s.model?"网关本地模型保留最近两轮，闲置 15 分钟失效。":"网关仅基础问答，未配置本地模型。"));
+        badge("model","软件会话 · "+(s.model?"网关模型已配置，需单独启动。近两轮闲置 15 分钟失效。":"网关仅基础问答，未配置本地模型。"));
     }
     routing(s);
     controls();
@@ -395,6 +395,7 @@ setInterval(()=>{if(!el("panel").hidden&&!document.hidden)refresh();},4000);
 
 function openPage(id){
     if(id!=="home")stopListening();
+    if(id!=="home"&&!pip&&!small.hidden&&innerWidth<=700)fold();
     if(id==="tasks")el("alarm").hidden=true;
     for(const page of document.querySelectorAll(".page"))page.hidden=page.id!==id;
     for(const button of document.querySelectorAll("nav button")){
@@ -616,9 +617,14 @@ el("float").onclick=async()=>{
     }finally{opening=false;}
     small.hidden=false;if(!pip)resize(0);el("float").textContent="收起小窗";
 };
+function inlineBottom(){
+    if(innerWidth>700)return innerHeight;
+    const limit=document.querySelector(el("home").hidden?"nav":".chips").getBoundingClientRect().top;
+    return Math.min(innerHeight,limit-6);
+}
 function position(x,y){
     small.style.left=Math.max(0,Math.min(x,innerWidth-small.offsetWidth))+"px";
-    small.style.top=Math.max(0,Math.min(y,innerHeight-small.offsetHeight))+"px";
+    small.style.top=Math.max(0,Math.min(y,inlineBottom()-small.offsetHeight))+"px";
 }
 el("drag").onpointerdown=e=>{
     e.target.setPointerCapture(e.pointerId);
@@ -628,13 +634,16 @@ el("drag").onpointermove=e=>{if(drag)position(e.clientX-drag[0],e.clientY-drag[1
 el("drag").onlostpointercapture=()=>{drag=null;};
 function resize(delta){
     if(pip||small.hidden)return;
-    const width=Math.min(innerWidth,innerHeight/1.28,380,Math.max(224,small.offsetWidth+delta));
-    small.style.width=width+"px";small.style.height=width*1.28+"px";
+    const mobile=innerWidth<=700;
+    const width=Math.min(innerWidth,380,mobile?innerWidth*.48:380,
+        Math.max(mobile?144:224,small.offsetWidth+delta));
+    small.style.width=width+"px";small.style.height=Math.min(width*1.28,Math.max(110,inlineBottom()-(mobile?98:0)))+"px";
     position(small.offsetLeft,small.offsetTop);
 }
 el("larger").onclick=()=>resize(40);
 el("smaller").onclick=()=>resize(-40);
 window.addEventListener("resize",()=>resize(0));
+if(window.ResizeObserver)new ResizeObserver(()=>resize(0)).observe(document.querySelector(".dock"));
 function resetPage(){
     switchOff();resetStorage();thread="";fold();stopListening();openPage("home");window.speechSynthesis?.cancel();
     for(const timer of timers)clearTimeout(timer);

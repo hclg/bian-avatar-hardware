@@ -685,7 +685,7 @@ class Console:
         lease["nonce"] = secrets.token_hex(16)
         lease["seen"].add(data["id"])
         via = "windows_model" if route["auto_mode"]=="pc" else "gateway_model"
-        message = bian_dialogue.exact(data["text"],lease["history"])
+        message = bian_dialogue.rule(data["text"],lease["history"])
         if message is not None:
             via = "gateway"
         elif via=="windows_model":
@@ -714,6 +714,8 @@ class Console:
         if self.software and plain in ("帮助","你能做什么","怎么用"):
             return reply("软件模式可以连续聊天。便签与提醒只留在当前端。车端功能需另行授权。","replied")
         if plain in ("你好","在吗","彼岸","你好彼岸","彼岸你好"):
+            if self.software:
+                return reply("我在。可以问时间或接着聊，不用连接机器人。","replied")
             return reply("我在。可以问我时间、查看连接，或用设备面板发送请求。","replied")
         if plain in ("现在几点","现在几点了","几点了","今天几号","今天星期几"):
             stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))
@@ -732,7 +734,7 @@ class Console:
             thread = data.get("thread") if self.software else None
             key = (digest, thread)
             history = self.threads.get(key, [])
-            literal = bian_dialogue.exact(text,history)
+            literal = bian_dialogue.rule(text,history)
             if literal is None and not local(self.g.cfg,"llm"):
                 return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
             try:
@@ -746,12 +748,12 @@ class Console:
                     self.remember(key,history+[row])
                 return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
             except (Unavailable,TimeoutError,OSError):
-                return reply("网关本地模型没有应答，未转发其他服务。","unknown")
+                return reply("网关本地模型未应答。请检查模型是否已启动、端口及密钥配置。仍可基础问答。未重试，未转发其他服务。","unknown")
         ws = self.g.link.socket
         _, caps = await self.computer(peer)
         if not valid() or ws is not self.g.link.socket or data["windows"] != self.ticket(caps,data["view"]):
             return reply("电脑连接、配对或授权已变化，未转发。","denied")
-        literal = bian_dialogue.exact(text,[])
+        literal = bian_dialogue.rule(text,[])
         if literal is not None:
             return reply(literal,"replied","gateway")
         if self.software:

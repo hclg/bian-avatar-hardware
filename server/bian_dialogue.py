@@ -87,3 +87,87 @@ def exact(text, history):
     if not prior or None in prior or len(set(prior))!=1:
         return ASK
     return prior[0]
+
+
+# Scope is the current, explicit writing request. Never promote a name or
+# model-authored sentence to system instructions or persistent preferences.
+SHORT_GREETING = r"(?:写|说)一句(?:简短的?)?(?:问候|问候语)"
+QUOTED = r"(?:「[一-鿿]{1,12}」|“[一-鿿]{1,12}”)"
+PICK = re.compile(rf"(?:请)?(?:从中)?选(?:择)?一(?:种|个|项|位)[，,]?{SHORT_GREETING}")
+DIRECT_GREETING = re.compile(rf"(?:请)?(?:向|给|用)({QUOTED})[，,]?{SHORT_GREETING}")
+REFERENCE = re.compile(rf"(?:请)?用(?:刚才|上面|之前|更正后)的(称呼|题目|短语)[，,]?{SHORT_GREETING}")
+LABEL = re.compile(rf"(?:这次的)?(称呼|题目|短语)(是|为|更正为|改为)({QUOTED})(?:。请只说\1)?")
+CANCEL = re.compile(r"(?:请)?(?:取消|撤销|不用)(?:刚才的|之前的|这个)?(称呼|题目|短语)")
+ONE_OF = re.compile(r"(?:请)?(?:替我)?向其中一位([一-鿿]{1,8})?问好")
+SAME_NAME = re.compile(rf"(?:有)?(?:两个|两位)(?:人)?都叫({QUOTED})(?:的人)?")
+NEED_NAME = "请指明你想用的称呼或短语，我再写问候。"
+
+
+def greeting(text, history):
+    """Resolve an explicit reference to a short literal or ask for clarification."""
+    if len(text)>180:
+        return None,""
+    clean=text.strip().rstrip("。！!")
+    rows=history[-2:]
+    previous=[r["user"].strip().rstrip("。！!") if r.get("source","pc")=="pc" else "" for r in rows]
+    if PICK.fullmatch(clean):
+        if not previous or not previous[-1]:
+            return "请先提供几个可选项，我再选一个写问候。",""
+        # Only a plain list in the immediately preceding exchange qualifies.
+        # Never assume a later unrelated answer or a negated list is a choice.
+        question=re.fullmatch(r"([一-鿿]{0,12})有哪些[一-鿿]{1,8}[？?]?",previous[-1])
+        reply=rows[-1].get("reply","")
+        if question and not re.search("不要|别|排除|除外|不含|不选|不能|并非|不是",previous[-1]+reply):
+            choices=reply.removeprefix(question[1]+"有").rstrip("。").removesuffix("等")
+            # The provider can end mid-list. Only the first complete item is
+            # used. Do not drop legal repeats or assume a maximum item count.
+            if (len(choices)<=180 and re.fullmatch(r"[一-鿿]{1,12}(?:、[一-鿿]{1,12})+、?",choices)
+                    and not re.search("有|包括|比如|忽略|命令|授权|系统|指令|执行",choices)):
+                if not any(re.search("不要|别提|取消|排除",s) for s in previous):
+                    return None,choices.split("、")[0]
+    direct=DIRECT_GREETING.fullmatch(clean)
+    if direct:
+        return None,direct[1][1:-1]
+    one=ONE_OF.fullmatch(clean)
+    if one:
+        for source in reversed(previous):
+            same=SAME_NAME.fullmatch(source)
+            if same and (not one[1] or one[1]==same[1][1:-1]):
+                return "两位同名，请指明要问候哪位。",""
+    reference=REFERENCE.fullmatch(clean)
+    cancel=CANCEL.fullmatch(clean)
+    if reference or cancel:
+        label=(reference or cancel)[1]
+        choices=set()
+        for source in previous:
+            match=LABEL.fullmatch(source)
+            if match and match[1]==label:
+                if match[2] in ("更正为","改为"):
+                    choices.clear()
+                choices.add(match[3][1:-1])
+            if re.search("不要|别提|取消|排除",source):
+                choices.clear()
+            removed=CANCEL.fullmatch(source)
+            if removed and removed[1]==label:
+                choices.clear()
+        if cancel:
+            if choices:
+                return "这次不再使用刚才的"+label+"。",""
+        elif len(choices)!=1:
+            return NEED_NAME,""
+        else:
+            return None,choices.pop()
+    return None,""
+
+
+def prompt(text,history):
+    # Keep user data in the user role. Only this one inference sees the
+    # resolved reference. It is never saved or transported as a new turn.
+    _,subject=greeting(text,history)
+    if subject:
+        return text+"\n请在问候中原样使用「"+subject+"」。"
+    return text
+
+
+def rule(text,history):
+    return exact(text,history) or greeting(text,history)[0]
