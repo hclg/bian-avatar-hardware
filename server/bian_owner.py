@@ -130,11 +130,21 @@ def local(cfg, name):
     return bool(provider and provider.get("cloud", False) is False)
 
 
+def ordinary(text):
+    # Defense in depth for the optional route. The actual execution boundary
+    # is a text-only provider with no agent, files, memory or tool calls.
+    return not re.search(r"打开|运行|执行|脚本|审批|提醒|任务|授权|文件|密码|口令|密钥|令牌|验证码|"
+                         r"私密|记忆|偏好|记住我|我叫|播报|急停|制动|刹车|前进|后退|控制|电量|音量|"
+                         r"password|bearer|api[_ -]?key|secret|token|[A-Za-z0-9_-]{32,}",
+                         re.sub(r"\s+","",text),re.I)
+
+
 class Console:
     def __init__(self, gateway, *, software=False):
         self.software = software
         self.ident = SOFTWARE if software else gateway.ident
         self.threads = {}
+        self.leases = {}
         self.expiries = {}
         self.g = gateway
         self.path, self.origin = settings(gateway.cfg)
@@ -205,7 +215,89 @@ class Console:
         if capabilities.get("software_chat" if self.software else "owner_chat") is True:
             return identity.digest(view + capabilities["epoch"] + self.g.link.generation)
 
-    async def snapshot(self, peer, digest):
+    def offer(self,caps,view):
+        binding = caps.get("automatic")
+        ticket = self.ticket(caps,view)
+        if (ticket and isinstance(binding,str) and EVENT.fullmatch(binding)
+                and type(caps.get("ready")) is bool and local(self.g.cfg,"llm")):
+            return identity.digest("auto-v1"+binding+ticket)
+
+    def forget(self,permit):
+        lease = self.leases.pop(permit,None)
+        if lease:
+            lease["timer"].cancel()
+
+    def touch(self,permit):
+        lease = self.leases[permit]
+        if "timer" in lease:
+            lease["timer"].cancel()
+        lease["timer"] = asyncio.get_running_loop().call_later(900,self.forget,permit)
+
+    def lease(self,data,digest):
+        permit = data["permit"]
+        lease = self.leases.get(permit)
+        if lease and (digest,data["thread"]) == lease["owner"]:
+            if lease["view"] != self.view(self.peer(),digest):
+                self.forget(permit)
+            else:
+                return lease
+
+    def routing(self,data,digest,pc,caps):
+        lease = self.lease(data,digest)
+        if not lease:
+            return dict(auto_mode="expired")
+        if pc=="unknown":
+            # A capability query can race the transport closing. Do not mint
+            # a ticket or treat an inconclusive reply as a policy change.
+            lease["nonce"] = secrets.token_hex(16)
+            return dict(auto_mode="checking")
+        if pc=="offline":
+            # Loss of the authenticated transport permits only new gateway
+            # questions. The generation changes even if the same PC returns.
+            mode, proof = "offline", self.g.link.generation
+        else:
+            proof = self.offer(caps,lease["view"])
+            if not proof or caps["automatic"]!=lease["computer"]:
+                self.forget(data["permit"])
+                return dict(auto_mode="expired")
+            mode = "pc" if caps["ready"] else "model_offline"
+        return dict(auto_mode=mode,route=identity.digest(data["permit"]+lease["nonce"]+mode+proof))
+
+    async def preferences(self,data,digest):
+        # No enable-by-default, persistent cookie, implicit rebind or token
+        # renewal. Access to state with the owner credential alone cannot
+        # discover, join or read another client's conversation.
+        op = data["op"]
+        if not isinstance(data["thread"],str) or not EVENT.fullmatch(data["thread"]):
+            raise ValueError()
+        if op=="cancel":
+            if set(data)!={"op","thread","permit"} or not EVENT.fullmatch(data["permit"]):
+                raise ValueError()
+            if self.lease(data,digest):
+                self.forget(data["permit"])
+            return {"cancelled":True}
+        if (set(data)!={"op","thread","id","offer","view"} or not EVENT.fullmatch(data["id"])
+                or not re.fullmatch("[a-f0-9]{64}",data["offer"])):
+            raise ValueError()
+        if await self.events.admit(data["id"])!="new":
+            raise web.HTTPConflict()
+        peer = self.peer()
+        _,caps = await self.computer(peer)
+        if (not self.permitted(digest) or peer is not self.peer()
+                or data["view"]!=self.view(peer,digest) or data["offer"]!=self.offer(caps,data["view"])):
+            raise web.HTTPConflict()
+        for old,lease in list(self.leases.items()):
+            if lease["owner"]==(digest,data["thread"]):
+                self.forget(old)
+        if len(self.leases)>=32:
+            raise web.HTTPTooManyRequests()
+        permit = secrets.token_hex(16)
+        self.leases[permit] = dict(owner=(digest,data["thread"]),view=data["view"],
+                                   computer=caps["automatic"],history=[],nonce=secrets.token_hex(16),seen=set())
+        self.touch(permit)
+        return {"permit":permit}
+
+    async def snapshot(self, peer, digest, data=None):
         pc, caps = await self.computer(peer)
         if peer is not self.peer():
             peer, pc, caps = self.peer(), "unknown", {}
@@ -214,6 +306,8 @@ class Console:
         if self.account != digest and self.permitted(digest):
             self.account, self.usage = digest, Usage()
             self.threads.clear()
+            for permit in list(self.leases):
+                self.forget(permit)
             for timer in self.expiries.values():
                 timer.cancel()
             self.expiries.clear()
@@ -230,6 +324,10 @@ class Console:
                     stop=bool(peer and (peer.control.mode or "self.chassis.move" in peer.tools)),
                     uplink=peer.uplink if peer else "disconnected", motion=False)
 
+        state["offer"] = self.offer(caps,view)
+        state["auto_id"] = caps["automatic"][:10] if state["offer"] else None
+        if data and "permit" in data:
+            state.update(self.routing(data,digest,pc,caps))
         offline = "软件身份没有设备权限" if self.software else "" if peer else "机器人离线"
         reads = offline or ("" if state["reads"] else "缺少状态工具")
         state["actions"] = dict(
@@ -278,19 +376,27 @@ class Console:
             if not self.permitted(digest):
                 raise web.HTTPUnauthorized()
             op = data["op"]
-            if data == {"op":"state"}:
+            if op in ("prefer","cancel"):
+                result = await self.preferences(data,digest)
+            elif data == {"op":"state"} or (op=="state" and set(data)=={"op","thread","permit"}
+                    and EVENT.fullmatch(data["thread"]) and EVENT.fullmatch(data["permit"])):
                 if self.clients >= 4:
                     raise web.HTTPTooManyRequests()
                 self.clients += 1
                 try:
-                    result = await self.snapshot(self.peer(),digest)
+                    result = await self.snapshot(self.peer(),digest,data)
                 finally:
                     self.clients -= 1
             else:
                 if self.software and op != "chat":
                     raise web.HTTPForbidden()
                 fields = {"op","id","view"}
-                if self.software and "thread" in data:
+                if op=="chat" and "permit" in data:
+                    if ("windows" in data or not EVENT.fullmatch(data["thread"])
+                            or not EVENT.fullmatch(data["permit"]) or not re.fullmatch("[a-f0-9]{64}",data["route"])):
+                        raise ValueError()
+                    fields.update(("permit","route","thread"))
+                elif self.software and "thread" in data:
                     if not EVENT.fullmatch(data["thread"]):
                         raise ValueError()
                     fields.add("thread")
@@ -433,6 +539,46 @@ class Console:
         finally:
             turn.record(key,"local",calls=1)
 
+    async def automatic(self,data,peer,valid,turn,digest):
+        # Re-probe for each new question. Never forward the old frame on a new
+        # socket, even when the same computer, policy and pairing survived.
+        lease = self.lease(data,digest)
+        if not lease or not ordinary(data["text"]):
+            return reply("自动模式仅接受普通对话。请核实授权或使用本机私人入口。","denied")
+        socket = self.g.link.socket
+        pc,caps = await self.computer(peer)
+        route = self.routing(data,digest,pc,caps)
+        def current():
+            return valid() and self.lease(data,digest) is lease
+        if (not current() or socket is not self.g.link.socket
+                or route.get("route")!=data["route"]):
+            return reply("授权或连接已变化，请核对当前回答端。本题未派发。","denied")
+        if data["id"] in lease["seen"] or len(lease["seen"])>=1024:
+            return reply("事件重复或达到本会话上限，未派发。","denied")
+        lease["nonce"] = secrets.token_hex(16)
+        lease["seen"].add(data["id"])
+        via = "windows_model" if route["auto_mode"]=="pc" else "gateway_model"
+        message = None
+        if via=="windows_model":
+            fields = dict(epoch=caps["epoch"],automatic=lease["computer"],event=data["id"],
+                          text=data["text"],history=lease["history"])
+            if self.software:
+                result = await self.g.link.call(None,"software_chat",**fields)
+            else:
+                result = await self.g.link.call(self.g.alias,"owner_chat",peer_session=peer.session,**fields)
+            if socket is self.g.link.socket and result.get("epoch")==caps["epoch"]:
+                message = result.get("answer")
+        elif local(self.g.cfg,"llm"):
+            try:
+                message = await self.g.providers.chat(data["text"],lease["history"],turn,primary_only=True)
+            except (Unavailable,TimeoutError,OSError):
+                pass
+        if not current() or not isinstance(message,str) or not 0<len(message)<=180:
+            return reply("结果未确认，不会重试或改送另一端。","unknown",via)
+        lease["history"] = (lease["history"] + [dict(user=data["text"],reply=message)])[-2:]
+        self.touch(data["permit"])
+        return reply(message,"replied",via)
+
     async def chat(self, data, peer, valid, turn, digest):
         text = data["text"].strip()
         plain = text.rstrip("。！!?？")
@@ -451,6 +597,8 @@ class Console:
             return reply("电脑任务和个人数据只可在已授权的 Windows 端处理。本次未执行，不会补做。","denied")
         if not self.software and re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
             return reply("聊天不会控制设备。请使用设备面板查询或发出只停请求。","denied")
+        if "permit" in data:
+            return await self.automatic(data,peer,valid,turn,digest)
         if "windows" not in data and local(self.g.cfg,"llm"):
             try:
                 thread = data.get("thread") if self.software else None

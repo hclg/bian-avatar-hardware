@@ -50,7 +50,7 @@ def check(config):
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")
-    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat", "software_chat"}.intersection(config):
+    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat", "software_chat", "automatic_chat"}.intersection(config):
         raise ValueError("profiles, tasks and memory belong on the Windows Hub")
     if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing", "owner_database", "owner_origin", "software_only", "software_owner"}.intersection(config):
         raise ValueError("device and speech settings belong on the gateway")

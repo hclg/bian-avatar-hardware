@@ -90,6 +90,24 @@ class Session:
             self.prefs[row["name"]] = json.loads(row["value"])
         self.db.commit()
 
+    def bind_computer(self, policy):
+        # Separate from settings so the persistent binding never enters prefs
+        # returned to the desktop or any conversation's context.
+        with self.db:
+            self.db.execute("CREATE TABLE IF NOT EXISTS auto_computer "
+                            "(profile TEXT PRIMARY KEY, policy TEXT, binding TEXT)")
+            row = self.db.execute("SELECT policy,binding FROM auto_computer WHERE profile=?",
+                                  (self.settings,)).fetchone()
+            self.binding = None
+            if not policy:
+                self.db.execute("DELETE FROM auto_computer WHERE profile=?", (self.settings,))
+            elif row and row["policy"] == policy:
+                self.binding = row["binding"]
+            else:
+                self.binding = uuid.uuid4().hex
+                self.db.execute("INSERT OR REPLACE INTO auto_computer VALUES (?,?,?)",
+                                (self.settings,policy,self.binding))
+
     def _signal(self):
         self.db.commit()
         self.rev += 1
@@ -180,6 +198,10 @@ class Session:
                                 (int(time.time()), data["id"]))
             else:
                 raise ValueError()
+            if op in ("clear","pair","software_paused") and getattr(self,"binding",None):
+                self.binding = uuid.uuid4().hex
+                self.db.execute("UPDATE auto_computer SET binding=? WHERE profile=?",
+                                (self.binding,self.settings))
             self._signal()
             return {"ok": True}
 

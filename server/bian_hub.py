@@ -1,6 +1,8 @@
 """Loopback-only WPF v4 API and a narrow Windows-to-gateway reverse bridge."""
 
 import asyncio
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -34,6 +36,9 @@ class Hub:
         if "software_chat" in config and (type(config["software_chat"]) is not bool or
                 config["software_chat"] and (not config.get("bridge_url") or not bian_owner.local(config,"llm"))):
             raise ValueError("software_chat needs an explicit bridge and local primary model")
+        if (type(config.get("automatic_chat",False)) is not bool or
+                config.get("automatic_chat") and not (config.get("software_chat") or config.get("owner_chat"))):
+            raise ValueError("automatic_chat requires an explicit local bridge chat grant")
         bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
@@ -87,12 +92,55 @@ class Hub:
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"), role="hub")
         self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
+        policy = None
+        if config.get("automatic_chat"):
+            scope = [self.address, self.link_token, config.get("profile"),
+                     self.software_allowed, self.owner_chat, config["llm"]]
+            policy = hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+        self.session.bind_computer(policy)
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
 
     @property
     def software_chat(self):
         return self.software_allowed and self.session.prefs.get("software_paused",False) is False
+
+    @property
+    def computer(self):
+        return self.session.binding if not self.session.prefs.get("software_paused") else None
+
+    async def chat_capabilities(self):
+        # No provider request, credential or message. Readiness is a hint only.
+        binding = self.computer
+        if not binding:
+            return {}
+        address = urlsplit(self.provider.cfg["llm"]["url"])
+        try:
+            async with asyncio.timeout(.35):
+                _, writer = await asyncio.open_connection(address.hostname,address.port or 80)
+                writer.close()
+                await writer.wait_closed()
+            ready = True
+        except (OSError,TimeoutError):
+            ready = False
+        if self.computer != binding:
+            return {}
+        return {"automatic":binding, "ready":ready}
+
+    def chat_history(self, data):
+        if "automatic" not in data and "history" not in data:
+            return []
+        history = data["history"]
+        if (not self.computer or data.get("automatic") != self.computer
+                or not isinstance(history,list) or len(history)>2
+                or not bian_owner.ordinary(data["text"])):
+            raise ValueError("invalid automatic conversation")
+        for row in history:
+            if (not isinstance(row,dict) or set(row)!={"user","reply"} or
+                    any(not isinstance(v,str) or not 0<len(v)<=180 for v in row.values()) or
+                    not bian_owner.ordinary(row["user"])):
+                raise ValueError("invalid automatic history")
+        return history
 
     @property
     def compatible(self):
@@ -134,6 +182,7 @@ class Hub:
             message += "（已保存的绑定当前未生效）"
         pairing = dict(stored=stored, online=online, authorized=authorized, status=status, message=message)
         return dict(snapshot, candidate=candidate, pairing=pairing, local=True,
+                    auto_enabled=bool(self.session.binding), auto_id=(self.computer or "")[:10],
                     software_allowed=self.software_allowed, software_chat=self.software_chat,
                     local_only=True, agent_enabled=bool(self.agent), usage=self.meter.usage.summary(),
                     local_model=bian_owner.local(self.provider.cfg, 'llm'),
@@ -237,10 +286,14 @@ class Hub:
             # No conversation, approval, user identity or device readings on this path.
             if not self.authorized:
                 return {"paired":False}
+            extra = await self.chat_capabilities() if self.owner_chat else {}
+            if not self.authorized or self.peer != binding:
+                return {}
             return dict(paired=True, epoch=session.epoch, session=sid, agent=bool(self.agent),
-                        apps=bool(self.allowed), owner_chat=self.owner_chat)
+                        apps=bool(self.allowed), owner_chat=self.owner_chat, **extra)
         def current():
             return (self.peer == binding and device == session.prefs["paired"]
+                    and ("automatic" not in data or data["automatic"] == self.computer)
                     and data.get("epoch") == session.epoch and time.time() < data["expires"])
         if not current():
             return {}
@@ -260,7 +313,7 @@ class Hub:
                 turn = self.meter.turn()
                 outcome = "unavailable"
                 try:
-                    answer = await self.provider.chat(data["text"],[],turn,primary_only=True)
+                    answer = await self.provider.chat(data["text"],self.chat_history(data),turn,primary_only=True)
                     if self.authorized and current():
                         outcome = "replied"
                         return dict(epoch=session.epoch,answer=answer)
@@ -307,10 +360,12 @@ class Hub:
         if not self.software_chat:
             return {"software_chat":False}
         if data["op"] == "software_capabilities":
-            return dict(software_chat=True, epoch=self.software_epoch)
+            extra = await self.chat_capabilities()
+            return dict(software_chat=True, epoch=self.software_epoch, **extra) if self.software_chat else {}
         socket = self.control.socket
         def current():
             return (self.software_chat and self.compatible and socket is self.control.socket
+                    and ("automatic" not in data or data["automatic"] == self.computer)
                     and data.get("epoch")==self.software_epoch and time.time()<data["expires"])
         text, event = data.get("text"), data.get("event")
         if (not current() or self.busy or not isinstance(text,str) or not 0<len(text.strip())<=180
@@ -323,7 +378,7 @@ class Hub:
             turn = self.meter.turn()
             outcome = "unavailable"
             try:
-                answer = await self.provider.chat(text,[],turn,primary_only=True)
+                answer = await self.provider.chat(text,self.chat_history(data),turn,primary_only=True)
                 if current():
                     outcome = "replied"
                     return dict(epoch=self.software_epoch,answer=answer)

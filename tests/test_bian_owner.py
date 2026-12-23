@@ -288,6 +288,168 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.raw(data)).status,409)
         self.assertEqual(len(self.hits),1)
 
+    async def auto_pair(self,delay=None):
+        self.cfg["llm"]=await self.model()
+        await self.add_hub(owner_chat=True,automatic_chat=True,llm=await self.model(delay))
+        self.assertFalse((await self.state())["offer"])
+        await self.connect()
+        self.assertFalse((await self.state())["offer"])
+        await self.pair()
+        state=await self.state()
+        self.assertEqual(state["auto_id"],self.hub.state()["auto_id"])
+        thread=secrets.token_hex(16)
+        consent=await self.event("prefer",thread=thread,offer=state["offer"])
+        permit=(await self.act(consent))["permit"]
+        self.assertEqual((await self.raw(consent)).status,409)
+        return dict(thread=thread,permit=permit)
+
+    async def auto_event(self,auth,text):
+        state=await self.act(dict(op="state",**auth))
+        self.assertEqual(state["auto_mode"],"pc")
+        return await self.event("chat",text=text,route=state["route"],**auth)
+
+    async def test_automatic_scope_private_input_identity_and_one_use(self):
+        auth=await self.auto_pair()
+        data=await self.auto_event(auth,"春天的花")
+        self.assertEqual((await self.act(data))["via"],"windows_model")
+        self.assertEqual((await self.raw(data)).status,409)
+        altered=dict(data,id=secrets.token_hex(16))
+        self.assertEqual((await self.act(altered))["outcome"],"denied")
+        forged=dict(auth,thread=secrets.token_hex(16))
+        self.assertEqual((await self.act(dict(op="state",**forged)))["auto_mode"],"expired")
+        other=await self.auto_event(auth,"还有呢")
+        self.assertEqual((await self.act(other))["via"],"windows_model")
+        self.assertIn("春天的花",str(self.hits[1]))
+        for text in ("我 的 密 码 是 abc","请打开应用","审批任务","读取私人记忆","音量","前进"):
+            self.assertEqual((await self.act(await self.auto_event(auth,text)))["outcome"],"denied")
+        self.assertFalse(self.launches or self.hub.session.messages or self.g.active.calls)
+        self.assertEqual(len(self.hits),2)
+        self.assertEqual((await self.raw(dict(other,op="battery"))).status,400)
+        self.assertEqual((await self.raw(dict(other,windows=(await self.state())["windows"]))).status,400)
+        self.assertEqual((await self.act(await self.event("chat",text="新的问题")))["via"],"gateway_model")
+        self.assertNotIn("春天的花",str(self.hits[-1]))
+        self.grant()
+        self.assertEqual((await self.act(dict(op="state",**auth)))["auto_mode"],"expired")
+        self.assertEqual((await self.raw(other)).status,409)
+        self.assertFalse(self.g.console.leases)
+
+    async def test_automatic_lease_clear_unpair_pause_expire_and_change_computer(self):
+        auth=await self.auto_pair()
+        for action in ("clear","pause","switch","timeout","cancel","unpair"):
+            payload=await self.auto_event(auth,"白云")
+            if action=="clear":
+                await self.post("update",op="clear")
+            elif action=="pause":
+                await self.post("update",op="software_paused",value=True)
+                self.assertFalse((await self.state())["offer"])
+                await self.post("update",op="software_paused",value=False)
+            elif action=="switch":
+                self.hub.session.binding=secrets.token_hex(16)
+            elif action=="timeout":
+                self.g.console.forget(auth["permit"])
+            elif action=="cancel":
+                self.assertTrue((await self.act(dict(op="cancel",**auth)))["cancelled"])
+            else:
+                await self.post("update",op="pair",value="")
+                await self.post("update",op="discover")
+                await self.pair()
+            self.assertEqual((await self.act(payload))["outcome"],"denied")
+            self.assertEqual((await self.act(dict(op="state",**auth)))["auto_mode"],"expired")
+            offer=(await self.state())["offer"]
+            auth["permit"]=(await self.act(await self.event("prefer",thread=auth["thread"],offer=offer)))["permit"]
+        self.assertFalse(self.hits)
+
+    async def test_probe_interrupted_suspends_dispatch_until_fresh_proof(self):
+        auth=await self.auto_pair()
+        old=await self.auto_event(auth,"旧问题")
+        with patch.object(self.g.console,"computer",return_value=("unknown",{})):
+            pending=await self.act(dict(op="state",**auth))
+            self.assertEqual(pending["auto_mode"],"checking")
+            self.assertNotIn("route",pending)
+        fresh=await self.auto_event(auth,"新问题")
+        self.assertNotEqual(old["route"],fresh["route"])
+        self.assertEqual((await self.act(old))["outcome"],"denied")
+        self.assertEqual((await self.act(fresh))["via"],"windows_model")
+        self.assertEqual(len(self.hits),1)
+        self.assertNotIn("旧问题",str(self.hits))
+
+    async def test_automatic_inflight_cancel_no_retry_or_private_side_effect(self):
+        release=asyncio.Event()
+        auth=await self.auto_pair(release)
+        data=await self.auto_event(auth,"白云")
+        job=asyncio.create_task(self.act(data))
+        await wait(lambda:self.hits)
+        await self.act(dict(op="cancel",**auth))
+        release.set()
+        self.assertEqual((await job)["outcome"],"unknown")
+        self.assertEqual((await self.raw(data)).status,409)
+        self.assertEqual(len(self.hits),1)
+        self.assertFalse(self.launches or self.hub.session.messages or self.g.active.calls)
+        self.assertFalse(self.g.console.leases)
+
+    async def test_automatic_only_preflight_model_down_switches_new_questions(self):
+        auth=await self.auto_pair()
+        old=await self.auto_event(auth,"旧问题")
+        with patch.object(self.hub,"chat_capabilities",
+                          return_value=dict(automatic=self.hub.computer,ready=False)):
+            self.assertEqual((await self.act(old))["outcome"],"denied")
+            state=await self.act(dict(op="state",**auth))
+            self.assertEqual(state["auto_mode"],"model_offline")
+            fresh=await self.event("chat",text="梅花",route=state["route"],**auth)
+            self.assertEqual((await self.act(fresh))["via"],"gateway_model")
+        response=await self.act(await self.auto_event(auth,"换一种"))
+        self.assertEqual(response["via"],"windows_model")
+        self.assertEqual(len(self.hits),2)
+        self.assertIn("梅花",str(self.hits[1]))
+        self.assertNotIn("旧问题",str(self.hits))
+        await self.hub.meter.drain()
+        await self.g.meter.drain()
+        for meter in (self.hub.meter,self.g.meter):
+            summary=meter.usage.summary()
+            self.assertEqual((summary["calls"],summary["known"],summary["unpriced"]),(1,0,0))
+        self.assertFalse(self.launches)
+
+    async def test_automatic_bound_owner_loses_device_but_software_still_works(self):
+        model=await self.model()
+        self.cfg.update(software_owner=True,llm=model)
+        software_code=self.root/"soft"
+        owner.provision(self.cfg,output=software_code,software=True)
+        self.g=Gateway(self.cfg)
+        self.server=await self.client(self.g.application("voice"))
+        await self.add_hub(owner_chat=True,software_chat=True,automatic_chat=True,llm=model)
+        ws=await self.connect()
+        await self.pair()
+        state=await self.state()
+        thread=secrets.token_hex(16)
+        lease=(await self.act(await self.event("prefer",thread=thread,offer=state["offer"])))["permit"]
+        old=await self.auto_event(dict(thread=thread,permit=lease),"旧请求")
+        await ws.close()
+        await wait(lambda:not self.g.active)
+        self.assertTrue(self.hub.session.prefs["paired"])
+        self.assertFalse((await self.state())["offer"])
+        self.assertEqual((await self.raw(old)).status,409)
+        self.assertEqual((await self.act(await self.event("chat",text="一个问题")))["via"],"gateway_model")
+        self.headers["Authorization"]="Bearer "+software_code.read_text().strip()
+        self.assertEqual((await self.act(dict(op="state",thread=thread,permit=lease)))["auto_mode"],"expired")
+        state=await self.state()
+        self.assertTrue(state["offer"])
+        grant=(await self.act(await self.event("prefer",thread=thread,offer=state["offer"])))["permit"]
+        request=await self.auto_event(dict(thread=thread,permit=grant),"晴天")
+        self.assertEqual((await self.act(request))["via"],"windows_model")
+        self.assertNotIn("一个问题",str(self.hits[-1]))
+        self.assertEqual((await self.raw(await self.event("stop"))).status,403)
+
+    async def test_automatic_does_not_inherit_existing_single_consent(self):
+        self.cfg["llm"]=await self.model()
+        await self.add_hub(owner_chat=True,llm=await self.model())
+        await self.connect()
+        await self.pair()
+        state=await self.state()
+        self.assertIsNone(state["offer"])
+        data=await self.event("prefer",thread=secrets.token_hex(16),offer=state["windows"])
+        self.assertEqual((await self.raw(data)).status,409)
+        self.assertFalse(self.hits)
+
     async def test_windows_explicit_stateless_once_lost_consent(self):
         await self.add_hub(owner_chat=True,llm=await self.model())
         await self.connect()
