@@ -1,6 +1,6 @@
 # 彼岸 · 赋身实体工程 (Avatar Genesis)
 
-> **无需机器人即可开始** · [PC 和网页首次启动](docs/SOFTWARE.md) · [双端能力、权限与回执](docs/PARITY.md)
+> **无需机器人即可开始** · [PC 和网页首次启动](docs/SOFTWARE.md) · [双端能力、权限与回执](docs/PARITY.md) · [交付证据](docs/PARITY_EVIDENCE.md) · [旧车兼容与 OTA 预检](docs/OTA_READINESS.md)
 
 > [云端伴侣与 Windows 协同](docs/CLOUD.md) 支持电脑关机时使用独立的中文网页。需单独授权，设备交互要求机器人已连接。功能默认关闭。保留现有站点和手控请先看[后端隔离预检](docs/PREVIEW.md)。
 
