@@ -127,6 +127,14 @@ async def check(args,root,stack):
                 json=dict(message=message,event_id=secrets.token_hex(16))) as r:
             assert r.status==200
             return await r.json()
+    # Check the product local-only client with an exact repeated number and
+    # leading zeroes. Neither question may reach the local inference server.
+    before=len(calls)
+    native=await asyncio.create_subprocess_exec("dotnet",args.native,str(pc_port),"brain",
+        "请原样记住编号 001001。","请复述刚才的编号。",cwd=root,env=dict(env,**pc_env),stdout=subprocess.PIPE)
+    lines=(await asyncio.wait_for(native.communicate(),15))[0].decode().strip().splitlines()
+    assert native.returncode==0 and lines==["001001","001001"] and len(calls)==before
+    print("PASS native local exact 001001 + recall, zero model calls",flush=True)
     assert "已更新本机提醒设置" in (await local("开启本机提醒"))["reply"]
     assert (await local("5分钟后提醒我喝水"))["private"]
     assert "取消" in (await local("取消任务"))["reply"]
@@ -459,8 +467,9 @@ async def check(args,root,stack):
             answer=calls[-1]["answer"]
     assert len(calls)==count+4
     await desk.click("#topicOpen")
-    await expect(desk.locator("#topicItems option")).to_have_count(2)
-    await desk.select_option("#topicItems",index=0)
+    await expect(desk.locator("#topicItems option")).to_have_count(3)
+    await expect(desk.locator("#topicShare")).to_be_disabled()
+    await desk.select_option("#topicItems",index=1)
     await expect(desk.locator("#pairPreview")).to_contain_text(first)
     await desk.screenshot(path=args.screens/"desktop-topic.png")
     await desk.click("#topicShare")

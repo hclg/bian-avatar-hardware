@@ -494,12 +494,17 @@ class Hub:
         turn = self.meter.turn()
         status = "failed"
         try:
-            literal = bian_dialogue.exact(text,s.messages) if local_only else None
-            if literal is not None:
+            if local_only:
+                # A literal transcription, including a quoted command, is
+                # never an agent action or material for the paired voice peer.
                 with s.changed:
-                    s._add("pc",text,literal)
-                status = "replied"
-                return literal
+                    literal = bian_dialogue.exact(text,s.local_numbers)
+                    kind = bian_dialogue.parse(text)[0] if len(text)<=180 else None
+                    source = text if kind and (literal is not None or kind=="statement") else ""
+                    s.local_numbers = (s.local_numbers+[dict(user=source)])[-2:]
+                if literal is not None:
+                    status = "replied"
+                    return literal
             if bian_agent.matches(cmd):
                 if not self.agent:
                     status = "denied"

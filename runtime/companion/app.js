@@ -82,6 +82,9 @@ async function exchange(op,fields={}){
         if(op==="topics"){
             el("topicReceive").hidden=false;
             hint(data.items.length?"请选择一轮，核对完整内容后再生成。":"最近两轮暂无可选内容。仅支持简短中文普通问答。");
+            const select=el("topicItems");
+            select.add(new Option("请选择一轮问答",""));
+            el("topicShare").disabled=true;
             for(const row of data.items){
                 const option=document.createElement("option");
                 option.textContent=row.user.slice(0,18);
@@ -91,7 +94,8 @@ async function exchange(op,fields={}){
             if(data.items.length){
                 el("topicItems").onchange=()=>{
                     const row=data.items.find(r=>r.ref===el("topicItems").value);
-                    el("pairPreview").textContent=showPair(row);
+                    el("topicShare").disabled=!row;
+                    el("pairPreview").textContent=row?showPair(row):"";
                 };
                 el("topicItems").onchange();
                 el("topicSend").hidden=false;
@@ -123,6 +127,9 @@ async function exchange(op,fields={}){
     }catch(code){
         if(stamp!==topicEpoch||session!==thread)return;
         if(code===401){logout(failures[code]);return;}
+        if(op==="discard"){
+            resetTopic();voiceNote("撤销未确认，接续码最多保留 90 秒");return;
+        }
         el("topicTake").hidden=el("topicSend").hidden=el("topicReceive").hidden=true;
         hint(code===409?"接续已过期、撤销或无法核对，请关闭后重新发起。":
             "结果未确认，未重试。请关闭，接续码最多保留 90 秒。");

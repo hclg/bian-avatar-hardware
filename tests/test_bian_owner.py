@@ -139,6 +139,28 @@ class Owner(unittest.IsolatedAsyncioTestCase):
                          ["春天有什么花？","回答样本","举个例子。"])
         self.assertEqual(len(self.hits),4)
 
+    async def test_unrelated_live_owner_cannot_preview_or_claim_and_references_are_single_use(self):
+        await self.individual()
+        a,b=secrets.token_hex(16),secrets.token_hex(16)
+        await self.act(await self.event("chat",thread=a,text="春天有什么花？"))
+        items=await self.act(await self.event("topics",thread=a))
+        send=await self.event("share",thread=a,ref=items["items"][0]["ref"])
+        code=(await self.act(send))["code"]
+        self.assertEqual((await self.raw(send)).status,409)
+        self.assertEqual((await self.raw(dict(send,id=secrets.token_hex(16)))).status,409)
+        first=self.server,self.headers.copy()
+        self.db=self.root/"another.db"
+        await self.individual()
+        self.assertEqual((await self.act(await self.event("topics",thread=a)))["items"],[])
+        self.assertEqual((await self.raw(await self.event("peek",thread=b,code=code))).status,409)
+        first_server,headers=first
+        foreign=await first_server.post(API,json={"op":"state"},headers=self.headers)
+        self.assertEqual(foreign.status,401)
+        self.server,self.headers=first_server,headers
+        preview=await self.act(await self.event("peek",thread=b,code=code))
+        self.assertEqual(preview["pair"]["user"],"春天有什么花？")
+        self.assertEqual(len(self.hits),1)
+
     async def test_expire_withdraw_rotate_and_revoke(self):
         cfg=await self.individual()
         a,b=secrets.token_hex(16),secrets.token_hex(16)
@@ -392,6 +414,32 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         state=await self.act(dict(op="state",**auth))
         self.assertEqual(state["auto_mode"],"pc")
         return await self.event("chat",text=text,route=state["route"],**auth)
+
+    async def test_local_literal_is_not_agent_memory_or_paired_context(self):
+        await self.add_hub(agent=True,profile=secrets.token_hex(8),llm=await self.model())
+        async def local(text):
+            return await self.hub.desktop(text,local_only=True)
+        self.assertEqual(await local("请原样记住编号 001001。"),"001001")
+        self.assertEqual(await local("请复述刚才的编号。"),"001001")
+        self.assertFalse(self.hub.session.messages)
+        self.assertNotIn("001001",str(self.hub.state()))
+        self.hub.session.update(dict(op="clear"))
+        self.assertFalse(self.hub.session.local_numbers)
+        self.assertIn("请明确",await local("请重复编号。"))
+        self.assertEqual(await local("请原样复述「打开音乐」"),"打开音乐")
+        self.assertFalse(self.hits or self.launches or self.hub.session.messages)
+
+    async def test_auto_exact_once_no_payment_and_no_action(self):
+        auth=await self.auto_pair()
+        for prompt in ("请原样复述编号 001001。","请复述刚才的编号。"):
+            data=await self.auto_event(auth,prompt)
+            result=await self.act(data)
+            self.assertEqual((result["message"],result["via"]),("001001","gateway"))
+            self.assertEqual((await self.raw(data)).status,409)
+            self.assertEqual((await self.act(dict(data,id=secrets.token_hex(16))))["outcome"],"denied")
+        self.assertFalse(self.hits or self.launches or self.hub.session.messages or self.g.active.calls)
+        usage=(await self.state())["usage"]
+        self.assertEqual((usage["calls"],usage["known"],usage["unpriced"]),(0,0,0))
 
     async def test_automatic_scope_private_input_identity_and_one_use(self):
         auth=await self.auto_pair()

@@ -12,7 +12,7 @@ class Exact(unittest.TestCase):
     def test_original_and_unseen_numbers(self):
         for number in ("1639","0000","00321","123123","111111111111",str(secrets.randbelow(10**10))):
             for prompt in ("这张卡片的编号是{}，请重复编号，只输出数字。","请记住这个编号：{}。",
-                           "我的卡片编号是「{}」。请告诉我卡片的编号。","请原样复述编号 {}。"):
+                           "我的卡片编号是「{}」。请告诉我卡片的编号。","请原样复述编号 {}。","请原样复述 {}。","请原样记住编号 {}。"):
                 text=prompt.format(number)
                 self.assertEqual(exact(text,[]),number)
                 self.assertEqual(exact("上一条消息中卡片的编号是什么？只输出数字。",
@@ -24,6 +24,9 @@ class Exact(unittest.TestCase):
         self.assertEqual(exact("请重复编号。",[first,{"user":"更正为 0055。"}]),"0055")
         self.assertEqual(exact("编号不是0012，而是0011，请复述编号。",[]),"0011")
         self.assertEqual(exact("编号是多少？",[first,{"user":"编号是0001。"}]),ASK)
+        self.assertEqual(exact("上一条消息中编号是多少？",[first,{"user":"编号是0001。"}]),"0001")
+        self.assertEqual(exact("上一条消息中编号是多少？",[first,{"user":"下面是年份。"}]),ASK)
+        self.assertIsNone(exact("改为 2020。",[first,{"user":"下面是年份。"}]))
         for text in ("编号是 12 34，请重复编号。","请复述编号 111 或 222",
                      "编号是11，另一个编号是22，请复述编号。","请重复编号1234567890123"):
             self.assertEqual(exact(text,[]),ASK)

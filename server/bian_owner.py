@@ -248,16 +248,23 @@ class Console:
             raise web.HTTPConflict()
         if op=="discard":
             self.withdraw(key)
+            for row in self.threads.get(key,[]):
+                if "ref" in row:
+                    row["ref"] = None
             return {"discarded":True}
         if self.busy:
             raise web.HTTPTooManyRequests()
         choices = [row for row in self.threads.get(key,[]) if "ref" in row]
         if op=="topics":
+            for row in choices:
+                row["ref"] = secrets.token_hex(16)
             return {"items":choices}
         if op=="share":
             row = next((row for row in choices if row["ref"]==data["ref"]),None)
             if not row:
                 raise web.HTTPConflict()
+            for choice in choices:
+                choice["ref"] = None
             self.withdraw(key)
             if len(self.handoffs)>=16:
                 raise web.HTTPTooManyRequests()
@@ -735,7 +742,7 @@ class Console:
                     row = dict(user=text,reply=answer)
                     if (literal is None and self.personal(digest) and shareable(text) and shareable(answer)
                             and all(shareable(r["user"]) and shareable(r["reply"]) for r in history)):
-                        row["ref"] = secrets.token_hex(16)
+                        row["ref"] = None
                     self.remember(key,history+[row])
                 return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
             except (Unavailable,TimeoutError,OSError):

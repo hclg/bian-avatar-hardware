@@ -70,6 +70,7 @@ class Session:
         self.changed = threading.Condition()
         self.turn_lock = threading.Lock()
         self.messages = []
+        self.local_numbers = []  # Never part of bridge context, state or SQLite.
         self.rev = time.time_ns() // 1000000
         self.epoch = uuid.uuid4().hex
         self.pending = None
@@ -173,6 +174,7 @@ class Session:
             op = data["op"]
             if op == "clear":
                 self.messages.clear()
+                self.local_numbers.clear()
                 self.epoch = uuid.uuid4().hex
             elif op == "mode" and data["value"] in MODES:
                 self._set("mode", data["value"])
@@ -188,6 +190,7 @@ class Session:
                 self.pending = None
                 self.last_voice = 0
                 self.messages.clear()
+                self.local_numbers.clear()
                 self.epoch = uuid.uuid4().hex
             elif op == "watch":
                 self._watch(data["id"], data["value"])
