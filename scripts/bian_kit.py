@@ -312,7 +312,7 @@ def _build(args, out):
         "runtime/voice-local.example.toml",
         "runtime/requirements.lock",
         f"runtime/{role}.example.toml",
-        "docs/BIAN_RUNTIME.md", "docs/CLOUD.md", "docs/PREVIEW.md",
+        "docs/BIAN_RUNTIME.md", "docs/PARITY.md", "docs/CLOUD.md", "docs/PREVIEW.md",
         "docs/OPERATIONS.md",
         "global.json",
     ]
@@ -348,6 +348,7 @@ def _build(args, out):
         "runtime/ops/" + name
         for name in (["windows.ps1"] if role == "hub" else ["bian.service", "Caddyfile", "Caddyfile.owner"])
     ]
+    files += ["runtime/companion/star.png", "runtime/companion/pair.png"]
     if role == "hub":
         files += [
             "bian-app/native/" + n

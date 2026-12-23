@@ -125,6 +125,8 @@ class Hub:
             message += "（已保存的绑定当前未生效）"
         pairing = dict(stored=stored, online=online, authorized=authorized, status=status, message=message)
         return dict(snapshot, candidate=candidate, pairing=pairing, local=True,
+                    local_only=True, agent_enabled=bool(self.agent), usage=self.meter.usage.summary(),
+                    local_model=bian_owner.local(self.provider.cfg, 'llm'),
                     reminder=bool(self.agent and self.agent.due()))
 
     def announce(self):
@@ -366,7 +368,7 @@ class Hub:
         finally:
             turn.record(key, "local", calls=1)
 
-    async def desktop(self, text):
+    async def desktop(self, text, *, local_only=False):
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
             raise ValueError()
         if direct_stop(text) or clean(text) == "撤销运动授权":
@@ -429,7 +431,13 @@ class Hub:
             with s.changed:
                 reply = s._manage(text)
             if not reply:
-                reply = await self.provider.chat(text, s.messages, turn)
+                if local_only:
+                    if not bian_owner.local(self.provider.cfg, "llm"):
+                        status = "unavailable"
+                        return "没有本机主模型。可另在云端面板提问，本次没有转发。"
+                    reply = await self.provider.chat(text, s.messages, turn, primary_only=True)
+                else:
+                    reply = await self.provider.chat(text, s.messages, turn)
             if epoch != s.epoch:
                 status = "cancelled"
                 return "会话已变更。"
@@ -489,7 +497,9 @@ class Hub:
                 return web.json_response((self.agent and self.agent.claim()) or self.session.claim("pc"))
             if name == "build":
                 return web.json_response(self.receipts.build(data))
-            if name in ("chat", "stream"):
+            if name in ("chat", "stream", "local"):
+                if name == "local" and set(data) != {"message", "event_id"}:
+                    raise ValueError()
                 message = data["message"]
                 if not isinstance(message,str) or not 0 < len(message.strip()) <= 2000:
                     raise ValueError()
@@ -501,7 +511,7 @@ class Hub:
                         raise web.HTTPConflict()
                     if admitted != "new" or epoch != self.session.epoch:
                         raise web.HTTPServiceUnavailable()
-                reply = await self.desktop(message)
+                reply = await self.desktop(message, local_only=name == "local")
                 return web.json_response(dict(ok=True, reply=reply, private=bian_agent.matches(clean(data["message"]))))
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None

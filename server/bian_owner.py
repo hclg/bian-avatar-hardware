@@ -22,6 +22,7 @@ from aiohttp import web
 import bian_identity as identity
 import bian_status
 from bian_limits import Deliveries
+from bian_meter import Usage
 from bian_link import record, secret
 from bian_providers import Unavailable
 
@@ -32,7 +33,7 @@ HEADERS = {
                                "connect-src 'self'; img-src 'self'; frame-ancestors 'none'; "
                                "base-uri 'none'; form-action 'none'"),
     "X-Content-Type-Options":"nosniff",
-    "Permissions-Policy":"microphone=(), camera=(), geolocation=()",
+    "Permissions-Policy":"microphone=(self), camera=(), geolocation=()",
 }
 EVENT = re.compile("[0-9a-f]{32}")
 COMMANDS = {"chat","volume","battery","speak","silence","stop"}
@@ -129,6 +130,8 @@ class Console:
         self.speaking = None
         self.revision = 0
         self.clients = 0
+        self.account = None
+        self.usage = Usage()
 
     def permitted(self, digest):
         try:
@@ -183,7 +186,10 @@ class Console:
             peer, pc, caps = self.peer(), "unknown", {}
         view = self.view(peer,digest)
         config = self.g.cfg
-        return dict(cloud="online", device=bool(peer), computer=pc, view=view,
+        if self.account != digest and self.permitted(digest):
+            self.account, self.usage = digest, Usage()
+        state = dict(cloud="online", device=bool(peer), computer=pc, view=view,
+                    usage=self.usage.summary(),
                     windows=self.ticket(caps,view),
                     model=local(config,"llm"), task=bool(caps.get("agent") and config.get("agent")),
                     apps=bool(caps.get("apps") and config.get("app")),
@@ -195,11 +201,20 @@ class Console:
                     stop=bool(peer and (peer.control.mode or "self.chassis.move" in peer.tools)),
                     uplink=peer.uplink if peer else "disconnected", motion=False)
 
+        offline = "" if peer else "机器人离线"
+        reads = offline or ("" if state["reads"] else "缺少状态工具")
+        state["actions"] = dict(
+            chat="", volume=reads, battery=reads, silence=offline,
+            speak=offline or ("" if state["speak"] else "需要按键半双工设备和本地语音合成"),
+            stop=offline or ("" if state["stop"] else "未发现只停能力，请现场停机"),
+        )
+        return state
+
     def routes(self, app, *, api_only=False):
         app.router.add_post("/companion/api",self.api)
         if api_only:
             return
-        for name in ("","app.css","app.js"):
+        for name in ("","app.css","app.js","star.png","pair.png"):
             if not (ROOT/(name or "index.html")).is_file():
                 raise ValueError("missing companion UI files")
             app.router.add_get("/companion/"+name,self.asset)
@@ -319,6 +334,8 @@ class Console:
         finally:
             self.busy = False
             if turn:
+                if digest == self.account:
+                    self.usage.add(turn.events)
                 turn.defer(status)
 
     async def execute(self, data, peer, valid, turn):

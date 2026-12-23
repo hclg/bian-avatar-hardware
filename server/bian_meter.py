@@ -115,9 +115,31 @@ def valid_row(row):
     return True
 
 
+class Usage:
+    """Small process counters, no turn IDs, prompts, units or provider names."""
+    def __init__(self):
+        self.turns = self.calls = self.unpriced = self.estimated = 0
+        self.known = 0.0
+
+    def add(self, events):
+        self.turns += 1
+        for attempt in events.values():
+            self.calls += 1
+            if attempt.get("cost") is None:
+                self.unpriced += 1
+            else:
+                self.known += attempt["cost"]
+                self.estimated += attempt.get("source") == "estimated"
+
+    def summary(self):
+        return dict(turns=self.turns, calls=self.calls, unpriced=self.unpriced,
+                    estimated=self.estimated, known=round(self.known, 8))
+
+
 class Meter:
     def __init__(self, path=None, prices=None, *, role="unscoped"):
         self.role = role
+        self.usage = Usage()
         self.path = path
         self.prices = prices or {}
         for rate in self.prices.values():
@@ -277,6 +299,7 @@ class Turn:
         if status not in RESULTS:
             raise ValueError("invalid result")
         self.closed = True
+        self.meter.usage.add(self.events)
         for event in self.events.values():
             if event["ms"] is None:
                 event["ms"] = self.elapsed() - event["start"]

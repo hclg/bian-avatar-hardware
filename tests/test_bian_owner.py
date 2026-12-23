@@ -147,6 +147,37 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.raw(data)).status,409)
         self.assertFalse(self.g.active.calls)
 
+    async def test_shared_actions_and_separate_usage(self):
+        state = await self.state()
+        self.assertEqual(state["actions"].keys(), owner.COMMANDS)
+        for name, reason in state["actions"].items():
+            self.assertEqual(bool(reason), name != "chat")
+        await self.act(await self.event("chat", text="你好"))
+        self.assertEqual((await self.state())["usage"]["turns"], 1)
+        self.grant()
+        self.assertEqual((await self.state())["usage"]["turns"], 0)
+        await self.tools()
+        actions = (await self.state())["actions"]
+        self.assertTrue(actions["speak"])
+        self.assertFalse(actions["volume"] or actions["battery"] or actions["silence"])
+
+    async def test_desktop_local_only_never_retries_a_provider(self):
+        await self.add_hub()
+        self.assertTrue(self.hub.state()["local_only"])
+        provider = self.hub.provider
+        provider.cfg.update(llm=dict(cloud=True), fallback=dict(cloud=True))
+        with patch.object(provider, "chat") as model:
+            async def question():
+                return await self.post("local", message="描述星空", event_id=secrets.token_hex(16))
+            self.assertIn("本机", (await question())["reply"])
+            model.assert_not_called()
+            provider.cfg["llm"] = await self.model()
+            model.side_effect = owner.Unavailable()
+            self.assertIn("未确认", (await question())["reply"])
+            model.assert_awaited_once()
+            self.assertTrue(model.await_args.kwargs["primary_only"])
+        self.assertEqual(self.hub.state()["usage"]["turns"], 2)
+
     async def tools(self):
         ws=await self.connect(mcp=True)
         await self.mcp(ws,"initialize",dict(protocolVersion="2024-11-05"))
