@@ -25,7 +25,7 @@ import bian_status
 from bian_limits import Deliveries
 from bian_meter import Usage
 from bian_link import record, secret
-from bian_providers import ChatDeadline, Unavailable
+from bian_providers import ChatDeadline, Unavailable, UnverifiedAction
 
 ROOT = Path(__file__).resolve().parent.parent / "runtime" / "companion"
 HEADERS = {
@@ -713,7 +713,7 @@ class Console:
         text = data["text"].strip()
         plain = text.rstrip("。！!?？")
         if self.software and plain in ("帮助","你能做什么","怎么用"):
-            return reply("软件模式可以连续聊天。便签与提醒只留在当前端。车端功能需另行授权。","replied")
+            return reply("可以聊天。网页普通模式可说「记一条便签：带伞」「添加待办：买菜」「查看待办」。仅本页，提醒依赖页面打开。没有后台或设备权限。","replied")
         if plain in ("你好","在吗","彼岸","你好彼岸","彼岸你好"):
             if self.software:
                 return reply("我在。可以问时间或接着聊，不用连接机器人。","replied")
@@ -723,8 +723,10 @@ class Console:
             return reply(stamp.strftime("北京时间 %m 月 %d 日 %H:%M") + "，星期" + "一二三四五六日"[stamp.weekday()]+"。","replied")
         if plain in ("帮助","你能做什么","怎么用"):
             return reply("聊天只回复文字。读数、播报、停播和请求制动请使用设备面板。电脑任务须在 Windows 端确认。","replied")
-        if self.software and re.match(r"^(?:请|帮我)?(?:打开|运行|执行|确认任务|审批|授权|提醒|急停|制动|刹车|播报)",text):
-            return reply("软件聊天没有执行权限。请使用本机任务或另行授权的设备面板。","denied")
+        if self.software:
+            refusal = bian_dialogue.software_boundary(text)
+            if refusal:
+                return reply(refusal,"denied")
         if not self.software and re.search(r"打开|运行|执行|应用|程序|文件|记忆|偏好|确认任务|审批|记住|我叫|授权|提醒",text):
             return reply("电脑任务和个人数据只可在已授权的 Windows 端处理。本次未执行，不会补做。","denied")
         if not self.software and re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
@@ -750,6 +752,8 @@ class Console:
                 return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
             except ChatDeadline:
                 return reply("网关等待本地模型超时。本轮未加入上下文，未重试。可缩短问题后手动发送。","unknown","gateway_model")
+            except UnverifiedAction:
+                return reply("模型只能回答文字。没有工具回执，未执行或安排操作。","denied","gateway_model")
             except (Unavailable,TimeoutError,OSError):
                 return reply("网关本地模型未应答。请检查模型是否已启动、端口及密钥配置。仍可基础问答。未重试，未转发其他服务。","unknown","gateway_model")
         ws = self.g.link.socket

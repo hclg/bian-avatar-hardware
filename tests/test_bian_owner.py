@@ -383,6 +383,28 @@ class Owner(unittest.IsolatedAsyncioTestCase):
             await self.reading(ws,value|extra,"unknown")
         await self.reading(ws,value,"unknown",revoke=True)
 
+    async def test_software_questions_and_requests_use_distinct_routes(self):
+        await self.individual(False)
+        thread=secrets.token_hex(16)
+        async def chat(text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        for text in ("运行程序时为什么会发热？","打开冰箱门为什么有白雾？","如何设置提醒？"):
+            self.assertEqual((await chat(text))["via"],"gateway_model")
+        for text in ("请帮我打开音乐","请审批这次任务","电脑上线后再发邮件","帮我添加待办：私事",
+                     "五分钟后提醒我散步","给小王发消息","取消刚才的便签"):
+            self.assertEqual((await chat(text))["outcome"],"denied")
+        self.assertEqual(len(self.hits),3)
+        self.assertFalse(self.launches)
+
+    async def test_unverified_effect_not_visible_or_retained(self):
+        await self.individual(False)
+        with patch("bian_providers.request",return_value=json.dumps(
+                {"choices":[{"message":{"content":"我已经为你设置好了闹钟。"}}]}).encode()):
+            result=await self.act(await self.event("chat",thread=secrets.token_hex(16),text="早安"))
+        self.assertEqual(result["outcome"],"denied")
+        self.assertIn("没有工具回执",result["message"])
+        self.assertFalse(self.g.software.threads)
+
     async def test_text_budget_timeout_is_not_history_or_retry(self):
         await self.individual(False)
         self.assertEqual(self.g.providers.timeout,10)

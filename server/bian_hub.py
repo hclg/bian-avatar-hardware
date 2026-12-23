@@ -22,7 +22,7 @@ from bian_link import PAIRING_PROTOCOL, authenticated, record, secret
 from bian_meter import Meter, current
 from bian_limits import Deliveries
 from bian_phase import HubProbe
-from bian_providers import ChatDeadline, Providers, Unavailable
+from bian_providers import ChatDeadline, Providers, Unavailable, UnverifiedAction
 from bian_session import Session, clean
 
 
@@ -314,7 +314,8 @@ class Hub:
                 turn = self.meter.turn()
                 outcome = "unavailable"
                 try:
-                    answer = await self.provider.chat(data["text"],self.chat_history(data),turn,primary_only=True)
+                    async with asyncio.timeout(data["expires"]-time.time()):
+                        answer = await self.provider.chat(data["text"],self.chat_history(data),turn,primary_only=True)
                     if self.authorized and current():
                         outcome = "replied"
                         return dict(epoch=session.epoch,answer=answer)
@@ -379,7 +380,8 @@ class Hub:
             turn = self.meter.turn()
             outcome = "unavailable"
             try:
-                answer = await self.provider.chat(text,self.chat_history(data),turn,primary_only=True)
+                async with asyncio.timeout(data["expires"]-time.time()):
+                    answer = await self.provider.chat(text,self.chat_history(data),turn,primary_only=True)
                 if current():
                     outcome = "replied"
                     return dict(epoch=self.software_epoch,answer=answer)
@@ -551,6 +553,10 @@ class Hub:
                 reply = s._manage(text)
             if not reply:
                 if local_only:
+                    refusal = bian_dialogue.software_boundary(text)
+                    if refusal:
+                        status = "denied"
+                        return refusal
                     if not bian_owner.local(self.provider.cfg, "llm"):
                         status = "unavailable"
                         return "没有本机主模型。可另在云端面板提问，本次没有转发。"
@@ -567,6 +573,9 @@ class Hub:
         except ChatDeadline:
             status = "unavailable"
             return "等待本机模型超时。本轮未加入上下文，未重试或转交云端。"
+        except UnverifiedAction:
+            status = "denied"
+            return "模型只有文字权限，未获得工具回执。未执行或安排操作。"
         except Unavailable:
             status = "unavailable"
             if turn.budget_denied:

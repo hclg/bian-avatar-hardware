@@ -25,6 +25,16 @@ class ChatDeadline(Unavailable):
     """A local, text-only inference exceeded its budget. Never retry it."""
 
 
+class UnverifiedAction(Unavailable):
+    """A text model tried to report an effect without a tool receipt."""
+
+
+def text_answer(answer, text_only):
+    if text_only and bian_dialogue.claims_action(answer):
+        raise UnverifiedAction()
+    return answer
+
+
 async def run(argv, data):
     if not Path(argv[0]).is_absolute():
         raise ValueError("use an absolute binary path")
@@ -147,6 +157,8 @@ class Providers:
         self.text_timeout = float(cfg.get("text_timeout", cfg.get("timeout", 34)))
         if not 0 < self.text_timeout <= 60:
             raise ValueError("text_timeout must be in (0,60] seconds")
+        if cfg.get("role")=="hub":
+            self.text_timeout=min(self.text_timeout,34)  # desktop HTTP deadline is 38 s
         supervised = asr.get("process_isolation",False)
         if type(supervised) is not bool:
             raise ValueError("process_isolation must be boolean")
@@ -335,7 +347,7 @@ class Providers:
                     if sentence and pending.strip():
                         emitted = True
                         await sentence(pending.strip())
-                    return answer.strip()
+                    return text_answer(answer.strip(), text_only)
                 async with asyncio.timeout(limit):
                     data = json.loads(
                         await request(
@@ -350,7 +362,7 @@ class Providers:
                 turn.tokens(key, data.get("usage"))
                 answer = data["choices"][0]["message"]["content"]
                 if isinstance(answer, str) and answer.strip():
-                    return answer.strip()[:180]
+                    return text_answer(answer.strip()[:180], text_only)
             except (
                 aiohttp.ClientError,
                 TimeoutError,
@@ -362,6 +374,8 @@ class Providers:
                 OSError,
                 AttributeError,
             ) as exc:
+                if isinstance(exc, UnverifiedAction):
+                    raise
                 if text_only and isinstance(exc, TimeoutError):
                     raise ChatDeadline() from None
                 if emitted:

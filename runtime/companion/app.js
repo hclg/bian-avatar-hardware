@@ -22,6 +22,7 @@ async function send(data,controller=new AbortController()) {
 }
 function logout(note="") {
     finishWait();
+    localDraft="";
     resetPage();
     token=""; generation++; poll++; sequence++; pending=false; state=null;
     for (const name of ["text","words","token"]) el(name).value="";
@@ -165,6 +166,7 @@ el("topicClose").onclick=()=>{
 topic.oncancel=e=>{e.preventDefault();if(!topicBusy)el("topicClose").click();};
 
 function switchOff(){
+    bookFocus=null;
     finishWait();
     withdraw();
     if(permit && token)send({op:"cancel",thread,permit}).catch(()=>{});
@@ -304,6 +306,7 @@ function bubble(text,source,draft) {
         recover.onclick=()=>{
             if(el("text").value){voiceNote("请先处理当前草稿");return;}
             el("text").value=draft;el("text").focus();
+            localDraft=source==="本页工具"?draft:"";
             voiceNote("已取回，核对后再发送");
         };
         div.append(recover);
@@ -352,7 +355,8 @@ async function refresh(login=false) {
         if(login){
             el("login").hidden=true;
             el("links").hidden=el("float").hidden=el("logout").hidden=el("panel").hidden=false;
-            bubble("我在。想聊什么？","彼岸");
+            bubble(s.software?"我在。可以问我问题，也可以说「添加待办：买牛奶」。":"我在。想聊什么？","彼岸");
+            voiceNote(s.software?"便签和待办仅在本页":"只聊天，不执行操作");
             initStorage();
         }
     } catch(code) {
@@ -370,6 +374,22 @@ async function action(op,text) {
     if(op==="chat"){
         stopListening();
         if(changing||permit&&!state.route)return;
+        const intent=bookIntent(text);
+        if(!intent&&(localDraft===text||book.some(row=>row.text.length>=4&&text.includes(row.text)))){
+            voiceNote("含本页内容，未发送。请明确指定便签或待办操作。");
+            return;
+        }
+        if(intent){
+            const separate=permit||el("usePc").checked;
+            el("usePc").checked=false;
+            if(separate||!state.software){
+                voiceNote("本页工具请使用软件码的普通模式，未发送。");
+                return;
+            }
+            await localTurn(intent,text);
+            return;
+        }
+        bookFocus=null;localDraft="";
         if(permit&&/密码|口令|令牌|验证码|密钥|私密|私人记忆|审批|文件|password|bearer|api[_-]?key|secret|token|[a-z0-9_-]{32,}/i.test(text.replace(/\s/g,""))){
             voiceNote("疑似私密内容，未发送。请在本机处理。");return;
         }
@@ -468,11 +488,167 @@ for(const button of document.querySelectorAll(".handoff"))button.onclick=()=>{
 
 // No account or storage lookup before successful login. Encrypt only local
 // notes and deadlines with a per-grant key, never credentials or dialogue.
-let book=[], vault=null, writing=Promise.resolve();
+let book=[], bookFocus=null, localDraft="", vault=null, writing=Promise.resolve();
 const timers=new Set(), encode=s=>new TextEncoder().encode(s);
+// Only the user's current form submission enters this parser. The resulting
+// plan is scoped to this document, never inferred from model text or history.
+const kinds={便签:"notes",笔记:"notes",备忘录:"notes",待办:"queue",待办事项:"queue",提醒:"queue"};
+const bookName=kind=>kind==="notes"?"便签":"待办";
+function minutes(value){
+    if(/^\d+$/.test(value))return Number(value);
+    const digit=x=>"零一二三四五六七八九".indexOf(x);
+    value=value.replace("两","二");
+    const m=value.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
+    return m?(m[1]?digit(m[1]):1)*10+(m[2]?digit(m[2]):0):digit(value);
+}
+function bookIntent(input){
+    const text=input.trim().replace(/[。！!]+$/,"")
+        .replace(/^(?:彼岸[，, ]*)?(?:(?:请你?|麻烦你?|帮我|替我|给我|我想要?)\s*)+/,"");
+    const named=text.match(/便签|笔记|备忘录|待办事项|待办|提醒/);
+    const kind=named&&kinds[named[0]];
+    const no=message=>({message});
+    const hint=no("未更改。请说明要新增、查看、修改或取消哪条便签或待办。");
+    const recent=bookFocus?.snapshot===book&&performance.now()<bookFocus.until?bookFocus:null;
+    if((kind||recent&&/改|删|撤|取消|移除/.test(text))&&/^(?:不要|别|如果|假如|假设|能不能|能否|想问|不需要|请问)/.test(text))
+        return no("未更改列表。请直接说明要执行的本页操作。");
+    if(/^(?:算了|不用了|取消|不改了|取消修改|别改了|不要了|撤销修改|不记了)$/.test(text))
+        return no("已停止本页操作，列表未更改。要删除已有条目，请指明便签或待办。");
+    // Only an explicit ordinal may complete a pending selection. Stale or
+    // ambiguous references never pick a different row after a list edit.
+    const pick=text.match(/^(?:选|就)?第([一二三四五六七八九十\d]+)(?:条|个|项)$/);
+    if(pick&&recent?.plan)return {...recent.plan,index:minutes(pick[1]),choices:recent.rows};
+    const reminder=text.match(/^(?:在)?([一二两三四五六七八九十\d]+)分钟(?:后|以后)提醒我[，,:：\s]*(.+)$/);
+    if(reminder){
+        const delay=minutes(reminder[1]);
+        if(delay<1||delay>99)return no("仅支持 1 至 99 分钟后的本页提醒，未添加。");
+        return {op:"add",kind:"queue",text:reminder[2],delay};
+    }
+    if(/^(?:记下|记住|记一[下笔]|记个|记录|记条|记一条)/.test(text)&&
+       !kind&&!/编号|卡号|记住我|记住这个数字/.test(text)){
+        const note=text.match(/^(?:记下|记一下|记一笔|记个事|记录一下|记一条|记录)[，,:：\s]*(.+)$/);
+        if(note)return {op:"add",kind:"notes",text:note[1]};
+        return hint;
+    }
+    const add=text.match(/^(?:新建|新增|添加|增加|加上?|创建|写下?|存下?|记录?|记下|记一下|记上|设为|列为)?(?:一?[个项条份张则])?(?:新的?)?(便签|笔记|备忘录|待办事项|待办)([：:,，\s]*)(.*)$/);
+    if(add&&(!text.startsWith(add[1])||add[2])&&!/[?？]$/.test(text)&&
+       !/^(?:改|修改|更正|换成|删除|取消|有哪些|是|都|还有)/.test(add[3]))
+        return {op:"add",kind:kinds[add[1]],text:add[3]};
+    const append=text.match(/^把(.+?)(?:添加到|加到|记在|记到|存到|记为|列为|设为)(?:我的)?(便签|笔记|备忘录|待办事项|待办)(?:里|中|列表)?$/);
+    if(append)return {op:"add",kind:kinds[append[2]],text:append[1]};
+    const edit=text.match(/^(?:(?:说错了|不对|我说错了|等等|错了)[，,\s]*)?(?:把|将)?(.*?)(?:更正为|改成了?|改为|换成|修改为|改一下[，,：:])[，,：:\s]*(.*)$/);
+    const suffix=text.match(/^把(.+?)(取消|删除|删掉|去掉|移除|划掉)(?:了)?$/);
+    const remove=text.match(/^(取消|删除|删掉|去掉|移除|完成|划掉|撤销)(.*)$/)||
+        (suffix&&[null,suffix[2],suffix[1]]);
+    if((kind||recent)&&(edit||remove)){
+        if(/[？?]$|然后|并且|顺便|再帮我|不要|或者|还是|一并|同时/.test(text))return hint;
+        const target=(edit?edit[1]:remove[2]).replace(/^(?:我的|之前的?|刚刚的?|刚才的?|上一个|上一条|那[条个项]|这[条个项]|它|最后一条|的)*/,"")
+            .replace(/便签|笔记|备忘录|待办事项|待办|提醒/,"").replace(/^[：:“「\s]+|[」”\s]+$/g,"");
+        const ordinal=target.match(/^第([一二三四五六七八九十\d]+)(?:条|个|项)$/);
+        if(!kind&&target&&!ordinal)return edit&&/^(?:语气|句子|语句|文案|风格|祝福|这句话)/.test(target)?null:hint;
+        if(/全部|所有|都|和|或者|以及|不要|别|不是/.test(target))return hint;
+        const scope=kind||recent.kind;
+        if(!scope)return hint;
+        const implicit=!target&&(!kind||/刚才|上一个|上一条|这条|这个|它/.test(text));
+        if(implicit&&(!recent||scope!==recent.kind))return hint;
+        return {op:edit?"edit":"remove",kind:scope,match:ordinal?"":target,
+            index:ordinal?minutes(ordinal[1]):undefined,choices:implicit?recent.rows:null,
+            text:edit?.[2],complete:remove?.[1]==="完成",timed:named?.[0]==="提醒"};
+    }
+    if(kind&&/^(?:我|有|还|看|列|读|查|显示|说说|刚才|我的|给我|哪|之前|所有|全部|都)/.test(text)
+        ||kind&&/(?:有哪些|有什么|是什么|几条|有多少|列表|有哪些事)[？?]?$/.test(text)
+        ||kind&&text===named[0])return {op:"list",kind,timed:named[0]==="提醒"};
+    if(recent&&/^(?:(?:我?刚才|之前|上面)(?:记|写|存|加|的那条)|那条|这条|还有什么[？?]?$|还有哪些[？?]?$|再看|再查|还剩|查一下|列一下|都有什么[？?]?$)/.test(text))
+        return {op:"list",kind:recent.kind};
+    if(bookFocus&&(edit||remove||pick))return hint;
+    if(kind||/^(?:记个|记一条|刚才记|刚才的待办|修改便|更正便)/.test(text)){
+        if(/^(?:为什么|如何|怎么)/.test(text)&&!recent&&!/我的|刚才|[：:]/.test(text))return null;
+        return kind==="queue"&&named[0]==="提醒"?
+            no("未设置。可说「十分钟后提醒我休息」。仅本页提醒，关闭后不提醒，后台可能延迟。"):hint;
+    }
+    return null;
+}
+function planBook(plan){
+    const {op,kind,index,match,choices,delay,complete}=plan;
+    const name=bookName(kind);
+    const label=r=>r.text+(r.due?"（"+new Date(r.due).toLocaleString("zh-CN")+" 到期）":"");
+    const rows=book.filter(r=>r.kind===kind&&(!plan.timed||r.due));
+    const summary=items=>items.map((r,i)=>(i+1)+". "+label(r)).join("\n");
+    if(plan.message)return plan;
+    if(op==="list")return {message:rows.length?"本页"+name+"共 "+rows.length+" 条\n"+summary(rows):"本页没有"+name+"。",rows};
+    const text=plan.text?.trim();
+    if(op!=="remove"&&(!text||text.length>(kind==="notes"?120:80)))
+        return {message:"内容为空或过长，未更改。请缩短后重发。",recover:true};
+    if(text&&/然后|并且|顺便|再帮我|或者|还是|[？?]$/.test(text))
+        return {message:"请每次明确提供一项内容。未更改。",recover:true};
+    if(op==="add"&&book.length>=100)return {message:"已达 100 项上限，未添加。请先整理。",recover:true};
+    let row;
+    if(op!=="add"){
+        let candidates=choices||rows;
+        if(match){
+            const exact=candidates.filter(r=>r.text===match);
+            candidates=exact.length?exact:candidates.filter(r=>r.text.includes(match));
+        }
+        if(index!==undefined)candidates=candidates.slice(index-1,index);
+        if(!candidates.length||index<=0)return {message:"没有找到对应的"+name+"，未更改。"};
+        if(candidates.length!==1)return {message:"请说第几条，或说「算了」。未更改。\n"+summary(candidates),
+            rows:candidates,plan:{...plan,match:""}};
+        row=candidates[0];
+        if(!rows.includes(row)||complete&&kind!=="queue")return {message:"条目不匹配，未更改。"};
+        if(op==="remove")return {next:book.filter(r=>r!==row),receipt:"本页已"+(complete?"完成":"移除")+name+"「"+row.text+"」。"};
+    }
+    if(rows.some(r=>r.text===text))return {message:"已有同名"+name+"，未重复写入。"};
+    const item={text,kind,due:delay?Date.now()+delay*60000:row?.due??null};
+    const next=row?book.map(r=>r===row?item:r):[...book,item];
+    return {next,rows:[item],receipt:"本页"+name+(row?"已改为":"已添加")+"「"+label(item)+"」。"+
+        (item.due?"关闭页面后不提醒，后台可能延迟。":kind==="queue"?"未设置提醒。":"")};
+}
+
+async function localTurn(intent,text){
+    // Authenticate without sending the request, book, receipt or any model
+    // history. The document generation, thread and immutable array fence
+    // delayed authorization, manual edits, sign-out and account replacement.
+    const stamp=generation,session=thread,view=state.view,previous=book;
+    const current=()=>stamp===generation&&thread===session;
+    pending=true;controls();localDraft=text;voiceNote("正在核对本页授权，未发送正文");
+    try{
+        const auth=await send({op:"state"});
+        if(!current())return;
+        if(!auth?.software||view!==auth.view||state?.view!==view||auth.actions?.chat!==""||previous!==book){
+            voiceNote("授权或列表已变化，未执行。请重新核对。");return;
+        }
+        const result=planBook(intent);
+        localDraft="";
+        bubble(text);
+        if(el("text").value.trim()===text)el("text").value="";
+        bookFocus=null;
+        if(result.next){
+            book=result.next;
+            displayBook();
+            const saved=await persist();
+            if(!current())return;
+            if(book!==result.next){
+                bubble("列表又有更改，请以当前列表为准。","本页");return;
+            }
+            const status=saved==="saved"?"已加密保存在此浏览器。":
+                saved==="page"?"仅本页保留，刷新会丢失。":"保存失败，更改仅在本页。请到记忆页检查保存状态。";
+            bubble(result.receipt+status,"本页工具",saved==="failed"?text:null);
+        }else bubble(result.message,"本页工具",result.recover?text:null);
+        if(result.rows?.length)bookFocus={kind:intent.kind,rows:result.rows,plan:result.plan,
+            snapshot:book,until:performance.now()+120000};
+        voiceNote("仅本页处理，未发送给模型");
+    }catch(code){
+        if(!current())return;
+        if(code===401){logout(failures[401]);return;}
+        voiceNote("未能核实本页操作，请检查列表。未发送给模型。");
+    }finally{
+        if(stamp===generation){pending=false;controls();}
+    }
+}
+
 function storageStatus(note){
     for(const id of ["taskStorage","storageStatus"])badge(id,note);
-    el("saveLocal").disabled=!vault||vault.copy!==null;
+    el("saveLocal").disabled=!vault||vault.copy!==null&&!vault.retry;
+    el("saveLocal").textContent=vault?.retry?"重试保存":"开启保存";
     el("eraseLocal").disabled=!vault||vault.copy===null;
     el("restoreLocal").disabled=!vault||vault.copy===null||vault.active;
 }
@@ -498,29 +674,35 @@ function conflict(store){
     if(store!==vault)return true;
     const current=localStorage.getItem(store.slot);
     if(current===store.copy)return false;
-    store.copy=current;store.active=false;
+    store.copy=current;store.active=false;store.retry=false;
     storageStatus("其他页面已更改副本，已暂停保存。请检查后恢复或重新保存。");return true;
 }
 function persist(){
     const store=vault;
-    if(!store?.active)return;
+    if(!store?.active)return store?.retry?"failed":"page";
     storageStatus("正在保存，请稍候…");
     const snapshot=encode(JSON.stringify(book));
     writing=writing.then(async()=>{
-        if(store!==vault||!store.active)return;
+        if(store!==vault||!store.active)return "failed";
         const iv=crypto.getRandomValues(new Uint8Array(12));
         const bytes=await crypto.subtle.encrypt({name:"AES-GCM",iv},store.key,snapshot);
         const copy=JSON.stringify([...iv,...new Uint8Array(bytes)]);
-        if(conflict(store)||!store.active)return;
-        localStorage.setItem(store.slot,copy);store.copy=copy;
+        if(conflict(store)||!store.active)return "failed";
+        localStorage.setItem(store.slot,copy);
+        if(localStorage.getItem(store.slot)!==copy)throw Error();
+        store.copy=copy;store.retry=false;
         storageStatus("已加密保存在此浏览器，更改将自动保存。");
+        return "saved";
     }).catch(()=>{
         if(store!==vault)return;
-        store.active=false;storageStatus("保存失败，仅本页的更改可能丢失。请检查浏览器存储。");
+        store.active=false;store.retry=true;
+        storageStatus("保存失败，更改仅在本页。请检查浏览器存储后重试保存。");
+        return "failed";
     });
+    return writing;
 }
 el("saveLocal").onclick=()=>{
-    if(vault&&vault.copy===null){vault.active=true;persist();}
+    if(vault&&(vault.copy===null||vault.retry)){vault.active=true;persist();}
 };
 el("restoreLocal").onclick=async()=>{
     const store=vault, previous=book;
@@ -535,7 +717,7 @@ el("restoreLocal").onclick=async()=>{
             ["queue","notes"].includes(kind)&&typeof text==="string"&&text.length<=120&&
             (due===null||Number.isSafeInteger(due)&&due>0)))throw Error();
         if(conflict(store)||book!==previous)return;
-        book=entries;store.active=true;displayBook();
+        book=entries;bookFocus=null;store.active=true;store.retry=false;displayBook();
         storageStatus("已恢复，后续更改自动保存。");
     }catch{if(store===vault)storageStatus("无法验证此副本，未覆盖本页。");}
 };
@@ -544,7 +726,7 @@ el("eraseLocal").onclick=()=>{
     try{
         if(conflict(vault))return;
         vault.active=false;
-        localStorage.removeItem(vault.slot);vault.copy=null;
+        localStorage.removeItem(vault.slot);vault.copy=null;vault.retry=false;
         storageStatus("已删除副本并关闭保存。");
     }catch{storageStatus("删除未确认，请检查浏览器存储。");}
 };
@@ -559,7 +741,7 @@ function displayBook(){
         const overdue=due&&due<=Date.now();
         label.textContent=(due?(overdue?"已到期":new Date(due).toLocaleString("zh-CN"))+" · ":"")+text;
         remove.textContent=kind==="notes"?"删除":due&&!overdue?"取消":"完成";
-        remove.onclick=()=>{book=book.filter(entry=>entry!==row);displayBook();persist();};
+        remove.onclick=()=>{bookFocus=null;book=book.filter(entry=>entry!==row);displayBook();persist();};
         item.append(label,remove);el(kind).append(item);
         if(overdue){
             el("alarm").hidden=!el("tasks").hidden;el("alarm").textContent="有提醒到期，去任务查看";
@@ -572,7 +754,7 @@ function addItem(kind,id,due=null){
     const text=el(id).value.trim();
     if(!text)return;
     if(book.length>=100){storageStatus("已达 100 项上限，请先整理。");return;}
-    book=[...book,{text,kind,due}];el(id).value="";
+    bookFocus=null;book=[...book,{text,kind,due}];el(id).value="";
     displayBook();persist();
 }
 el("jot").onsubmit=e=>{e.preventDefault();addItem("notes","memo");};
