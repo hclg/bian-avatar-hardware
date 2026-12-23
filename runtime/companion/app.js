@@ -960,6 +960,7 @@ async function commitBook(s){
         if(!lock||!sameBook(s)||localStorage.getItem(store.slot)!==s.copy)throw Error();
         // One atomic storage write. No in-memory replacement on quota failure.
         localStorage.setItem(store.slot,copy);
+        if(localStorage.getItem(store.slot)!==copy)throw Error();
         store.copy=copy;store.active=true;store.retry=false;store.saved=book=s.next;
         appliedDraft="";bookFocus=null;
         displayBook();

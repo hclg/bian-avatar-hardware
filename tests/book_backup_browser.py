@@ -308,6 +308,15 @@ class Backup(Relay):
         await cancel()
         assert await snapshot() == before
 
+        # An ignored write must not result in a success receipt or mutate the active list.
+        await preview(raw)
+        await p.evaluate("Storage.prototype.setItem=()=>undefined")
+        await p.click("#fileCommit")
+        await expect(loc("#fileHint")).to_contain_text("未导入")
+        await quota(False)
+        await cancel()
+        assert await snapshot() == before
+
         await preview(raw)
         await p.evaluate("() => {el('fileCommit').click();el('fileCommit').click()}")
         await expect(loc("#fileStatus")).to_contain_text("已追加 3")
@@ -359,6 +368,7 @@ class Backup(Relay):
                               appended=3, duplicate=1, conflict=1,
                               restored=6, overdue=1, replays=0, rejected_files=8, quota_preserved=True,
                               stale_tab_blocked=True, cancel_late_blocked=True, combined_limit_blocked=True,
+                              silent_write_blocked=True,
                               revoked=True, backup_payloads=0, model_leaks=0, errors=0)), flush=True)
         await ctx.close()
 
