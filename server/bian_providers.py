@@ -21,12 +21,28 @@ class Unavailable(Exception):
     pass
 
 
+class ProviderRejected(Unavailable):
+    def __init__(self, status):
+        self.status = status
+
+
+class BudgetDenied(Unavailable):
+    """No admission, no outbound request."""
+
+
 class ChatDeadline(Unavailable):
     """A local, text-only inference exceeded its budget. Never retry it."""
 
 
 class IncompleteAnswer(Unavailable):
     """The local text endpoint did not return a complete displayable answer."""
+
+
+class PartialAnswer(IncompleteAnswer):
+    def __init__(self, visible):
+        # Never put a response body in exception messages or logs.
+        self.visible = visible
+        super().__init__()
 
 
 class UnverifiedAction(Unavailable):
@@ -39,7 +55,7 @@ def text_answer(answer, text_only):
     return answer
 
 
-def companion_answer(choice):
+def companion_answer(choice, *, limit=300):
     """This is a plain text channel. No thinking trace, tool call or silent cut."""
     msg = choice["message"]
     if msg.get("tool_calls") or msg.get("function_call"):
@@ -47,7 +63,7 @@ def companion_answer(choice):
     answer = msg.get("content")
     if (msg.get("role")!="assistant" or choice.get("finish_reason")!="stop"
             or msg.get("reasoning_content") or not isinstance(answer,str)
-            or not 0<len(answer.strip())<=300
+            or not 0<len(answer.strip())<=limit
             or re.search(r"</?think>|<\|(?:im_start|im_end|endoftext)\|>",answer)):
         raise IncompleteAnswer()
     return text_answer(answer.strip(),True)
@@ -110,15 +126,17 @@ def traces(attempt):
     return [trace]
 
 
-async def request(cfg, path, on_event=None, *, attempt=None, **kwargs):
+async def request(cfg, path, on_event=None, *, attempt=None, bearer=None, **kwargs):
     base = endpoint(cfg)
     headers = {}
-    if cfg.get("key_env"):
+    if bearer is not None:
+        headers["Authorization"] = "Bearer " + bearer
+    elif cfg.get("key_env"):
         headers["Authorization"] = "Bearer " + os.environ[cfg["key_env"]]
     async with aiohttp.ClientSession(trust_env=False, trace_configs=traces(attempt)) as client:
         async with client.post(base + path, headers=headers, allow_redirects=False, **kwargs) as r:
             if r.status != 200:
-                raise Unavailable()
+                raise ProviderRejected(r.status)
             if on_event:
                 size = 0
                 async for line in r.content:
@@ -154,6 +172,80 @@ def companion_channel(cfg):
     return cfg.get("software_only") is True
 
 
+def relay_secret():
+    """Read the dedicated systemd LoadCredential file, never an ambient API key."""
+    root = Path(os.getenv("CREDENTIALS_DIRECTORY", ""))
+    path = root / "BIAN_AG_KEY"
+    try:
+        if (not root.is_absolute() or root.is_symlink() or path.is_symlink()
+                or not path.is_file() or path.stat().st_mode & 0o077 or path.stat().st_size > 4098):
+            raise ValueError()
+        value = path.read_bytes().removesuffix(b"\n").removesuffix(b"\r")
+        if not re.fullmatch(rb"[!-~]{16,4096}",value):
+            raise ValueError()
+        return value.decode("ascii")
+    except (ValueError, OSError):
+        raise ValueError("missing or invalid dedicated relay credential") from None
+
+
+def relay_config(cfg):
+    """A separate software-only channel. Never used by primary/fallback dispatch."""
+    if "ag" not in cfg:
+        return
+    relay = cfg["ag"]
+    if not isinstance(relay,dict) or type(relay.get("enabled")) is not bool:
+        raise ValueError("expected explicit ag.enabled")
+    if not relay["enabled"]:
+        return
+    if (cfg.get("role") != "gateway" or cfg.get("software_only") is not True
+            or cfg.get("software_owner") is not True or not cfg.get("cloud_calls_per_day")
+            or not cfg.get("llm") or cfg["llm"].get("cloud") or cfg.get("fallback")
+            or relay.keys() - {"enabled","url","cloud","model","credential","max_tokens","task_mode","local_on_limit","stream"}
+            or relay.get("cloud") is not True or relay.get("credential") != "BIAN_AG_KEY"
+            or type(relay.get("max_tokens")) is not int or not 64 <= relay["max_tokens"] <= 1024
+            or not isinstance(relay.get("model"), str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,128}",relay["model"])
+            or not isinstance(relay.get("url"),str)
+            or not isinstance(cfg["llm"].get("display_name"),str)
+            or not re.fullmatch(r"[A-Za-z0-9 ._/-]{1,64}",cfg["llm"]["display_name"])
+            or any(type(relay.get(k,False)) is not bool for k in ("task_mode","local_on_limit","stream"))):
+        raise ValueError("invalid software chat relay configuration")
+    base = endpoint(relay)
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/v1",base) or urlsplit(base).port == 0:
+        raise ValueError("expected approved HTTPS v1 base")
+    relay_secret()
+    return relay.copy()
+
+
+class RelayStream:
+    """OpenAI-compatible deltas. No partial output before the terminal [DONE]."""
+    def __init__(self,turn,key):
+        self.turn,self.key = turn,key
+        self.text = []
+        self.finish = None
+
+    async def receive(self, frame):
+        self.turn.tokens(self.key,frame.get("usage"))
+        choices = frame.get("choices",[])
+        if not choices:
+            if not frame.get("usage"):
+                raise IncompleteAnswer()
+            return
+        if len(choices)!=1 or self.finish is not None or choices[0].get("index",0)!=0:
+            raise IncompleteAnswer()
+        delta = choices[0]["delta"]
+        if delta.get("tool_calls") or delta.get("function_call"):
+            raise UnverifiedAction()
+        content = delta.get("content")
+        if delta.get("role","assistant")!="assistant" or content is not None and not isinstance(content,str):
+            raise IncompleteAnswer()
+        if content:
+            self.text.append(content)
+        self.finish = choices[0].get("finish_reason")
+
+    def choice(self):
+        return dict(finish_reason=self.finish,message=dict(role="assistant",content="".join(self.text)))
+
+
 class Providers:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -161,6 +253,7 @@ class Providers:
         if "text_profile" in llm and not companion_channel(cfg):
             raise ValueError("companion requires local non-streaming software chat or standalone PC")
         self.budget = DailyLimit(cfg)
+        self.relay = relay_config(cfg)
         asr = cfg.get("asr", {})
         self.guard = None
         self.read_only = asr.get("engine") == "paraformer-small"
@@ -237,6 +330,63 @@ class Providers:
             turn.budget_denied += 1
             return None
         return turn.attempt(stage, route, budget=receipt)
+
+    async def relay_chat(self, text, history, turn, authorized):
+        """One attempt. Buffer upstream SSE and release only validated visible text."""
+        cfg = self.relay
+        if not cfg or not authorized():
+            raise Unavailable()
+        messages = [dict(role="system", content=(
+            "用自然的中文回应，遵循用户最新的要求和纠正。倾诉时先倾听。"
+            "排查时结合已尝试的步骤，给用户能做的检查和判断依据。"
+            "你只能对话，不能查看屏幕或私有资料，不能执行操作、安排提醒或声称已执行。"))]
+        for pair in history[-2:]:
+            messages.extend([dict(role="user",content=pair["user"]),dict(role="assistant",content=pair["reply"])])
+        messages.append(dict(role="user",content=text))
+        key = await self.begin(turn, "llm", "primary", True)
+        if key is None:
+            raise BudgetDenied()
+        event = turn.events[key]
+        event["wire"] = "not_sent"
+        try:
+            bearer = relay_secret()
+            if not authorized():
+                raise Unavailable()
+            payload = dict(model=cfg["model"], messages=messages, max_tokens=cfg["max_tokens"],
+                           stream=cfg.get("stream",False))
+            async with asyncio.timeout(min(25, self.text_timeout)):
+                if payload["stream"]:
+                    payload["stream_options"] = dict(include_usage=True)
+                    stream = RelayStream(turn,key)
+                    await request(cfg, "/chat/completions", attempt=event, bearer=bearer,
+                                  json=payload, on_event=stream.receive)
+                    choice = stream.choice()
+                else:
+                    raw = await request(cfg, "/chat/completions", attempt=event, bearer=bearer, json=payload)
+                    data = json.loads(raw, object_pairs_hook=unique)
+                    turn.tokens(key, data.get("usage"))
+                    if len(data["choices"]) != 1:
+                        raise IncompleteAnswer()
+                    choice = data["choices"][0]
+            # A separate reasoning field is intentionally discarded. Unknown
+            # stop causes, inline thinking and action claims fail closed.
+            message = dict(choice["message"])
+            message.pop("reasoning_content", None)
+            partial = choice["finish_reason"] == "length"
+            answer = companion_answer(dict(message=message,finish_reason="stop" if partial else choice["finish_reason"]),
+                                      limit=8192)
+            if bearer in answer or not authorized():
+                raise Unavailable()
+            if partial:
+                raise PartialAnswer(answer)
+            return answer
+        except TimeoutError:
+            raise ChatDeadline() from None
+        except (aiohttp.ClientError, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError,RecursionError):
+            raise Unavailable() from None
+        finally:
+            if event["ms"] is None:
+                turn.record(key,"missing")
 
     async def transcribe(self, pcm, turn):
         cfg = self.cfg.get("asr")

@@ -26,7 +26,8 @@ import bian_status
 from bian_limits import Deliveries
 from bian_meter import Usage
 from bian_link import record, secret
-from bian_providers import ChatDeadline, IncompleteAnswer, Unavailable, UnverifiedAction
+from bian_providers import (BudgetDenied, ChatDeadline, IncompleteAnswer, PartialAnswer,
+                            ProviderRejected, Unavailable, UnverifiedAction)
 
 ROOT = Path(__file__).resolve().parent.parent / "runtime" / "companion"
 HEADERS = {
@@ -67,11 +68,14 @@ def scope(ident, fingerprint):
 SOFTWARE = "software-owner-v1"
 
 
-def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False, personal=False):
+def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False, personal=False, online=False):
     """Local CLI only. The device key never becomes a browser credential."""
     path, origin = settings(cfg) or (None,None)
     if personal and (not software or not output):
         raise ValueError('personal continuation requires a new, individual software grant')
+    if online and (not software or not output or cfg.get("software_only") is not True
+                   or cfg.get("ag",{}).get("enabled") is not True):
+        raise ValueError("online chat needs a new software grant on an enabled software-only gateway")
     if not path or path.is_symlink() or not 1 <= hours <= 168:
         raise ValueError("invalid owner settings")
     if software:
@@ -87,8 +91,10 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
         db.execute("PRAGMA journal_mode=WAL")
         db.execute("CREATE TABLE IF NOT EXISTS owner (id TEXT PRIMARY KEY, binding TEXT, token TEXT, until INTEGER)")
         db.execute("CREATE TABLE IF NOT EXISTS personal_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS online_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
         db.execute("BEGIN IMMEDIATE")
         db.execute("DELETE FROM personal_owner WHERE id=?", (ident,))
+        db.execute("DELETE FROM online_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM owner WHERE id=?", (ident,))
         if output is None:
             return
@@ -100,6 +106,8 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
                    (ident,scope(ident,fingerprint),identity.digest(token),int(time.time())+hours*3600))
         if personal:
             db.execute("INSERT INTO personal_owner VALUES(?,?)",(ident,identity.digest(token)))
+        if online:
+            db.execute("INSERT INTO online_owner VALUES(?,?)",(ident,identity.digest(token)))
         with os.fdopen(os.open(output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as target:
             target.write(token+"\n")
             target.flush()
@@ -111,6 +119,7 @@ def main():
     parser.add_argument("operation",choices=("grant","revoke"))
     parser.add_argument("config",type=Path)
     parser.add_argument("--software",action="store_true",help="independent, chat only; no device rights")
+    parser.add_argument("--online-chat",action="store_true",help="allow explicit Gemini selection on a new software grant")
     parser.add_argument("--personal-continuation",action="store_true",help="individual software grant only, never shared")
     parser.add_argument("--device")
     parser.add_argument("--client")
@@ -124,7 +133,8 @@ def main():
         with args.config.open("rb") as file:
             cfg = tomllib.load(file)
         storage(cfg)
-        provision(cfg,args.device,args.client,args.output,args.hours,software=args.software,personal=args.personal_continuation)
+        provision(cfg,args.device,args.client,args.output,args.hours,software=args.software,
+                  personal=args.personal_continuation,online=args.online_chat)
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
         raise SystemExit("Owner change unconfirmed. Check target, paths, permissions and registration.") from None
     print("Owner change committed locally.")
@@ -151,6 +161,19 @@ def ordinary(text):
 TOPICS = dict(topics=set(),share={"ref"},peek={"code"},take={"code","proof"},discard=set())
 
 
+def relay_safe(text):
+    # The page separately fences its own contents and recoverable drafts.
+    return not re.search(r"便签|备忘录|待办|笔记|提醒我|本页工具|回执|私密|私人|密码|口令|密钥|令牌|验证码|"
+                         r"软件码|访问码|身份证|银行卡|手机号码|个人记忆|[0-9]{11,}|"
+                         r"password|bearer|api[_-]?key|secret|token|[a-z0-9_-]{32,}|<\|",re.sub(r"\s+","",text),re.I)
+
+
+def reasoning_task(text):
+    # Retain the legacy complexity split for an explicitly selected single turn.
+    # Tool and device requests are not eligible for this path.
+    return len(text)>28 or bool(re.search(r"为什么|怎么|如何|分析|规划|比较|解释|推理|帮我|搜索|查一下",text))
+
+
 def shareable(text):
     return (ordinary(text) and re.fullmatch(r"[一-鿿，。？！、；：“”「」… ]{1,180}",text)
             and not re.search(r"记住|姓名|名字是|住址|地址|住在|联系|电话|身份证|银行|账号|编号|秘密|隐私|"
@@ -163,6 +186,7 @@ class Console:
         self.software = software
         self.ident = SOFTWARE if software else gateway.ident
         self.threads = {}
+        self.online_pairs = {}
         self.facts = {}
         self.handoffs = {}
         self.leases = {}
@@ -203,6 +227,16 @@ class Console:
         except (OSError,TypeError,ValueError,sqlite3.Error):
             return False
 
+    def online(self, digest):
+        if not self.software or not self.g.providers.relay or not self.permitted(digest):
+            return False
+        try:
+            with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=0)) as db:
+                row = db.execute("SELECT token FROM online_owner WHERE id=?", (self.ident,)).fetchone()
+            return bool(row and hmac.compare_digest(row[0], digest))
+        except (OSError,TypeError,ValueError,sqlite3.Error):
+            return False
+
     def drop_topic(self, code):
         item = self.handoffs.pop(code,None)
         if item:
@@ -217,6 +251,7 @@ class Console:
         def expire():
             self.withdraw(key)
             self.threads.pop(key,None)
+            self.online_pairs.pop(key,None)
             self.facts.pop(key,None)
             self.expiries.pop(key,None)
         if key in self.expiries:
@@ -226,6 +261,7 @@ class Console:
             self.expiries.pop(oldest).cancel()
             self.withdraw(oldest)
             del self.threads[oldest]
+            self.online_pairs.pop(oldest,None)
             self.facts.pop(oldest,None)
         self.threads[key] = rows[-2:]
         self.expiries[key] = asyncio.get_running_loop().call_later(900,expire)
@@ -433,6 +469,7 @@ class Console:
         if self.account != digest and self.permitted(digest):
             self.account, self.usage = digest, Usage()
             self.threads.clear()
+            self.online_pairs.clear()
             self.facts.clear()
             for code in list(self.handoffs):
                 self.drop_topic(code)
@@ -456,6 +493,10 @@ class Console:
 
         state["offer"] = self.offer(caps,view)
         state["text_timeout"] = self.g.providers.text_timeout
+        if self.online(digest):
+            relay = self.g.providers.relay
+            state["online"] = dict(task_mode=relay.get("task_mode",False),local_on_limit=relay.get("local_on_limit",False),
+                                   local=self.g.cfg["llm"].get("display_name","本地主模型"))
         state["auto_id"] = caps["automatic"][:10] if state["offer"] else None
         if data and "permit" in data:
             state.update(self.routing(data,digest,pc,caps))
@@ -509,6 +550,13 @@ class Console:
             op = data["op"]
             if op in TOPICS:
                 result = await self.topic(data,digest)
+            elif op=="end_online" and set(data)=={"op","thread","ref"} and self.software:
+                key = (digest,data["thread"])
+                if not EVENT.fullmatch(data["thread"]) or not EVENT.fullmatch(data["ref"]):
+                    raise ValueError()
+                if self.online_pairs.get(key,(None,))[0] == data["ref"]:
+                    self.online_pairs.pop(key,None)
+                result = {"ended":True}
             elif op in ("prefer","cancel"):
                 result = await self.preferences(data,digest)
             elif data == {"op":"state"} or (op=="state" and set(data)=={"op","thread","permit"}
@@ -541,6 +589,18 @@ class Console:
                     fields.add("windows")
                     if not re.fullmatch("[a-f0-9]{64}",data["windows"]):
                         raise ValueError()
+                if op=="chat" and "ag" in data:
+                    if not self.online(digest):
+                        raise web.HTTPForbidden()
+                    if (not data.get("thread") or "windows" in data or "permit" in data
+                            or data["ag"] not in ("once","start","follow","task")
+                            or data["ag"]=="task" and not self.g.providers.relay.get("task_mode")):
+                        raise ValueError()
+                    fields.add("ag")
+                    if data["ag"]=="follow":
+                        if not EVENT.fullmatch(data["ref"]):
+                            raise ValueError()
+                        fields.add("ref")
                 if op not in COMMANDS or set(data)!=fields or not EVENT.fullmatch(data["id"]):
                     raise ValueError()
                 result = await self.command(data,digest)
@@ -714,8 +774,59 @@ class Console:
         self.touch(data["permit"])
         return reply(message,"replied",via)
 
+    async def online_chat(self, data, text, key, history, turn, valid):
+        def allowed():
+            return valid() and self.online(key[0])
+
+        if not allowed() or not relay_safe(text):
+            return reply("未外发。请核对联网授权，私密内容请留在本地。","denied")
+        use_local = data["ag"] == "task" and not reasoning_task(text)
+        if not use_local:
+            try:
+                answer = await self.g.providers.relay_chat(text, history, turn, allowed)
+            except BudgetDenied:
+                if not self.g.providers.relay.get("local_on_limit"):
+                    return reply("未外发。联网限额已用尽或无法核验，可选择本地重答。","unavailable")
+            except PartialAnswer as partial:
+                if not allowed():
+                    return reply("联网授权已变化，结果未确认。","unknown")
+                return reply(partial.visible, "unknown", "gemini_partial")
+            except ChatDeadline:
+                return reply("等待 Gemini 超时，可能已计费。未重试，可选择本地重答。","unknown")
+            except UnverifiedAction:
+                return reply("模型不能执行或安排操作，未获得工具回执。没有重试。","denied")
+            except ProviderRejected as exc:
+                reason = {401:"鉴权失败",403:"拒绝访问",429:"上游限流"}.get(exc.status,"请求失败")
+                return reply("Gemini "+reason+"。未重试，费用以实际账单为准。","unknown")
+            except Unavailable:
+                return reply("Gemini 未返回可用正文，可能已计费。未重试，可选择本地重答。","unknown")
+            else:
+                if not allowed():
+                    return reply("联网授权已变化，结果未确认。","unknown")
+                result = reply(answer,"replied","gemini")
+                if data["ag"] in ("start","follow") and relay_safe(answer):
+                    # Separate, short-lived and non-exportable. Advance only on
+                    # receipt of the preceding turn's one-use opaque reference.
+                    self.remember(key,self.threads.get(key,[]))
+                    result["online_ref"] = secrets.token_hex(16)
+                    self.online_pairs[key] = result["online_ref"], (history+[dict(user=text,reply=answer)])[-2:]
+                return result
+        if not allowed():
+            return reply("授权已变化，未继续。","unknown")
+        # Only when no external request was made. Never copy remote history.
+        try:
+            answer = await self.g.providers.chat(text, [], turn, primary_only=True,
+                        companion=self.g.cfg["llm"].get("text_profile")=="companion")
+        except (Unavailable,TimeoutError,OSError):
+            return reply("未外发。本地主模型未确认应答，没有重试。","unknown")
+        return reply(answer, "replied", "local_task" if use_local else "local_limit")
+
     async def chat(self, data, peer, valid, turn, digest):
         text = data["text"].strip()
+        key = (digest,data.get("thread"))
+        previous = self.online_pairs.pop(key,None)
+        if data.get("ag")=="follow" and (not previous or not hmac.compare_digest(previous[0],data["ref"])):
+            return reply("联网对话已结束。未外发，请重新选择。","denied")
         plain = text.rstrip("。！!?？")
         if self.software and plain in ("帮助","你能做什么","怎么用"):
             return reply("可以聊天。网页普通模式可说「记一条便签：带伞」「添加待办：买菜」「查看待办」。仅本页，提醒依赖页面打开。没有后台或设备权限。","replied")
@@ -753,6 +864,9 @@ class Console:
                     self.facts[key] = facts
                 if answer is not None:
                     return dict(reply(answer,"replied"),source="fact")
+            if literal is None and "ag" in data:
+                online_history = previous[1] if data["ag"]=="follow" else []
+                return await self.online_chat(data, text, key, online_history, turn, valid)
             if literal is None and not local(self.g.cfg,"llm"):
                 return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
             try:

@@ -103,6 +103,8 @@ def valid_row(row):
                     or item["stage"] == "tool" or item["source"] == "local"
                     or item["route"] not in ("primary", "fallback")))
                 or item.get("wire") not in (None, "not_sent", "sending", "response", "complete")
+                or ("reasoning" in item and (item["stage"] != "llm" or not duration(item["reasoning"])
+                    or item["reasoning"] > item["units"].get("output", -1)))
                 or (item["source"] in ("estimated", "measured")
                     and item["units"].keys() != set(UNITS[item["stage"]]))
                 or ("mirror_usage" in item and (
@@ -254,6 +256,7 @@ class Turn:
         if usage is None:
             return
         self.record(key, "missing")
+        self.events[key].pop("reasoning", None)
         if not isinstance(usage, dict):
             return
         total, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
@@ -271,6 +274,14 @@ class Turn:
             self.record(key, "estimated", input=total, cached=0, output=out)
         elif type(cached) is int and 0 <= cached <= total:
             self.record(key, "measured", input=total - cached, cached=cached, output=out)
+        # OpenAI-compatible reasoning tokens are a subset of completion tokens.
+        breakdown = usage.get("completion_tokens_details")
+        if isinstance(breakdown, dict) and "reasoning_tokens" in breakdown:
+            reasoning = breakdown["reasoning_tokens"]
+            if type(reasoning) is int and 0 <= reasoning <= out and self.events[key]["units"]:
+                self.events[key]["reasoning"] = reasoning
+            else:
+                self.record(key, "missing")
 
     def defer(self, status):
         event = self._finish(status)
@@ -414,6 +425,8 @@ def summarize(lines, *, budgets=None):
             elif e["stage"] != "tool" and e["source"] != "local" and e["route"] != "local":
                 audit["unlinked"] += 1
             units.update(e["units"])
+            if "reasoning" in e:
+                units["reasoning_in_output"] += e["reasoning"]
             group = by_stage.setdefault(e["stage"] + "." + e["route"], Counter())
             group[e["source"]] += 1
             if e.get("wire"):

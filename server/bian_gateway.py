@@ -149,7 +149,7 @@ class Gateway:
                     "registry", "advertise", "legacy_discovery", "offer_release", "asr", "tts",
                     "require_voice", "agent", "condition_reads", "fallback", "ota_port"))
                     or config.get("llm") and not bian_owner.local(config, "llm")):
-                raise ValueError("use software_owner without board settings or paid providers")
+                raise ValueError("use software_owner without board settings or a remote primary/fallback")
             self.registry = self.token = self.device = self.client = self.ident = self.alias = None
         else:
             self.registry = config.get("registry")
