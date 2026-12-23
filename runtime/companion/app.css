@@ -68,6 +68,11 @@ dialog::backdrop{background:#10254f50}
 .routing{font-size:13px;color:var(--blue)}
 .routing button,.vaultTools button{min-height:36px;padding:5px 12px;font-size:13px}
 #routeState{flex:1;overflow-wrap:anywhere}
+#waiting{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--blue)}
+#progress{flex:1}
+#endWait{font-size:13px;padding:4px 10px}
+#messages span{white-space:pre-wrap}
+#messages .recover{font-size:14px;margin-top:6px;display:block}
 #storageStatus,#taskStorage{color:var(--blue);margin-bottom:14px}
 #permission{display:flex;align-items:center;font-size:14px;gap:5px}
 #usePc{min-height:auto;width:17px;height:17px}
@@ -126,7 +131,7 @@ aside.real .portrait{width:auto;max-width:100%}
  .page{margin:0;width:100%}
  #home{height:calc(100dvh - 166px - env(safe-area-inset-bottom));min-height:460px;padding:0 16px 4px}
  #messages{margin-top:22px;max-height:40dvh;width:50%}
- #messages:has(.mine){margin-top:8px;max-height:43dvh}
+ #messages:has(.mine){margin-top:8px;max-height:43dvh;width:100%;padding:10px 12px;background:#f9fbfff0;border-radius:18px}
  #messages:has(.mine) .mine{font-size:14px;padding:4px 9px}
  #messages:has(.mine) div{margin-bottom:5px}
  #messages:has(.mine) div:not(.mine):first-child{display:none}

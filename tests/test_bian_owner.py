@@ -383,6 +383,30 @@ class Owner(unittest.IsolatedAsyncioTestCase):
             await self.reading(ws,value|extra,"unknown")
         await self.reading(ws,value,"unknown",revoke=True)
 
+    async def test_text_budget_timeout_is_not_history_or_retry(self):
+        await self.individual(False)
+        self.assertEqual(self.g.providers.timeout,10)
+        self.assertEqual((await self.state())["text_timeout"],34)
+        self.assertEqual(rt.Providers(dict(timeout=25)).text_timeout,25)
+        self.assertEqual(rt.Providers(dict(timeout=25,text_timeout=33)).text_timeout,33)
+        with self.assertRaises(ValueError):
+            rt.Providers(dict(text_timeout=0))
+        release=asyncio.Event()
+        self.g.cfg["llm"]=await self.model(release)
+        self.g.providers.text_timeout=.1
+        thread=secrets.token_hex(16)
+        data=await self.event("chat",text="迟到的问题",thread=thread)
+        try:
+            result=await self.act(data)
+            self.assertEqual((result["via"],result["outcome"]),("gateway_model","unknown"))
+            self.assertIn("超时",result["message"])
+            self.assertEqual((await self.raw(data)).status,409)
+        finally:
+            release.set()
+        self.g.providers.text_timeout=1
+        self.assertEqual((await self.act(await self.event("chat",text="下一题",thread=thread)))["outcome"],"replied")
+        self.assertEqual([len(call["messages"]) for call in self.hits],[2,2])
+
     async def test_gateway_model_once_with_restart_and_no_fallback(self):
         self.cfg["llm"]=await self.model()
         data=await self.event("chat",text="描述这朵云")

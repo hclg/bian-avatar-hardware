@@ -25,7 +25,7 @@ import bian_status
 from bian_limits import Deliveries
 from bian_meter import Usage
 from bian_link import record, secret
-from bian_providers import Unavailable
+from bian_providers import ChatDeadline, Unavailable
 
 ROOT = Path(__file__).resolve().parent.parent / "runtime" / "companion"
 HEADERS = {
@@ -450,6 +450,7 @@ class Console:
                     uplink=peer.uplink if peer else "disconnected", motion=False)
 
         state["offer"] = self.offer(caps,view)
+        state["text_timeout"] = self.g.providers.text_timeout
         state["auto_id"] = caps["automatic"][:10] if state["offer"] else None
         if data and "permit" in data:
             state.update(self.routing(data,digest,pc,caps))
@@ -747,8 +748,10 @@ class Console:
                         row["ref"] = None
                     self.remember(key,history+[row])
                 return reply(answer,"replied","gateway" if literal is not None else "gateway_model")
+            except ChatDeadline:
+                return reply("网关等待本地模型超时。本轮未加入上下文，未重试。可缩短问题后手动发送。","unknown","gateway_model")
             except (Unavailable,TimeoutError,OSError):
-                return reply("网关本地模型未应答。请检查模型是否已启动、端口及密钥配置。仍可基础问答。未重试，未转发其他服务。","unknown")
+                return reply("网关本地模型未应答。请检查模型是否已启动、端口及密钥配置。仍可基础问答。未重试，未转发其他服务。","unknown","gateway_model")
         ws = self.g.link.socket
         _, caps = await self.computer(peer)
         if not valid() or ws is not self.g.link.socket or data["windows"] != self.ticket(caps,data["view"]):

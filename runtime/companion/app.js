@@ -4,12 +4,13 @@ const pcNames = {ready:"本机模型可选", restricted:"未授权", offline:"�
     unpaired:"未配对", paired:"已配对", no_device:"桥在线"};
 const labels = {gateway:"云端 · 本地规则", gateway_model:"云端 · 模型回答，非操作回执", windows_model:"电脑 · 模型回答，非操作回执"};
 let thread="", token = "", state = null, generation = 0, poll = 0, pending = false, sequence = 0, brakeSequence = 0;
-const failures = {400:"请求格式有误。",401:"访问码无效、已过期或已撤销，请重新连接。",
+const failures = {400:"请求格式有误。",401:"访问码无效、已过期或已撤销。请核对软件码或向维护者领取新码，重新连接。",
     403:"访问来源不匹配。",409:"连接已变化或请求重复，未重发。请刷新核对。",
     429:"上次请求尚未结束，未排队。",503:"当前无法核验请求，请稍后检查。"};
-async function send(data) {
-    const controller = new AbortController();
+async function send(data,controller=new AbortController()) {
+    const chatLimit=state?.text_timeout;
     const deadline = setTimeout(()=>controller.abort(), data.op==="state"?3500:
+        data.op==="chat"&&chatLimit>0&&chatLimit<=60?(Math.max(8,chatLimit)+6)*1000:
         ["silence","stop"].includes(data.op)?5000:70000);
     try {
         const r = await fetch("api", {method:"POST",credentials:"omit",cache:"no-store",redirect:"error",
@@ -20,6 +21,7 @@ async function send(data) {
     } finally { clearTimeout(deadline); }
 }
 function logout(note="") {
+    finishWait();
     resetPage();
     token=""; generation++; poll++; sequence++; pending=false; state=null;
     for (const name of ["text","words","token"]) el(name).value="";
@@ -30,7 +32,7 @@ function logout(note="") {
     el("brakeReceipt").textContent="";
     el("usePc").checked=false;
     el("routeState").textContent=el("model").textContent="";
-    el("loginNote").textContent=note||"访问码只在本页内存中使用。请勿输入设备密钥。";
+    el("loginNote").textContent=note||"刷新或退出后需重新输入，聊天记录会清空。请勿输入设备密钥。";
     el("loginNote").className=note?"hint warn":"hint";
     el("links").hidden=el("float").hidden=el("panel").hidden=el("logout").hidden=true;
     el("login").hidden=false;
@@ -163,6 +165,7 @@ el("topicClose").onclick=()=>{
 topic.oncancel=e=>{e.preventDefault();if(!topicBusy)el("topicClose").click();};
 
 function switchOff(){
+    finishWait();
     withdraw();
     if(permit && token)send({op:"cancel",thread,permit}).catch(()=>{});
     permit="";
@@ -277,12 +280,12 @@ function render(s) {
         badge("note","设备读数、车端收音、播报和制动均不可用。");
         badge("pcNote",s.windows?"可逐次授权电脑回答当前问题，不转交历史、任务或私人记忆。":
             "转交需电脑在线并单独开启软件问答授权。无需配对机器人。");
-        badge("model","软件会话 · "+(s.model?"网关模型已配置，需单独启动。近两轮闲置 15 分钟失效。":"网关仅基础问答，未配置本地模型。"));
+        badge("model",s.model?"网关问答 · 参考近两轮，闲置 15 分钟失效。刷新会退出。":"网关仅基础问答，未配置本地模型。");
     }
     routing(s);
     controls();
 }
-function bubble(text,source) {
+function bubble(text,source,draft) {
     el("forget").textContent="清空本页对话";
     const div=document.createElement("div");
     if (!source) div.className="mine";
@@ -294,22 +297,62 @@ function bubble(text,source) {
     if(text.length>40)div.classList.add("long");
     const msg=document.createElement("span");
     msg.textContent=text;div.append(msg);
+    if(draft){
+        const recover=document.createElement("button");
+        recover.className="recover";
+        recover.textContent="取回原文";
+        recover.onclick=()=>{
+            if(el("text").value){voiceNote("请先处理当前草稿");return;}
+            el("text").value=draft;el("text").focus();
+            voiceNote("已取回，核对后再发送");
+        };
+        div.append(recover);
+    }
     const box=el("messages");
     box.append(div);
     while(box.childElementCount>40) box.firstChild.remove();
     box.scrollTop=box.scrollHeight;
 }
+let waiting=null;
+function finishWait(){
+    if(!waiting)return;
+    clearInterval(waiting.timer);
+    waiting.controller.abort();
+    waiting=null;
+    el("waiting").hidden=true;
+    el("progress").textContent="";
+}
+function beginWait(){
+    const since=performance.now();
+    const update=()=>{
+        const seconds=Math.floor((performance.now()-since)/1000);
+        badge("progress","正在等待回复 · "+seconds+" 秒"+(el("text").value?
+            " · 草稿未发送、未排队":seconds>=8?" · 无需重复发送":""));
+    };
+    waiting={controller:new AbortController(),timer:setInterval(update,1000)};
+    el("waiting").hidden=false;
+    el("text").oninput=()=>{if(waiting)update();};
+    update();
+    return waiting.controller;
+}
+el("endWait").onclick=()=>{
+    if(!waiting)return;
+    switchOff();
+    bubble("已停止等待并开始新对话。网关可能仍在处理，迟到回复不会显示。草稿未发送。","本页");
+    render(state);
+};
 async function refresh(login=false) {
     if(!token) return;
     const stamp=++poll;
     try {
         const s=await send(permit?{op:"state",thread,permit}:{op:"state"});
         if(stamp!==poll)return;
+        if(typeof s?.view!=="string"||s.view.length!==64||!s.actions)throw 503;
         render(s);
         if(login){
             el("login").hidden=true;
             el("links").hidden=el("float").hidden=el("logout").hidden=el("panel").hidden=false;
-            bubble("我在。想聊什么？",labels.gateway);
+            bubble("我在。想聊什么？","彼岸");
             initStorage();
         }
     } catch(code) {
@@ -342,11 +385,15 @@ async function action(op,text) {
     } else badge("receipt","正在处理…");
     if(!urgent){pending=true;controls();}
     try {
-        const result=await send(data);
+        const result=await send(data,op==="chat"?beginWait():undefined);
         if(start!==generation)return;
         if(op==="chat"){
-            if(session===thread)bubble(data.view===state?.view?result.message:"连接已变化，结果未知，未补发。",
-                result.outcome==="replied"?labels[result.via]||"云端":"未确认 · 未补发");
+            if(session!==thread)return;
+            if(data.view!==state?.view||typeof result?.message!=="string"||!result.message.trim()||
+                !Object.hasOwn(labels,result.via)||!["replied","denied","unknown","unavailable"].includes(result.outcome))throw Error();
+            const ok=result.outcome==="replied";
+            bubble(result.message,ok?labels[result.via]:result.outcome==="denied"?"未执行":"未确认 · 未补发",
+                ok?null:text);
         }
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","上次制动请求 · "+result.message);
@@ -355,12 +402,20 @@ async function action(op,text) {
         if(start!==generation)return;
         if(code===401){logout(failures[code]);return;}
         const note=failures[code]||"未获得结果，不会自动重发。请核对设备。";
-        if(op==="chat"){if(session===thread)bubble(note,"未确认");}
+        if(op==="chat"){
+            if(session!==thread)return;
+            if(!failures[code]){
+                switchOff();
+                render(state);
+                bubble("未取得有效回复，可能断线或超时。已开始新对话，未自动重发。","结果未知",text);
+            }else bubble(note,"未确认",text);
+        }
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","制动未确认。"+note);
         } else if(seq===sequence)badge("receipt",note,"warn");
     } finally {
         if(start===generation){
+            if(op==="chat")finishWait();
             if(permit&&data.permit===permit&&state)delete state.route;
             if(!urgent)pending=false;
             controls();
@@ -373,6 +428,7 @@ el("loginForm").onsubmit=async e=>{
     generation++;
     thread=crypto.randomUUID().replaceAll("-","");
     token=el("token").value.trim();el("token").value="";
+    if(!/^[A-Za-z0-9_-]{43}$/.test(token)){logout(failures[401]);return;}
     if(!token)return;
     el("loginNote").textContent="正在核验访问码…";
     await refresh(true);

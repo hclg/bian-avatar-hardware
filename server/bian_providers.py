@@ -21,6 +21,10 @@ class Unavailable(Exception):
     pass
 
 
+class ChatDeadline(Unavailable):
+    """A local, text-only inference exceeded its budget. Never retry it."""
+
+
 async def run(argv, data):
     if not Path(argv[0]).is_absolute():
         raise ValueError("use an absolute binary path")
@@ -138,6 +142,11 @@ class Providers:
         self.timeout = float(cfg.get("timeout", 10))
         if not 0 < self.timeout <= 60:
             raise ValueError("provider timeout must be in (0,60] seconds")
+        # Keep ASR, TTS, the voice path and cloud budgets unchanged. Respect
+        # explicitly configured deadlines, including on existing gateways.
+        self.text_timeout = float(cfg.get("text_timeout", cfg.get("timeout", 34)))
+        if not 0 < self.text_timeout <= 60:
+            raise ValueError("text_timeout must be in (0,60] seconds")
         supervised = asr.get("process_isolation",False)
         if type(supervised) is not bool:
             raise ValueError("process_isolation must be boolean")
@@ -281,6 +290,8 @@ class Providers:
             if key is None:
                 continue
             attempted = identity
+            text_only = primary_only and not cloud and sentence is None
+            limit = self.text_timeout if text_only else self.timeout
             emitted = False
             try:
                 if cfg.get("stream") is True:
@@ -305,7 +316,7 @@ class Providers:
                                 await sentence(pending.strip())
                                 pending = ""
 
-                    async with asyncio.timeout(self.timeout):
+                    async with asyncio.timeout(limit):
                         await request(
                             cfg,
                             "/chat/completions",
@@ -325,7 +336,7 @@ class Providers:
                         emitted = True
                         await sentence(pending.strip())
                     return answer.strip()
-                async with asyncio.timeout(self.timeout):
+                async with asyncio.timeout(limit):
                     data = json.loads(
                         await request(
                             cfg,
@@ -350,7 +361,9 @@ class Providers:
                 Unavailable,
                 OSError,
                 AttributeError,
-            ):
+            ) as exc:
+                if text_only and isinstance(exc, TimeoutError):
+                    raise ChatDeadline() from None
                 if emitted:
                     raise Unavailable() from None
                 continue

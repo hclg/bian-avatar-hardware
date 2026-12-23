@@ -56,6 +56,12 @@ internal sealed class OwnerPanel : StackPanel
         Children.Add(refresh);
         Children.Add(Line("本次问题或播报内容 · 最多 180 字。配对与解绑请在「设备」中操作。"));
         Children.Add(direction);Children.Add(automatic);Children.Add(draft);Children.Add(once);
+        draft.KeyDown+=async (_,e)=>{
+            if(e.Key!=System.Windows.Input.Key.Enter)return;
+            e.Handled=true;
+            if(pending){chat.Text="仍在等待上一条回复，草稿未发送。";return;}
+            if(buttons["chat"].IsEnabled)await Act("chat");
+        };
         automatic.Click+=async (_,_)=>await TogglePreference();
         var row=new WrapPanel();Children.Add(row);
         foreach(var (op,title) in new[]{("chat","发送问题"),("speak","机器人播报"),("silence","中止播报"),
@@ -271,7 +277,7 @@ internal sealed class OwnerPanel : StackPanel
         bool Current()=>active==client && (op!="chat"||session==active.Session) && stamp==(op=="stop"?stopSerial:op=="chat"?0:serial);
         if(!urgent)pending=true;
         Render(state);
-        target.Text=op=="stop"?"正在请求制动，请现场确认。":"正在核验…";
+        target.Text=op=="stop"?"正在请求制动，请现场确认。":op=="chat"?"正在等待网关回复，无需重复发送。":"正在核验…";
         try{
             var answer=await active.Send(state,op,text,useComputer);
             if(!Current())return;

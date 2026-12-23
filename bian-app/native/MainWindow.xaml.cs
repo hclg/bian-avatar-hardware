@@ -253,9 +253,13 @@ public partial class MainWindow : Window
             catch{Toast("未确认取消，请在本机查看任务。");}
             return;
         }
-        if(request!=null){Interrupt();return;}
+        if(request!=null){
+            if(sender==Send)Interrupt();
+            else Toast("正在等待上一条回复，草稿未发送。按 Esc 停止等待。");
+            return;
+        }
         if(text=="")return;
-        Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="…";
+        Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="正在等待回复，按 Esc 停止等待。";
         request=new CancellationTokenSource(TimeSpan.FromSeconds(40));ShowState();
         try{
             bool sensitive=false;
@@ -263,8 +267,8 @@ public partial class MainWindow : Window
             Answer.Text=reply;
             if(sensitive){ Question.Text="\u672c\u673a\u4efb\u52a1";return; }
             turns.Add(new(text,reply));if(turns.Count>24)turns.RemoveAt(0);RenderSide();Read(reply);
-        }catch(OperationCanceledException){Answer.Text="回复已停止。";}
-        catch{Answer.Text="回复未确认，请核对本机中枢版本和配置。没有转交云端。";Input.Text=text;}
+        }catch(OperationCanceledException){Answer.Text="已停止等待或超时。结果未知，请核对本机状态，未补发。";}
+        catch{Answer.Text="回复未确认，请核对本机中枢版本和配置。没有转交云端。";if(Input.Text.Length==0)Input.Text=text;}
         finally{request.Dispose();request=null;ShowState();Input.Focus();}
     }
     void Go(int n){

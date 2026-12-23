@@ -22,7 +22,7 @@ from bian_link import PAIRING_PROTOCOL, authenticated, record, secret
 from bian_meter import Meter, current
 from bian_limits import Deliveries
 from bian_phase import HubProbe
-from bian_providers import Providers, Unavailable
+from bian_providers import ChatDeadline, Providers, Unavailable
 from bian_session import Session, clean
 
 
@@ -564,6 +564,9 @@ class Hub:
                 s._add("pc", text, reply)
             status = "replied"
             return reply
+        except ChatDeadline:
+            status = "unavailable"
+            return "等待本机模型超时。本轮未加入上下文，未重试或转交云端。"
         except Unavailable:
             status = "unavailable"
             if turn.budget_denied:

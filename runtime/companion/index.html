@@ -20,12 +20,12 @@
   <section id="login">
     <h1>我在，<br>今天想聊点什么？</h1>
     <form id="loginForm" autocomplete="off">
-      <label for="token">主人访问码</label>
+      <label for="token">输入软件码即可聊天，也可使用设备主人码</label>
       <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="软件码或设备主人码">
       <button class="primary">连接彼岸</button>
     </form>
-    <p class="hint" role="status" id="loginNote">访问码只在本页内存中使用。请勿输入设备密钥。</p>
-    <details><summary>第一次使用，没有机器人？</summary><p>在自己的服务主机运行随包的 bian_init.py software，使用生成的限时软件码。托管用户请向维护者领取。聊天无需绑定机器人。自由问答还需单独启动网关本地模型。</p></details>
+    <p class="hint" role="status" id="loginNote">刷新或退出后需重新输入，聊天记录会清空。请勿输入设备密钥。</p>
+    <details><summary>没有软件码或已过期？</summary><p>托管用户请向维护者领取有效软件码。自建用户首次运行随包的 bian_init.py software 后，从 owner-once.txt 读取限时软件码。聊天无需绑定机器人。自由问答还需单独启动网关本地模型。</p></details>
   </section>
   <div id="panel" hidden>
     <nav aria-label="主菜单">
@@ -41,6 +41,7 @@
       <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
       <div class="dock">
         <p id="model"></p>
+        <div id="waiting" hidden><span id="progress" role="status"></span><button id="endWait">停止等待</button></div>
         <div class="routing"><button id="automatic" hidden>自动切换</button><span id="routeState" role="status"></span></div>
         <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 只转本题，基础问答仍由网关处理</label>
         <form id="question" class="composer">
