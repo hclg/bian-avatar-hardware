@@ -197,10 +197,6 @@ def prompt(text,history):
     _,subject=greeting(text,history)
     if subject:
         return text+"\n请在问候中原样使用「"+subject+"」。"
-    if (history and history[-1].get("source","pc")=="pc"
-            and re.search(r"改主意|更正|改为|改成|换成|换到|说错了|改到", history[-1]["user"])
-            and re.search(r"最后|最终|后来|现在|刚才|更正后|最新", text)):
-        return text+"\n请以最新选择为准。"
     return text
 
 

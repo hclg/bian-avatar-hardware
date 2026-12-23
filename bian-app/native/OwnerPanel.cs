@@ -281,7 +281,8 @@ internal sealed class OwnerPanel : StackPanel
         try{
             var answer=await active.Send(state,op,text,useComputer);
             if(!Current())return;
-            var route=op=="chat"&&answer["outcome"]?.ToString()!="replied"?"未确认，未补发":answer["via"]?.ToString() switch{
+            var route=op=="chat"&&answer["outcome"]?.ToString()!="replied"?"未确认，未补发":
+                answer["source"]?.ToString()=="fact"?"会话事实 · 仅当前会话":answer["via"]?.ToString() switch{
                 "windows_model"=>"电脑模型 · 仅文字","gateway_model"=>"网关模型 · 仅文字",_=>"网关"};
             target.Text=state["view"]?.ToString()!=snapshot?["view"]?.ToString()?
                 "会话变化，结果未知。请现场核实。":route+" · "+(answer["message"]?.ToString()??"未获有效回执");

@@ -396,6 +396,66 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.hits),3)
         self.assertFalse(self.launches)
 
+    async def test_facts_are_scoped_to_one_grant_and_thread(self):
+        cfg=await self.individual(False)
+        a,b=secrets.token_hex(16),secrets.token_hex(16)
+        async def chat(thread,text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        first=await chat(a,"舞台的颜色是金色。")
+        self.assertEqual(first["source"],"fact")
+        self.assertEqual((await chat(b,"舞台的颜色是银色。"))["message"],"银色")
+        self.assertEqual((await chat(a,"改成白色。"))["message"],"白色")
+        self.assertEqual((await chat(b,"舞台现在是什么颜色？"))["message"],"银色")
+        self.assertFalse(self.hits)
+        await chat(a,"说一个四字成语。")
+        self.assertEqual(len(self.hits[-1]["messages"]),2)
+        self.assertNotIn("白色",repr(self.hits))
+        self.assertEqual((await chat(a,"舞台现在是什么颜色？"))["message"],"白色")
+        old=self.headers["Authorization"]
+        new=self.root/"replacement"
+        owner.provision(cfg,output=new,software=True)
+        self.headers["Authorization"]="Bearer "+new.read_text().strip()
+        self.assertEqual((await self.raw(dict(op="state"),Authorization=old)).status,401)
+        self.assertIn("请指明",(await chat(a,"舞台现在是什么颜色？"))["message"])
+        self.assertFalse(self.g.software.facts)
+        self.assertFalse(self.g.software.threads)
+        self.assertNotIn("白色".encode(),self.db.read_bytes())
+
+    async def test_fact_expiry_eviction_and_no_handoff(self):
+        await self.individual(True)
+        console=self.g.software
+        key=secrets.token_hex(16)
+        async def set_fact(thread):
+            await self.act(await self.event("chat",thread=thread,text="集合时间是明天中午。"))
+        await set_fact(key)
+        topic=await self.act(await self.event("topics",thread=key))
+        self.assertEqual(topic["items"],[])
+        timer=console.expiries[console.account,key]
+        timer._run()
+        timer.cancel()
+        self.assertFalse(console.facts)
+        self.assertFalse(console.threads)
+        await set_fact(key)
+        for _ in range(32):
+            await set_fact(secrets.token_hex(16))
+        self.assertEqual(len(console.facts),32)
+        self.assertNotIn((console.account,key),console.facts)
+        self.assertEqual(set(console.facts),set(console.expiries))
+
+    async def test_model_cannot_confirm_fact_or_supply_an_edit(self):
+        await self.individual(False)
+        thread=secrets.token_hex(16)
+        async def chat(text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        with patch("bian_providers.request",return_value=json.dumps(
+                {"choices":[{"message":{"content":"面试的地点是东门。"}}]}).encode()):
+            self.assertEqual((await chat("建议一个面试地点。"))["via"],"gateway_model")
+            self.assertIn("请指明",(await chat("面试在哪里？"))["message"])
+            self.assertEqual((await chat("面试的地点是西门。"))["message"],"西门")
+            self.assertEqual((await chat("有人说地点改为东门。"))["via"],"gateway_model")
+            self.assertEqual((await chat("面试在哪里？"))["message"],"西门")
+        self.assertFalse(self.launches)
+
     async def test_unverified_effect_not_visible_or_retained(self):
         await self.individual(False)
         with patch("bian_providers.request",return_value=json.dumps(

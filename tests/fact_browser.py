@@ -163,6 +163,14 @@ class Probe:
                         check=any(word in answer for word in ("请指明","请说明","请确认","请先","未确定","还没有","未确认"))
                     elif expected:
                         check=answer.strip("。 .")==expected
+                    if self.verify:
+                        if expected is not None:
+                            assert check and self.api.get("source")=="fact",(name,case,i)
+                        if self.api.get("source")=="fact":
+                            assert self.kept==self.past and self.model is None
+                            assert "会话事实" in await result.locator("small").inner_text()
+                        if self.model:
+                            assert self.model[-1]["content"]==question
                     if case=="accepted-history" and i==2 and self.model:
                         assert [r["user"] for r in self.past]==[q for q,_ in turns[:2]]
                         assert [r["reply"] for r in self.past]==["蓝色","绿色"]
@@ -180,10 +188,12 @@ class Probe:
 async def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("output",type=Path)
+    parser.add_argument("--verify",action="store_true",help="require fact receipts on the fixed checkout")
     args=parser.parse_args()
     args.output.mkdir(parents=True)
     args.native=args.long=args.before=False
     probe=Probe()
+    probe.verify=args.verify
     with tempfile.TemporaryDirectory(dir=args.output) as tmp:
         async with AsyncExitStack() as stack:
             await test(stack,Path(tmp).resolve(),args,probe)

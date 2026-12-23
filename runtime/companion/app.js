@@ -282,7 +282,7 @@ function render(s) {
         badge("note","设备读数、车端收音、播报和制动均不可用。");
         badge("pcNote",s.windows?"可逐次授权电脑回答当前问题，不转交历史、任务或私人记忆。":
             "转交需电脑在线并单独开启软件问答授权。无需配对机器人。");
-        badge("model",s.model?"网关问答 · 参考近两轮，闲置 15 分钟失效。刷新会退出。":"网关仅基础问答，未配置本地模型。");
+        badge("model",s.model?"模型参考近两轮普通问答。明确事实仅限当前会话，闲置 15 分钟失效，刷新会退出。":"网关仅基础问答，未配置本地模型。");
     }
     routing(s);
     controls();
@@ -416,7 +416,8 @@ async function action(op,text) {
             if(data.view!==state?.view||typeof result?.message!=="string"||!result.message.trim()||
                 !Object.hasOwn(labels,result.via)||!["replied","denied","unknown","unavailable"].includes(result.outcome))throw Error();
             const ok=result.outcome==="replied";
-            bubble(result.message,ok?labels[result.via]:result.outcome==="denied"?"未执行":"未确认 · 未补发",
+            const source=result.source==="fact"?"会话事实 · 仅当前会话":labels[result.via];
+            bubble(result.message,ok?source:result.outcome==="denied"?"未执行":"未确认 · 未补发",
                 ok?null:text);
         }
         else if(op==="stop"){

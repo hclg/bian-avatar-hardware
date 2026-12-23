@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 import bian_dialogue
+from bian_facts import Facts
 import bian_identity as identity
 import bian_status
 from bian_limits import Deliveries
@@ -162,6 +163,7 @@ class Console:
         self.software = software
         self.ident = SOFTWARE if software else gateway.ident
         self.threads = {}
+        self.facts = {}
         self.handoffs = {}
         self.leases = {}
         self.expiries = {}
@@ -215,6 +217,7 @@ class Console:
         def expire():
             self.withdraw(key)
             self.threads.pop(key,None)
+            self.facts.pop(key,None)
             self.expiries.pop(key,None)
         if key in self.expiries:
             self.expiries.pop(key).cancel()
@@ -223,6 +226,7 @@ class Console:
             self.expiries.pop(oldest).cancel()
             self.withdraw(oldest)
             del self.threads[oldest]
+            self.facts.pop(oldest,None)
         self.threads[key] = rows[-2:]
         self.expiries[key] = asyncio.get_running_loop().call_later(900,expire)
 
@@ -429,6 +433,7 @@ class Console:
         if self.account != digest and self.permitted(digest):
             self.account, self.usage = digest, Usage()
             self.threads.clear()
+            self.facts.clear()
             for code in list(self.handoffs):
                 self.drop_topic(code)
             for permit in list(self.leases):
@@ -738,6 +743,16 @@ class Console:
             key = (digest, thread)
             history = self.threads.get(key, [])
             literal = bian_dialogue.rule(text,history)
+            # Ordinary software sessions only. Never export these values in
+            # model rows, topic handoffs, usage events or automatic leases.
+            if thread and literal is None and valid():
+                facts = self.facts.get(key) or Facts()
+                answer = facts.respond(text)
+                if facts.values or facts.uncertain:
+                    self.remember(key,history)
+                    self.facts[key] = facts
+                if answer is not None:
+                    return dict(reply(answer,"replied"),source="fact")
             if literal is None and not local(self.g.cfg,"llm"):
                 return reply("网关未配置本地对话模型。仍可问候、查询时间和使用设备面板。")
             try:
