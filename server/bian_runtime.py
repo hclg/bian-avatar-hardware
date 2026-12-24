@@ -86,7 +86,10 @@ def check(config):
     storage(config)
     if config.get("gateway_inference")=="transition_ag":
         from bian_owner import SOFTWARE, settings
-        owner,_=settings(config)
+        existing=settings(config)
+        if not existing:
+            raise ValueError("transition requires existing software identity storage")
+        owner,_=existing
         try:
             with closing(sqlite3.connect(owner.as_uri()+"?mode=ro",uri=True,timeout=.15)) as db:
                 if not db.execute("SELECT 1 FROM owner WHERE id=?",(SOFTWARE,)).fetchone():

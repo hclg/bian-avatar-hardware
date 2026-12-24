@@ -12,7 +12,7 @@ if (args.Length==4 && args[1]=="brain") {
             _=>{},CancellationToken.None,localOnly:true));
     return;
 }
-if(args.Length==4 && args[1] is "preference" or "topic" or "fast"){
+if(args.Length==4 && args[1] is "preference" or "topic" or "fast" or "transition"){
     var source=$"https://localhost:{port}";
     using var certificate=System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
         System.IO.File.ReadAllText("cert.pem"));
@@ -22,10 +22,15 @@ if(args.Length==4 && args[1] is "preference" or "topic" or "fast"){
             cert!=null&&certificate.RawData.AsSpan().SequenceEqual(cert.RawData)
     });
     if(client.Automatic)throw new Exception();
-    if(args[1]=="fast"){
+    if(args[1] is "fast" or "transition"){
         var current=await client.State();
-        if(current["fast_model"]?.ToString()!=args[2]||current["model"]!.GetValue<bool>())throw new Exception();
-        foreach(var provider in new[]{"qwen","ag"}){
+        bool transition=args[1]=="transition";
+        if(transition){
+            if(current["fast_model"]!=null||current["transition_local"]?.ToString()!=args[2]||
+               current["remote"]?["qwen"]!=null)throw new Exception();
+            if((await client.Send(current,"chat","附近怎么找树荫"))["via"]!.ToString()!="gateway_model")throw new Exception();
+        }else if(current["fast_model"]?.ToString()!=args[2]||current["model"]!.GetValue<bool>())throw new Exception();
+        foreach(var provider in transition?new[]{"ag"}:new[]{"qwen","ag"}){
             try{await client.Send(current,"chat","问候",provider:provider);throw new Exception();}
             catch(InvalidOperationException){}
             var access=await client.Access(current,provider);
@@ -35,6 +40,20 @@ if(args.Length==4 && args[1] is "preference" or "topic" or "fast"){
             if(Console.ReadLine()!="approved")throw new Exception();
             await client.Access(current,provider);
             if(!client.Allowed(provider))throw new Exception();
+        }
+        if(transition){
+            try{await client.Send(current,"chat","不应继续",provider:"ag",continuous:true);throw new Exception();}
+            catch(InvalidOperationException){}
+            var one=await client.Send(current,"chat","分析植物蒸腾的过程",provider:"ag");
+            if(one["via"]!.ToString()!="gemini"||one["online_ref"]!=null)throw new Exception();
+            if(!await client.Release("ag")||client.Allowed("ag"))throw new Exception();
+            if((await client.Send(current,"chat","再说一个办法"))["via"]!.ToString()!="gateway_model")throw new Exception();
+            await client.Prefer(current);
+            if((await client.Send(await client.State(),"chat","散步要穿什么鞋"))["via"]!.ToString()!="windows_model")
+                throw new Exception();
+            await client.Cancel();
+            Console.WriteLine("verified");
+            return;
         }
         bool preview=false;
         var watch=System.Diagnostics.Stopwatch.StartNew();

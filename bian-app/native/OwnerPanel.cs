@@ -52,7 +52,7 @@ internal sealed class OwnerPanel : StackPanel
 
     public OwnerPanel()
     {
-        Children.Add(Line("输入限时软件码即可聊天，无需机器人。设备操作需另用设备主人码。不会转交本机历史、桌面令牌、文件或审批。退出清空面板，撤销需维护者操作。"));
+        Children.Add(Line("输入限时软件码即可聊天，无需机器人。设备操作需另用设备主人码。不会转交本机历史、桌面令牌、文件或审批。退出清空面板，软件码由维护者撤销。"));
         try{
             Children.Add(Line("受信来源  "+OwnerClient.ValidateOrigin(origin).GetLeftPart(UriPartial.Authority)));
         }catch{
@@ -134,9 +134,12 @@ internal sealed class OwnerPanel : StackPanel
 
     void Hint()
     {
-        routeHint.Text=Destination is string p?
+        routeHint.Text=client?.Automatic==true?
+            (Transition?"电脑离线时由网关回环接续。":"电脑或其模型离线时，新问题会发送给"+ProviderName(snapshot,"qwen")+"，可能计费。"):
+            Destination is string p?
             ProviderName(snapshot,p)+(CanSend()?(mode.SelectedIndex is 3 or 5?" · 开启后仅同一提供方最近两轮":" · 仅本题，可改选")+
-                "。可能计费，勿输入隐私。":" · 尚未获准，按需模式须两项均获准。"):
+                "。可能计费，勿输入隐私。":!Transition&&mode.SelectedIndex==1?" · 按需选择须两项均获准。":" · 尚未获准。"):
+            Transition?"普通问答不发往 Gemini。":
             "未选择外部推理。快答与深思考须分别申请。";
         if(buttons.TryGetValue("chat",out var button))
             button.IsEnabled=CanSend()&&!pending&&!changing&&snapshot?["actions"]?["chat"]?.ToString()==""&&

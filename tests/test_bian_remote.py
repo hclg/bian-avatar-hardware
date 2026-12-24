@@ -269,6 +269,8 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.transition()
         self.assertTrue(bian_runtime.check(self.cfg).providers.transition)
         llm=self.cfg["llm"]
+        with self.assertRaises(ValueError):
+            bian_runtime.check({k:v for k,v in self.cfg.items() if k not in ("owner_origin","owner_database")})
         for option in (dict(gateway_inference="off"),dict(qwen=dict(enabled=False)),dict(fallback={}),
                        dict(share_context=True),dict(llm={}),dict(llm=dict(llm,cloud=True)),
                        dict(llm=dict(llm,binary="/untrusted")),dict(llm=dict(llm,url="http://other.invalid/v1")),

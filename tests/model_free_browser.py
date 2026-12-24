@@ -106,14 +106,14 @@ async def run(args,root,stack,mobile):
                     await r.write(b": heartbeat\n\ndata: \n\ndata: {\"choices\":[]}\n\n")
                     await delta(dict(role="assistant",content=""))
                     await delta(dict(reasoning_content="不显示的思考"))
-                    if "海风" in question or "公园里" in question:
+                    if "整理花园" in question or "公园里" in question:
                         await asyncio.sleep(.18)
                     await delta(dict(content="合成回复"+name))
                     if "公园里" in question:
                         await panel_resume.wait()
                     if "面板中止" in question:
                         await asyncio.sleep(.25)
-                    if "海风" in question:
+                    if "整理花园" in question:
                         pending.set()
                         await finish.wait()
                     if "取消测试" in question:
@@ -277,7 +277,7 @@ async def run(args,root,stack,mobile):
             text+='stream=true\n'
     qa,ga=(16,4) if args.desktop_client else (12,3)
     if args.transition:
-        ga+=1
+        ga+=2 if args.desktop_client else 1
     cfg.write_text(f'qwen_calls_per_day={qa}\nqwen_budget_database="q.db"\ncloud_calls_per_day={ga}\nbudget_database="ag.db"\n'+text)
     check()
     cloud=await start(python,"-B",boot,cfg,**gateway_env)
@@ -312,17 +312,9 @@ async def run(args,root,stack,mobile):
     assert await other.locator("#onlineChoice").is_hidden()
     await other.close()
     await ask("为什么雪是白的","网关未运行模型")
-    await ask("怎么整理花园","合成回复qwen","qwen","qwen-start")
-    await expect(loc("#messages>div:last-child")).to_contain_text(model)
-    assert len(calls)==1 and calls[0][0]=="qwen"
-    await ask("接着该做什么","合成回复qwen","qwen")
-    assert [len(messages) for _,messages in calls]==[2,4]
-    await p.select_option("#onlineMode","")
-    await approve("ag")
     if args.stream:
-        await p.select_option("#onlineMode","smart-once")
-        await p.fill("#text","海风吹起来是什么感觉")
-        await expect(loc("#onlineNote")).to_contain_text(model)
+        await p.select_option("#onlineMode","qwen-start")
+        await p.fill("#text","怎么整理花园")
         await p.evaluate("""() => {
             window.seen={};
             const input=document.querySelector('#question');
@@ -356,6 +348,19 @@ async def run(args,root,stack,mobile):
         marks=await p.evaluate("({...seen,finished:performance.now()})")
         assert not marks.get("leak") and marks["finished"]>marks["visible"]>=marks["dom"]>=marks["start"]+175
         metrics={key+"_ms":round(marks[key]-marks["start"]) for key in ("dom","visible","finished")}
+    else:
+        await ask("怎么整理花园","合成回复qwen","qwen","qwen-start")
+    await expect(loc("#messages>div:last-child")).to_contain_text(model)
+    assert len(calls)==1 and calls[0][0]=="qwen"
+    await ask("接着该做什么","合成回复qwen","qwen")
+    assert [len(messages) for _,messages in calls]==[2,4]
+    await p.select_option("#onlineMode","")
+    await approve("ag")
+    if args.stream:
+        await p.select_option("#onlineMode","smart-once")
+        await p.fill("#text","海风吹起来是什么感觉")
+        await expect(loc("#onlineNote")).to_contain_text(model)
+        await ask("海风吹起来是什么感觉","合成回复qwen","qwen")
         await ask("比较两条徒步路线的利弊","合成回复ag","ag","smart-once")
         await ask("分析雨后气温变化","合成回复qwen","qwen","qwen-once")
         await ask("截断测试","未加入历史","qwen","qwen-start")
@@ -451,23 +456,31 @@ model="windows-double"
     await p.click("#accessDrop")
     await expect(loc("#accessHint")).to_contain_text("已撤销")
     await p.goto("about:blank")
-    if args.desktop_client:
+    async def panel(admin,profile,expected):
         # Same loopback origin and owner, freshly approved independent panel.
         # Only test control signals and numeric timings leave the subprocess.
         prefix=len(calls)
         (root/"cert.pem").write_bytes((root/"test.pem").read_bytes())
-        proc=await asyncio.create_subprocess_exec("dotnet",args.desktop_client.resolve(),str(host),"fast",model,"isolated",
+        proc=await asyncio.create_subprocess_exec("dotnet",args.desktop_client.resolve(),str(host),profile,expected,"isolated",
             cwd=root,env=dict(env,DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_NOLOGO="1"),
             stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
         stack.push_async_callback(stop,proc)
         async def signal():
             return (await asyncio.wait_for(proc.stdout.readline(),8)).decode().strip()
         proc.stdin.write((code+"\n").encode())
-        for provider in ("qwen","ag"):
+        for provider in (("qwen","ag") if profile=="fast" else ("ag",)):
             assert await signal()=="approve "+provider
-            execute(python,"-B",kit/"server/bian_remote.py","approve",cfg,"--provider",provider,
+            execute(admin/".venv/bin/python","-B",admin/"server/bian_remote.py","approve",cfg,"--provider",provider,
                     "--request-file",root/"panel.request","--verified-individual")
             proc.stdin.write(b"approved\n")
+        if profile=="transition":
+            assert await signal()=="verified" and await asyncio.wait_for(proc.wait(),4)==0
+            assert [(route,len(msg)) for route,msg in calls[prefix:]]==[
+                ("local",2),("ag",2),("local",4),("pc",2)]
+            assert "蒸腾" not in str(calls[prefix+2])
+            assert all(x not in str(calls) for x in [private,code,*keys.values(),"不显示的思考"])
+            metrics["transition_panel_attempts"]=dict(local=2,ag=1,pc=1)
+            return
         timing=await signal()
         assert timing.startswith("preview ") and len(calls)==prefix+1
         metrics["panel_callback_ms"]=int(timing.split()[-1])
@@ -477,6 +490,8 @@ model="windows-double"
             ("qwen",2),("qwen",4),("ag",2),("qwen",2),("pc",2),("qwen",2)]
         assert all(x not in str(calls) for x in [private,code,*keys.values(),"不显示的思考"])
         metrics["panel_attempts"]=dict(qwen=4,ag=1,pc=1)
+    if args.desktop_client:
+        await panel(kit,"fast",model)
     await stop(cloud)
     if args.transition:
         stage=args.transition.resolve()
@@ -527,6 +542,10 @@ model="windows-double"
         await ask("哪种土适合兰花","合成回复pc","pc")
         await p.click("#automatic")
         await p.goto("about:blank")
+        assert [k for k,_ in calls[before:]]==["local","ag","local","local","pc"]
+        if args.desktop_client:
+            await panel(stage,"transition","test-0.5B")
+        rollback_index=len(calls)
         await stop(cloud)
         cfg.write_text(transition+ag.replace("enabled=true","enabled=false"))
         cloud=await start(stage_python,"-B",stage_boot,cfg,**gateway_env)
@@ -537,7 +556,7 @@ model="windows-double"
         await p.goto("about:blank")
         await stop(cloud)
         await primary.cleanup()
-        assert [k for k,_ in calls[before:]]==["local","ag","local","local","pc","local"]
+        assert [k for k,_ in calls[rollback_index:]]==["local"]
         assert all(x not in str(calls) for x in [private,code,*keys.values(),"不显示的思考"])
         metrics["transition_attempts"]=dict(local=4,ag=1,pc=1)
     cfg.write_text(base_config)
@@ -554,7 +573,7 @@ model="windows-double"
     await ask("潮汐是什么","网关未运行模型")
     assert owner()==initial and await p.evaluate("JSON.stringify(localStorage)")==copy
     assert not errors and len(calls)==sum(counts.values())+sum(
-        sum(metrics.get(k,{}).values()) for k in ("panel_attempts","transition_attempts"))
+        sum(metrics.get(k,{}).values()) for k in ("panel_attempts","transition_attempts","transition_panel_attempts"))
     await ctx.close()
     print(json.dumps(dict(view="mobile" if mobile else "desktop",model_assets=0,old_calls=0,
                           old_configs_rejected=2,rollback_verified=True,locked_db_draft_preserved=True,
