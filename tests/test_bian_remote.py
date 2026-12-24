@@ -406,3 +406,135 @@ class Remote(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("仅在此页的回答",str(result))
             self.assertFalse(self.g.software.online_pairs)
         self.assertEqual(len(self.calls),2)
+
+    async def test_relay_internal_tag_echo_fails_closed_across_stream_final_and_context(self):
+        self.cfg["cloud_calls_per_day"]=25
+        self.cfg["ag"]["stream"]=True
+        await self.restart()
+        ag,_=await self.issue("ag")
+        cases=(
+            (["<sys","tem-instruction>占位说明</system-instruction>\n正常中文正文。"],"stop"),
+            (["<system-instruction>仅占位说明</system-instruction>"],"stop"),
+            (["<system-instruction>未闭合占位说明"],"length"),
+            (["</system-instruction>正常中文正文。"],"stop"),
+            (["<SYSTEM-INSTRUCTION role=\"relay\">占位</SYSTEM-INSTRUCTION>正文"],"stop"),
+            (["<system-reminder>占位提醒</system-reminder>正文"],"stop"),
+            (["<thought>占位思考</thought>正文"],"stop"),
+            (["<|system|>占位控制标记"],"stop"),
+            (["一个未闭合反引号 `<system-instruction>占位</system-instruction>"],"stop"),
+            ([" \u200b\n"],"stop"),
+        )
+        chunks,finish=[], "stop"
+        async def upstream(cfg,path,*,on_event,json,**kwargs):
+            await on_event(dict(choices=[dict(delta=dict(role="assistant",reasoning_content="占位思考",reasoning="占位内部"))]))
+            for part in chunks:
+                await on_event(dict(choices=[dict(delta=dict(content=part))]))
+            await on_event(dict(choices=[dict(delta={},finish_reason=finish)]))
+        with patch.object(bian_providers,"request",upstream):
+            for chunks,finish in cases:
+                response=await self.raw(await self.question(ag,"start","如何让书桌更整齐"),Accept=bian_owner.DELTA_TYPE)
+                self.assertEqual(response.content_type,"application/json")
+                body=await response.json()
+                self.assertEqual(body["outcome"],"unknown")
+                self.assertIn("未返回可用正文",body["message"])
+                self.assertNotIn("占位",body["message"])
+                self.assertNotIn("system-instruction",body["message"].lower())
+                self.assertNotIn("online_ref",body)
+            # Mid-stream echo after a clean first delta: never emit the internal tag,
+            # fail closed on final result, and never advance subsequent context.
+            chunks,finish=["第一段中文正文。","<sys","tem-instruction>占位</system-instruction>"],"stop"
+            response=await self.raw(await self.question(ag,"start","如何让书桌更整齐"),Accept=bian_owner.DELTA_TYPE)
+            self.assertEqual(response.content_type,bian_owner.DELTA_TYPE)
+            frames=[json.loads(line) for line in (await response.text()).splitlines() if line.strip()]
+            deltas=[f["delta"] for f in frames if "delta" in f]
+            self.assertEqual(deltas,["第一段中文正文。"])
+            final=frames[-1]["result"]
+            self.assertEqual(final["outcome"],"unknown")
+            self.assertIn("未返回可用正文",final["message"])
+            self.assertNotIn("online_ref",final)
+            # Reasoning-only empty reply is honestly marked as unavailable body.
+            chunks,finish=[],"stop"
+            response=await self.raw(await self.question(ag,"start","如何让书桌更整齐"),Accept=bian_owner.DELTA_TYPE)
+            self.assertEqual(response.content_type,"application/json")
+            self.assertEqual((await response.json())["outcome"],"unknown")
+        self.assertFalse(self.g.software.online_pairs)
+        # Non-streaming transition_ag mode also fails closed on echoed internal tags.
+        self.transition()
+        self.cfg["ag"]["stream"]=False
+        await self.restart()
+        ag_tx,_=await self.issue("ag")
+        for sample in (
+            frame("<system-instruction>占位说明</system-instruction>\n正常中文正文。"),
+            frame("<system-instruction>仅占位说明</system-instruction>"),
+            frame("<system-instruction>截断占位","length"),
+            frame("","stop",reasoning_content="占位思考"),
+        ):
+            self.answer=sample
+            result=await self.act(await self.question(ag_tx,"once","如何让书桌更整齐"))
+            self.assertEqual(result["outcome"],"unknown")
+            self.assertIn("未返回可用正文",result["message"])
+            self.assertNotIn("占位",result["message"])
+        self.assertFalse(self.g.software.online_pairs)
+
+    async def test_benign_tags_code_examples_chinese_body_and_followup_stream_cleanly(self):
+        self.cfg["cloud_calls_per_day"]=20
+        self.cfg["ag"]["stream"]=True
+        await self.restart()
+        ag,_=await self.issue("ag")
+        sent_messages=[]
+        cases=(
+            ("HTML 标签怎么用",["在 HTML 中常用 ","<div> 和 <s","pan> 标签","组织页面结构。"],
+             "在 HTML 中常用 <div> 和 <span> 标签组织页面结构。"),
+            ("比较符号怎么写",["预算 <"," 100 元时可以","优先选基础款。"],
+             "预算 < 100 元时可以优先选基础款。"),
+            ("给我一个占位 XML 代码样例",
+             ["占位示例：\n``","`xml\n<system-instruction>占位示例</system-instruction>\n```\n","以上是结构示例。"],
+             "占位示例：\n```xml\n<system-instruction>占位示例</system-instruction>\n```\n以上是结构示例。"),
+            ("行内代码怎么讨论占位标签",
+             ["在文档里可用 `<sys","tem-instruction>` 或 `<think>` 表示占位标签。"],
+             "在文档里可用 `<system-instruction>` 或 `<think>` 表示占位标签。"),
+        )
+        chunks=[]
+        gate=None
+        async def upstream(cfg,path,*,on_event,json,**kwargs):
+            sent_messages.append(json["messages"])
+            await on_event(dict(choices=[dict(delta=dict(role="assistant",reasoning_content="不展示的推理"))]))
+            for idx,part in enumerate(chunks):
+                await on_event(dict(choices=[dict(delta=dict(content=part))]))
+                if gate is not None and idx==0:
+                    await gate.wait()
+            await on_event(dict(choices=[dict(delta={},finish_reason="stop")]))
+        with patch.object(bian_providers,"request",upstream):
+            # Benign '<' / HTML tag in the first chunk must still stream first delta before [DONE].
+            chunks=["在 HTML 中常用 <div> 标签。","后续可以补充样式。"]
+            gate=asyncio.Event()
+            stream_resp=await asyncio.wait_for(
+                self.raw(await self.question(ag,"start","HTML 的 div 标签怎么用"),Accept=bian_owner.DELTA_TYPE),2)
+            self.assertEqual(stream_resp.content_type,bian_owner.DELTA_TYPE)
+            first_line=json.loads(await asyncio.wait_for(stream_resp.content.readline(),2))
+            self.assertEqual(first_line["delta"],"在 HTML 中常用 <div> 标签。")
+            gate.set()
+            rest=[json.loads(line) for line in (await stream_resp.read()).decode().splitlines() if line.strip()]
+            self.assertEqual(rest[-1]["result"]["outcome"],"replied")
+            self.assertEqual(rest[-1]["result"]["message"],"在 HTML 中常用 <div> 标签。后续可以补充样式。")
+            gate=None
+            last_ref=None
+            for question,chunks,expected in cases:
+                response=await self.raw(await self.question(ag,"start",question),Accept=bian_owner.DELTA_TYPE)
+                self.assertEqual(response.content_type,bian_owner.DELTA_TYPE)
+                frames=[json.loads(line) for line in (await response.text()).splitlines() if line.strip()]
+                deltas=[f["delta"] for f in frames if "delta" in f]
+                self.assertTrue(deltas)
+                self.assertEqual("".join(deltas),expected)
+                final=frames[-1]["result"]
+                self.assertEqual((final["outcome"],final["via"],final["message"]),("replied","gemini",expected))
+                self.assertNotIn("不展示的推理",str(frames))
+                last_ref=final["online_ref"]
+            # Follow-up carries the clean reply in subsequent context.
+            chunks=["可以继续补充属性说明。"]
+            follow=await self.raw(await self.question(ag,"follow","接着说说",ref=last_ref),Accept=bian_owner.DELTA_TYPE)
+            self.assertEqual(follow.content_type,bian_owner.DELTA_TYPE)
+            frames=[json.loads(line) for line in (await follow.text()).splitlines() if line.strip()]
+            self.assertEqual(frames[-1]["result"]["outcome"],"replied")
+            self.assertEqual(len(sent_messages[-1]),4)
+            self.assertEqual(sent_messages[-1][2]["content"],cases[-1][2])

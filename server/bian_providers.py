@@ -61,6 +61,147 @@ def text_answer(answer, text_only):
     return answer
 
 
+INTERNAL_TAGS = (
+    "think", "thinking", "thought", "reasoning", "analysis",
+    "system-instruction", "system_instruction", "system-prompt", "system_prompt",
+    "system-reminder", "system_reminder", "system-message", "system_message", "system",
+    "developer-instruction", "developer_instruction",
+    "internal-instruction", "internal_instruction",
+    "internal-thought", "internal_thought", "internal",
+)
+
+
+def scan_internal_markup(text, *, final=False):
+    """Return (disallowed, pending) for relay/model internal tags outside Markdown code.
+
+    Fenced code blocks and closed inline code spans are preserved as code examples.
+    During streaming (final=False), a trailing internal-tag prefix or unclosed inline
+    code span containing '<' sets pending=True so no internal tag fragment is emitted.
+    """
+    n = len(text)
+    i = 0
+    fence_char = ""
+    fence_len = 0
+    pending = False
+    line_start = True
+
+    while i < n:
+        ch = text[i]
+        if fence_char:
+            if line_start:
+                j = i
+                while j < n and j - i < 3 and text[j] == " ":
+                    j += 1
+                k = j
+                while k < n and text[k] == fence_char:
+                    k += 1
+                if k - j >= fence_len:
+                    m = k
+                    while m < n and text[m] in " \t":
+                        m += 1
+                    if m == n or text[m] in "\r\n":
+                        fence_char = ""
+                        fence_len = 0
+                        i = m + 1 if m < n else m
+                        if i < n and text[m] == "\r" and text[i] == "\n":
+                            i += 1
+                        line_start = True
+                        continue
+            line_start = ch == "\n"
+            i += 1
+            continue
+
+        if line_start:
+            j = i
+            while j < n and j - i < 3 and text[j] == " ":
+                j += 1
+            if j < n and text[j] in ("`", "~"):
+                fc = text[j]
+                k = j
+                while k < n and text[k] == fc:
+                    k += 1
+                run = k - j
+                if run >= 3:
+                    nl = text.find("\n", k)
+                    info = text[k:n if nl == -1 else nl]
+                    if fc == "~" or "`" not in info:
+                        fence_char = fc
+                        fence_len = run
+                        if nl == -1:
+                            return False, False
+                        i = nl + 1
+                        line_start = True
+                        continue
+                elif not final and k == n:
+                    return False, True
+
+        if ch == "`":
+            k = i
+            while k < n and text[k] == "`":
+                k += 1
+            ticks = k - i
+            pos = k
+            closed = False
+            while pos < n:
+                if text[pos] == "\n" and pos + 1 < n and text[pos + 1] == "\n":
+                    break
+                if text[pos] == "`":
+                    end = pos
+                    while end < n and text[end] == "`":
+                        end += 1
+                    if end - pos == ticks:
+                        i = end
+                        line_start = False
+                        closed = True
+                        break
+                    pos = end
+                    continue
+                pos += 1
+            if closed:
+                continue
+            if not final and pos == n and ("<" in text[k:] or k == n):
+                return False, True
+            i = k
+            line_start = False
+            continue
+
+        if ch == "<":
+            if i + 1 == n:
+                if not final:
+                    pending = True
+                i += 1
+                line_start = False
+                continue
+            nxt = text[i + 1]
+            if nxt == "|":
+                return True, False
+            j = i + 2 if nxt == "/" else i + 1
+            if j == n:
+                if not final:
+                    pending = True
+                i = n
+                line_start = False
+                continue
+            k = j
+            while k < n and (text[k].isalnum() or text[k] in "-_"):
+                k += 1
+            name = text[j:k].lower()
+            if k == n:
+                if name and any(tag.startswith(name) for tag in INTERNAL_TAGS):
+                    if final and name in INTERNAL_TAGS:
+                        return True, False
+                    if not final:
+                        pending = True
+            else:
+                if name in INTERNAL_TAGS and text[k] in "> \t\r\n/":
+                    return True, False
+
+        line_start = ch == "\n"
+        i += 1
+
+    return False, pending
+
+
 def companion_answer(choice, *, limit=300):
     """This is a plain text channel. No thinking trace, tool call or silent cut."""
     msg = choice["message"]
@@ -70,7 +211,7 @@ def companion_answer(choice, *, limit=300):
     if (msg.get("role")!="assistant" or choice.get("finish_reason")!="stop"
             or msg.get("reasoning_content") or not isinstance(answer,str)
             or not 0<len(answer.strip())<=limit
-            or re.search(r"</?think>|<\|(?:im_start|im_end|endoftext)\|>",answer)):
+            or scan_internal_markup(answer, final=True)[0]):
         raise IncompleteAnswer()
     return text_answer(answer.strip(),True)
 
@@ -552,11 +693,14 @@ class Providers:
                         payload["stream_options"] = dict(include_usage=True)
 
                     async def preview(value,sent):
-                        # Never forward raw SSE. Hold possible split markup or
+                        # Never forward raw SSE. Hold possible split internal markup or
                         # secret prefixes, including a key split over chunks.
                         if not authorized() or bearer in value:
                             raise Unavailable()
-                        if "<" in value or bearer[0] in value and any(
+                        disallowed, pending = scan_internal_markup(value)
+                        if disallowed:
+                            raise Unavailable()
+                        if pending or bearer[0] in value and any(
                                 value.endswith(bearer[:i]) for i in range(1,min(len(value)+1,len(bearer)))):
                             return False
                         text_answer(value,True)
@@ -575,14 +719,14 @@ class Providers:
                         raise IncompleteAnswer()
                     choice = data["choices"][0]
             # A separate reasoning field is intentionally discarded. Unknown
-            # stop causes, inline thinking and action claims fail closed.
+            # stop causes, inline thinking, relay wrapper tags and action claims fail closed.
             message = dict(choice["message"])
             message.pop("reasoning_content", None)
             partial = choice["finish_reason"] == "length"
             answer = companion_answer(dict(message=message,finish_reason="stop" if partial else choice["finish_reason"]),
                                       limit=8192)
             if (bearer in answer or not visible_text(answer) or not authorized()
-                    or re.search(r"</?(?:think(?:ing)?|reasoning|analysis)\b",answer,re.I)):
+                    or scan_internal_markup(answer, final=True)[0]):
                 raise Unavailable()
             if partial:
                 raise PartialAnswer(answer)
