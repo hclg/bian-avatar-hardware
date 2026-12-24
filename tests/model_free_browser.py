@@ -45,6 +45,7 @@ async def run(args,root,stack,mobile):
     model=("Qwen/Qwen3-8B" if mobile else "THUDM/GLM-4-9B-0414") if args.stream else "Qwen/Qwen2.5-7B-Instruct"
     pending,finish=asyncio.Event(),asyncio.Event()
     cancelled,ignore=asyncio.Event(),asyncio.Event()
+    panel_resume=asyncio.Event()
     metrics={}
     held,release=asyncio.Event(),asyncio.Event()
     errors=[]
@@ -105,9 +106,13 @@ async def run(args,root,stack,mobile):
                     await r.write(b": heartbeat\n\ndata: \n\ndata: {\"choices\":[]}\n\n")
                     await delta(dict(role="assistant",content=""))
                     await delta(dict(reasoning_content="不显示的思考"))
-                    if "海风" in question:
+                    if "海风" in question or "公园里" in question:
                         await asyncio.sleep(.18)
                     await delta(dict(content="合成回复"+name))
+                    if "公园里" in question:
+                        await panel_resume.wait()
+                    if "面板中止" in question:
+                        await asyncio.sleep(.25)
                     if "海风" in question:
                         pending.set()
                         await finish.wait()
@@ -270,7 +275,8 @@ async def run(args,root,stack,mobile):
         text+=f'model="{model}"\n' if name=="qwen" else 'model="gemini-test"\n'
         if args.stream:
             text+='stream=true\n'
-    cfg.write_text('qwen_calls_per_day=12\nqwen_budget_database="q.db"\ncloud_calls_per_day=3\nbudget_database="ag.db"\n'+text)
+    qa,ga=(16,4) if args.desktop_client else (12,3)
+    cfg.write_text(f'qwen_calls_per_day={qa}\nqwen_budget_database="q.db"\ncloud_calls_per_day={ga}\nbudget_database="ag.db"\n'+text)
     check()
     cloud=await start(python,"-B",boot,cfg,**gateway_env)
     await until(ready)
@@ -443,6 +449,32 @@ model="windows-double"
     await p.click("#accessDrop")
     await expect(loc("#accessHint")).to_contain_text("已撤销")
     await p.goto("about:blank")
+    if args.desktop_client:
+        # Same loopback origin and owner, freshly approved independent panel.
+        # Only test control signals and numeric timings leave the subprocess.
+        prefix=len(calls)
+        (root/"cert.pem").write_bytes((root/"test.pem").read_bytes())
+        proc=await asyncio.create_subprocess_exec("dotnet",args.desktop_client.resolve(),str(host),"fast",model,"isolated",
+            cwd=root,env=dict(env,DOTNET_CLI_TELEMETRY_OPTOUT="1",DOTNET_NOLOGO="1"),
+            stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL)
+        stack.push_async_callback(stop,proc)
+        async def signal():
+            return (await asyncio.wait_for(proc.stdout.readline(),8)).decode().strip()
+        proc.stdin.write((code+"\n").encode())
+        for provider in ("qwen","ag"):
+            assert await signal()=="approve "+provider
+            execute(python,"-B",kit/"server/bian_remote.py","approve",cfg,"--provider",provider,
+                    "--request-file",root/"panel.request","--verified-individual")
+            proc.stdin.write(b"approved\n")
+        timing=await signal()
+        assert timing.startswith("preview ") and len(calls)==prefix+1
+        metrics["panel_callback_ms"]=int(timing.split()[-1])
+        panel_resume.set()
+        assert await signal()=="verified" and await asyncio.wait_for(proc.wait(),4)==0
+        assert [(route,len(msg)) for route,msg in calls[prefix:]]==[
+            ("qwen",2),("qwen",4),("ag",2),("qwen",2),("pc",2),("qwen",2)]
+        assert all(x not in str(calls) for x in [private,code,*keys.values(),"不显示的思考"])
+        metrics["panel_attempts"]=dict(qwen=4,ag=1,pc=1)
     await stop(cloud)
     cfg.write_text(base_config)
     check()
@@ -457,7 +489,7 @@ model="windows-double"
     await ask("查看便签",private)
     await ask("潮汐是什么","网关未运行模型")
     assert owner()==initial and await p.evaluate("JSON.stringify(localStorage)")==copy
-    assert not errors and len(calls)==sum(counts.values())
+    assert not errors and len(calls)==sum(counts.values())+sum(metrics.get("panel_attempts",{}).values())
     await ctx.close()
     print(json.dumps(dict(view="mobile" if mobile else "desktop",model_assets=0,old_calls=0,
                           old_configs_rejected=2,rollback_verified=True,locked_db_draft_preserved=True,
@@ -472,7 +504,10 @@ async def main():
     parser.add_argument("--gateway",type=Path,required=True)
     parser.add_argument("--caddy",type=Path,required=True)
     parser.add_argument("--stream",action="store_true",help="new IDs, visible streaming, smart choice and interruption")
+    parser.add_argument("--desktop-client",type=Path,help="isolated build of tests/desktop_safety/Brake.csproj")
     args=parser.parse_args()
+    if args.desktop_client and not args.stream:
+        parser.error("--desktop-client requires --stream")
     for mobile in (False,True):
         with tempfile.TemporaryDirectory() as tmp:
             async with AsyncExitStack() as stack:

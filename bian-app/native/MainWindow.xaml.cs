@@ -70,7 +70,7 @@ public partial class MainWindow : Window
             modes.Add(b);Modes.Children.Add(b);
         }
         Quick.Children.Add(Btn("设备状态",()=>Go(3),true));
-        Quick.Children.Add(Btn("云端问答与播报",()=>Go(6),true));
+        Quick.Children.Add(Btn("云端 · 快答与深思考",()=>Go(6),true));
         Quick.Children.Add(Btn("切换会议",()=>ChangeMode(mode=="meeting"?"talk":"meeting"),true));
         tip.Tick+=(_,_)=>{Notice.Visibility=Visibility.Collapsed;tip.Stop();};
         Answer.Text=alias+"，今天想聊点什么？";
@@ -290,6 +290,7 @@ public partial class MainWindow : Window
         }
         if(n==1){
             Line("本窗口保留最近 24 轮。本机输入只使用本机规则或本机主模型。");
+            Command("云端 · 另开输入选择快答与深思考",()=>Go(6));
             if(turns.Count==0)Heading("暂无对话记录");
             foreach(var t in turns.AsEnumerable().Reverse()){Heading(t.user);Line(t.reply,15);}
         }

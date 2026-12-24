@@ -12,7 +12,7 @@ if (args.Length==4 && args[1]=="brain") {
             _=>{},CancellationToken.None,localOnly:true));
     return;
 }
-if(args.Length==4 && args[1] is "preference" or "topic"){
+if(args.Length==4 && args[1] is "preference" or "topic" or "fast"){
     var source=$"https://localhost:{port}";
     using var certificate=System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
         System.IO.File.ReadAllText("cert.pem"));
@@ -22,6 +22,54 @@ if(args.Length==4 && args[1] is "preference" or "topic"){
             cert!=null&&certificate.RawData.AsSpan().SequenceEqual(cert.RawData)
     });
     if(client.Automatic)throw new Exception();
+    if(args[1]=="fast"){
+        var current=await client.State();
+        if(current["fast_model"]?.ToString()!=args[2]||current["model"]!.GetValue<bool>())throw new Exception();
+        foreach(var provider in new[]{"qwen","ag"}){
+            try{await client.Send(current,"chat","问候",provider:provider);throw new Exception();}
+            catch(InvalidOperationException){}
+            var access=await client.Access(current,provider);
+            if(access.Count!=2||client.Allowed(provider)||access["until"]!.GetValue<long>()!=0)throw new Exception();
+            System.IO.File.WriteAllText("panel.request",access["request"]!.ToString());
+            Console.WriteLine("approve "+provider);
+            if(Console.ReadLine()!="approved")throw new Exception();
+            await client.Access(current,provider);
+            if(!client.Allowed(provider))throw new Exception();
+        }
+        bool preview=false;
+        var watch=System.Diagnostics.Stopwatch.StartNew();
+        var first=await client.Send(current,"chat","公园里散步有什么乐趣",provider:OwnerClient.Suggested("公园里散步有什么乐趣"),
+            continuous:true,progress:part=>{
+                if(preview||part!="合成回复qwen")throw new Exception();
+                preview=true;
+                Console.WriteLine("preview "+watch.ElapsedMilliseconds);
+            });
+        if(!preview||first["via"]!.ToString()!="qwen"||first["online_ref"]==null)throw new Exception();
+        var follow=await client.Send(current,"chat","接着呢",provider:"qwen",continuous:true);
+        if(follow["online_ref"]==null)throw new Exception();
+        await client.EndRemote();
+        string deep="比较城市和乡村生活的利弊";
+        if((await client.Send(current,"chat",deep,provider:OwnerClient.Suggested(deep)))["via"]!.ToString()!="gemini")
+            throw new Exception();
+        if((await client.Send(current,"chat",deep,provider:"qwen"))["via"]!.ToString()!="qwen")throw new Exception();
+        await client.Prefer(current);
+        var pc=await client.Send(await client.State(),"chat","怎样给阳台花草浇水");
+        if(pc["via"]!.ToString()!="windows_model")throw new Exception();
+        await client.Cancel();
+        using var stop=new CancellationTokenSource();
+        try{
+            await client.Send(current,"chat","面板中止",provider:"qwen",continuous:true,
+                progress:_=>stop.Cancel(),cancel:stop.Token);
+            throw new Exception();
+        }catch(OperationCanceledException) when(stop.IsCancellationRequested){}
+        await client.Cancel();
+        if(!await client.Release("qwen")||client.Allowed("qwen")||!client.Allowed("ag"))throw new Exception();
+        try{await client.Send(current,"chat","不应继续",provider:"qwen");throw new Exception();}
+        catch(InvalidOperationException){}
+        if(!await client.Release("ag"))throw new Exception();
+        Console.WriteLine("verified");
+        return;
+    }
     if(args[1]=="topic"){
         var current=await client.State();
         if(args[2]=="send"){

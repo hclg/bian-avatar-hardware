@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -25,6 +26,23 @@ internal sealed class OwnerPanel : StackPanel
     JsonObject? snapshot;
     int poll, serial, stopSerial;
     bool pending;
+    CancellationTokenSource? waiting;
+    string? lastProvider;
+    readonly StackPanel remote=new();
+    readonly ComboBox source=new(){ItemsSource=new[]{"硅基流动 · 日常快答","AG Gemini · 深思考"},SelectedIndex=0};
+    readonly TextBox ticket=new(){IsReadOnly=true,TextWrapping=TextWrapping.Wrap};
+    readonly Button check=new(){Content="生成申请串 / 检查许可"}, release=new(){Content="撤销本页许可"};
+    readonly Button interrupt=new(){Content="停止等待",Visibility=Visibility.Collapsed};
+    readonly TextBlock permission=Line(), routeHint=Line();
+    readonly ComboBox mode=new(){ItemsSource=new[]{"只用规则或勾选电脑","按需选择 · 仅本题",
+        "日常快答 · 仅本题","日常快答 · 连续对话","Gemini 深思考 · 仅本题","Gemini 深思考 · 连续对话"},SelectedIndex=0};
+    string Selected=>source.SelectedIndex==1?"ag":"qwen";
+    string? Destination=>mode.SelectedIndex switch{
+        1=>OwnerClient.Suggested(draft.Text),2 or 3=>"qwen",4 or 5=>"ag",_=>null};
+    static string ProviderName(JsonObject? state,string provider)=>provider=="qwen"?
+        "硅基流动"+(state?["remote"]?["qwen"]==null?"":" · "+(state?["fast_model"]?.ToString()??"Qwen/Qwen2.5-7B-Instruct")):"AG Gemini 深思考";
+    bool CanSend()=>Destination==null||client!=null&&client.Allowed(Destination)&&
+        (mode.SelectedIndex!=1||client.Allowed("ag")&&client.Allowed("qwen"));
     static TextBlock Line(string label="")=>new(){Text=label,Margin=new Thickness(0,7,0,7),TextWrapping=TextWrapping.Wrap};
     public static string Usage(JsonNode? u)=>u==null?"暂无用量统计":
         $"{u["turns"]} 轮 · {u["calls"]} 次调用 · 已知费用 {u["known"]}（含 {u["estimated"]} 次估算），未定价 {u["unpriced"]} 次";
@@ -55,7 +73,7 @@ internal sealed class OwnerPanel : StackPanel
         refresh.Click+=async (_,_)=>{if(client==null)status.Text="请先连接主人服务";else await Refresh();};
         Children.Add(refresh);
         Children.Add(Line("本次问题或播报内容 · 最多 180 字。配对与解绑请在「设备」中操作。"));
-        Children.Add(direction);Children.Add(automatic);Children.Add(draft);Children.Add(once);
+        Children.Add(direction);Children.Add(automatic);BuildRemote();Children.Add(draft);Children.Add(once);
         draft.KeyDown+=async (_,e)=>{
             if(e.Key!=System.Windows.Input.Key.Enter)return;
             e.Handled=true;
@@ -72,11 +90,98 @@ internal sealed class OwnerPanel : StackPanel
             buttons.Add(op,button);row.Children.Add(button);
         }
         brake.Foreground=Brushes.Firebrick;
-        Children.Add(brake);Children.Add(result);Children.Add(chat);BuildTopics();
+        Children.Add(interrupt);Children.Add(brake);Children.Add(result);Children.Add(chat);BuildTopics();
         Children.Add(Line("停播不制动。回执不能证明实际静止，紧急时请现场停机。"));
         Children.Add(cost);
         Children.Add(Line("仅当前授权在网关本进程完成的普通请求，按配置单价估算，不含电脑和未知费用。"));
         Render(null);
+    }
+
+    void BuildRemote()
+    {
+        var tools=new StackPanel();
+        tools.Children.Add(Line("限本人专用面板。经私密渠道只向管理员提供申请串，批准后再检查。请勿发送软件码。退出会丢失许可。"));
+        tools.Children.Add(source);tools.Children.Add(check);tools.Children.Add(ticket);
+        tools.Children.Add(permission);tools.Children.Add(release);
+        remote.Children.Add(new Expander{Header="本面板远端许可",Content=tools});
+        remote.Children.Add(mode);remote.Children.Add(routeHint);Children.Add(remote);
+        source.SelectionChanged+=(_,_)=>{ticket.Clear();permission.Text="";Render(snapshot);};
+        check.Click+=async(_,_)=>await Permission(false);
+        release.Click+=async(_,_)=>await Permission(true);
+        interrupt.Click+=(_,_)=>StopWaiting();
+        draft.TextChanged+=(_,_)=>Hint();
+        mode.SelectionChanged+=(_,_)=>{
+            if(mode.SelectedIndex>0)once.IsChecked=false;
+            if(client!=null)_=End(client);
+            Hint();
+        };
+        once.Checked+=(_,_)=>mode.SelectedIndex=0;
+    }
+
+    static async Task End(OwnerClient active)
+    {
+        try{await active.EndRemote();}catch{/* Discarded locally. No retry. */}
+    }
+
+    void Hint()
+    {
+        routeHint.Text=Destination is string p?
+            ProviderName(snapshot,p)+(CanSend()?(mode.SelectedIndex is 3 or 5?" · 开启后仅同一提供方最近两轮":" · 仅本题，可改选")+
+                "。可能计费，勿输入隐私。":" · 尚未获准，按需模式须两项均获准。"):
+            "未选择外部推理。快答与深思考须分别申请。";
+        if(buttons.TryGetValue("chat",out var button))
+            button.IsEnabled=CanSend()&&!pending&&!changing&&snapshot?["actions"]?["chat"]?.ToString()==""&&
+                (client?.Automatic!=true||snapshot?["route"]!=null);
+    }
+
+    void StopWaiting()
+    {
+        if(waiting==null)return;
+        waiting.Cancel();
+        mode.SelectedIndex=0;
+        chat.Text="已停止等待，未补发。上游可能已收到并计费。";
+        if(client!=null)_=CancelSession(client);
+    }
+
+    static async Task CancelSession(OwnerClient active)
+    {
+        try{await active.Cancel();}catch{/* Locally invalid even if cancellation cannot be delivered. */}
+    }
+
+    void ClearRemote(string p)
+    {
+        if(lastProvider==p){
+            if(waiting!=null)StopWaiting();
+            chat.Text="该提供方许可已失效或撤销。";lastProvider=null;
+        }
+        if(mode.SelectedIndex==1||Destination==p)mode.SelectedIndex=0;
+        if(Selected==p){ticket.Clear();permission.Text="请重新申请。";}
+    }
+
+    async Task Permission(bool revoke)
+    {
+        var active=client;
+        var state=snapshot;
+        if(active==null||state==null||changing)return;
+        string p=Selected;
+        changing=true;poll++;Render(state);
+        try{
+            string message;
+            if(revoke){
+                ClearRemote(p);
+                message=await active.Release(p)?"已撤销，软件码不变。":"服务端撤销未确认，请联系管理员。";
+                if(p=="qwen"&&active.Automatic)await CancelSession(active);
+            }else{
+                var reply=await active.Access(state,p);
+                if(active!=client)return;
+                ticket.Text=active.Allowed(p)?"":reply["request"]!.ToString();
+                message=active.Allowed(p)?"已获准至 "+DateTimeOffset.FromUnixTimeSeconds(reply["until"]!.GetValue<long>()).LocalDateTime+
+                    "，请主动选择回答端。":"申请串 10 分钟内有效，批准后再检查。";
+            }
+            if(active==client)permission.Text=message;
+        }catch(UnauthorizedAccessException){if(active==client)Logout("软件码已失效");}
+        catch{if(active==client)permission.Text="许可变更未确认，请联系管理员。";}
+        finally{if(active==client){changing=false;Render(snapshot);await Refresh();}}
     }
 
     readonly ComboBox choices=new(){MinHeight=32};
@@ -138,6 +243,7 @@ internal sealed class OwnerPanel : StackPanel
                 await active.Withdraw();
                 if(active==client){ClearTopics();guidance.Text="已撤销未接收的接续码。";}
             }else if(op=="take"&&received!=null){
+                mode.SelectedIndex=0;
                 var pair=received;
                 await active.Accept(state);
                 if(active!=client)return;
@@ -175,11 +281,14 @@ internal sealed class OwnerPanel : StackPanel
         if(active==null||changing)return;
         if(!active.Automatic){
             if(pending||state?["offer"]==null)return;
-            var disclosure=$"请在电脑设置核对标识 {state["auto_id"]}。新问题先到网关，优先用这台电脑。电脑离线时网关本地模型接续，复核后自动切回。\n仅共享开启后最近两轮普通问答，不传本机历史、任务或私人记忆。请勿输入隐私。可随时关闭，闲置 15 分钟失效。";
+            if(state["remote"]!=null&&!active.Allowed("qwen"))return;
+            var fallback=state["remote"]!=null?"电脑或其模型离线时把新问题发送给"+ProviderName(state,"qwen")+"，可能计费。两端各自保留最近两轮，不互传。":
+                "电脑离线时网关本地模型接续，仅共享开启后最近两轮普通问答。";
+            var disclosure=$"请在电脑设置核对标识 {state["auto_id"]}。新问题先到网关，优先用这台电脑。{fallback}同机复核后自动切回。\n不传本机历史、任务或私人记忆。请勿输入隐私。可随时关闭，闲置 15 分钟失效。";
             if(MessageBox.Show(disclosure,"本次会话允许自动切换？",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes
                 ||active!=client||snapshot?["offer"]?.ToString()!=state["offer"]?.ToString())return;
         }
-        ClearTopics();changing=true;poll++;once.IsChecked=false;Render(snapshot);
+        ClearTopics();changing=true;poll++;once.IsChecked=false;mode.SelectedIndex=0;Render(snapshot);
         try{
             if(active.Automatic)await active.Cancel();else await active.Prefer(state!);
             if(active==client)chat.Text=active.Automatic?"自动模式从新对话开始":"已关闭自动模式，回到逐题选择";
@@ -192,12 +301,14 @@ internal sealed class OwnerPanel : StackPanel
 
     static async Task CloseSession(OwnerClient active)
     {
-        try{await active.Cancel();}catch{/* No retry. Session expires at the gateway. */}
+        try{await Task.WhenAll(active.Cancel(),active.Release("qwen"),active.Release("ag"));}catch{/* No retry. */}
         finally{active.Dispose();}
     }
 
     public void Logout(string reason)
     {
+        waiting?.Cancel();waiting=null;lastProvider=null;interrupt.Visibility=Visibility.Collapsed;
+        ticket.Clear();permission.Text="";mode.SelectedIndex=0;
         if(client!=null)_=CloseSession(client);
         changing=false;client=null;poll++;serial++;stopSerial++;pending=false;
         ClearTopics();code.Clear();code.Visibility=Visibility.Visible;login.Content="连接主人服务";
@@ -210,10 +321,21 @@ internal sealed class OwnerPanel : StackPanel
         bool auto=client?.Automatic==true;
         topics.IsEnabled=!auto&&!changing&&!pending&&next?["continuation"]?.GetValue<bool>()==true;
         if(next==null||auto||next["continuation"]?.GetValue<bool>()!=true)ClearTopics();
-        once.IsEnabled=!auto&&!changing&&next?["windows"]!=null;
+        once.IsEnabled=!auto&&!pending&&!changing&&next?["windows"]!=null;
+        var external=next?["remote"]!=null;
+        remote.Visibility=external?Visibility.Visible:Visibility.Collapsed;
+        mode.IsEnabled=!changing&&!pending&&!auto;
+        source.IsEnabled=!changing;
+        check.IsEnabled=!changing&&!pending&&next?["remote"]?[Selected]?.GetValue<bool>()==true;
+        release.IsEnabled=!changing&&client?.Allowed(Selected)==true;
         automatic.Content=auto?"关闭自动":"本次会话自动切换";
-        automatic.IsEnabled=!changing&&(auto||(!pending&&next?["offer"]!=null));
-        direction.Text=auto?next?["auto_mode"]?.ToString() switch{
+        automatic.IsEnabled=!changing&&(auto||(!pending&&next?["offer"]!=null&&(!external||client?.Allowed("qwen")==true)));
+        direction.Text=external?(auto?next?["auto_mode"]?.ToString() switch{
+            "pc"=>"电脑优先 · 已核对","offline" or "model_offline"=>"电脑或其模型离线 · 新问题使用"+ProviderName(next,"qwen"),
+            "expired"=>"已失效，请关闭自动",_=>"正在复核，暂不派发问题"}:
+            "网关不运行模型。"+string.Join("。",new[]{"qwen","ag"}.Select(p=>ProviderName(next,p)+
+                (next?["remote"]?[p]?.GetValue<bool>()!=true?" 未启用":client?.Allowed(p)==true?" 已获准":" 需申请")))):
+            auto?next?["auto_mode"]?.ToString() switch{
             "pc"=>"自动 · 电脑优先，最近两轮共享","offline"=>"自动 · 电脑离线，网关接续",
             "model_offline"=>"自动 · 电脑模型未连接，网关接续",
             "expired"=>"自动授权已失效，请关闭后重新选择",_=>"正在复核，暂不派发问题"}:
@@ -230,15 +352,16 @@ internal sealed class OwnerPanel : StackPanel
                 && (op!="chat"||(!changing&&(!auto||next?["route"]!=null)));
             if(why!="")limits.Add(why);
         }
+        Hint();
         if(next==null){status.Text=client==null?"还未连接":"网关失联，不会补发。";return;}
         var pc=next["computer"]?.ToString() switch{
             "paired"=>"已配对","unpaired"=>"未配对","offline"=>"离线","disabled"=>"未启用",
             "ready"=>"本机模型可选","restricted"=>"未授权","no_device"=>"桥在线","incompatible"=>"需升级",_=>"未核实"};
-        var model=next["model"]?.GetValue<bool>()==true?"网关模型已配置，以实际回答为准":"网关模型未配置，仅基础问答";
+        var model=external?"按本面板选择回答端":next["model"]?.GetValue<bool>()==true?"网关模型已配置，以实际回答为准":"网关模型未配置，仅基础问答";
         var robot=next["device"]?.GetValue<bool>()==true?"在线":"离线";
         var software=next["software"]?.GetValue<bool>()==true;
         if(software)robot="未授权";
-        status.Text=(software?"软件会话 · 网关本地模型最多保留两轮，15 分钟闲置失效。":"")+$"{model} · 电脑{pc} · 机器人{robot}。"+string.Join("。",limits)
+        status.Text=(software&&!external?"软件会话 · 网关本地模型最多保留两轮，15 分钟闲置失效。":"")+$"{model} · 电脑{pc} · 机器人{robot}。"+string.Join("。",limits)
             +(once.IsEnabled?"":software?" 转交需电脑开启软件问答授权。":" 电脑转交需当前配对与模型授权。")
             +(next["playing"]?.GetValue<bool>()==true?" 正在播报。":"");
     }
@@ -250,6 +373,16 @@ internal sealed class OwnerPanel : StackPanel
         var stamp=++poll;
         try{
             var next=await active.State();
+            foreach(string p in new[]{"qwen","ag"}){
+                if(stamp!=poll)return;
+                if(!active.Allowed(p))continue;
+                if(next["remote"]?[p]?.GetValue<bool>()!=true){
+                    ClearRemote(p);await active.Release(p);
+                }else{
+                    await active.Access(next,p);
+                    if(active==client&&!active.Allowed(p))ClearRemote(p);
+                }
+            }
             if(stamp==poll)Render(next);
         }catch(UnauthorizedAccessException){if(active==client)Logout("主人码已失效或被撤销");}
         catch(NotSupportedException){if(active==client)Logout("请成套升级网关");}
@@ -267,29 +400,48 @@ internal sealed class OwnerPanel : StackPanel
         }
         var session=active.Session;
         var useComputer=op=="chat" && once.IsChecked==true;
+        var provider=op=="chat"&&!active.Automatic&&!useComputer?Destination:null;
+        if(op=="chat"&&!CanSend())return;
+        var destination=provider??(active.Automatic&&state["remote"]!=null?"qwen":null);
+        var continuous=mode.SelectedIndex is 3 or 5;
         var text=draft.Text;
-        if(op=="chat"&&active.Automatic&&OwnerClient.Sensitive(text)){
+        if(op=="chat"&&(active.Automatic||provider!=null)&&OwnerClient.Sensitive(text)){
             chat.Text="疑似私密内容，未发送。请在本机处理。";return;
         }
-        if(op=="chat"){once.IsChecked=false;draft.Clear();}
+        using var cancel=new CancellationTokenSource();
+        if(op=="chat"){
+            once.IsChecked=false;draft.Clear();lastProvider=destination;
+            waiting=cancel;interrupt.Visibility=Visibility.Visible;
+            if(!continuous)mode.SelectedIndex=0;
+        }
         var target=op=="stop"?brake:op=="chat"?chat:result;
         var stamp=op=="stop"?++stopSerial:op=="chat"?0:++serial;
-        bool Current()=>active==client && (op!="chat"||session==active.Session) && stamp==(op=="stop"?stopSerial:op=="chat"?0:serial);
+        bool Current()=>active==client && !cancel.IsCancellationRequested && (op!="chat"||session==active.Session) && stamp==(op=="stop"?stopSerial:op=="chat"?0:serial);
         if(!urgent)pending=true;
         Render(state);
         target.Text=op=="stop"?"正在请求制动，请现场确认。":op=="chat"?"正在等待网关回复，无需重复发送。":"正在核验…";
         try{
-            var answer=await active.Send(state,op,text,useComputer);
+            var answer=await active.Send(state,op,text,useComputer,provider,continuous,s=>{
+                if(Current()&&destination!=null){
+                    chat.Text=ProviderName(state,destination)+" · 生成中，尚未确认\n"+s;
+                    chat.BringIntoView();
+                }
+            },cancel.Token);
             if(!Current())return;
-            var route=op=="chat"&&answer["outcome"]?.ToString()!="replied"?"未确认，未补发":
+            if(continuous&&answer["online_ref"]==null)mode.SelectedIndex=0;
+            var via=answer["via"]?.ToString();
+            var route=via is "qwen_partial" or "gemini_partial"?ProviderName(state,destination!)+" · 未完，不计入历史":
+                op=="chat"&&answer["outcome"]?.ToString()!="replied"?"未确认，未补发":
                 answer["source"]?.ToString()=="fact"?"会话事实 · 仅当前会话":answer["via"]?.ToString() switch{
+                "qwen"=>ProviderName(state,"qwen"),"gemini"=>ProviderName(state,"ag"),
                 "windows_model"=>"电脑模型 · 仅文字","gateway_model"=>"网关模型 · 仅文字",_=>"网关"};
             target.Text=state["view"]?.ToString()!=snapshot?["view"]?.ToString()?
                 "会话变化，结果未知。请现场核实。":route+" · "+(answer["message"]?.ToString()??"未获有效回执");
         }catch(UnauthorizedAccessException){if(active==client)Logout("授权失效，未确认执行结果");}
-        catch{if(Current())target.Text="结果未知，未补发。请现场核实。";}
+        catch{if(Current()){if(provider!=null)mode.SelectedIndex=0;target.Text="结果未知，未补发。请核对连接和许可。";}}
         finally{
             if(active==client){
+                if(op=="chat"){waiting=null;interrupt.Visibility=Visibility.Collapsed;}
                 if(!urgent)pending=false;
                 if(op=="chat"&&active.Automatic)snapshot?.Remove("route");
                 Render(snapshot);await Refresh();
