@@ -96,6 +96,8 @@ SOFTWARE = "software-owner-v1"
 def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False, personal=False, online=False):
     """Local CLI only. The device key never becomes a browser credential."""
     path, origin = settings(cfg) or (None,None)
+    if output and cfg.get("gateway_inference")=="transition_ag":
+        raise ValueError("transition keeps the existing software grant")
     if personal and (not software or not output):
         raise ValueError('personal continuation requires a new, individual software grant')
     if online and (not software or not output or "gateway_inference" in cfg or cfg.get("software_only") is not True
@@ -233,7 +235,7 @@ class Console:
         self.usage = Usage()
 
     def permitted(self, digest, *, authenticating=False):
-        standalone=self.software and self.g.cfg.get("gateway_inference")=="off"
+        standalone=self.software and "gateway_inference" in self.g.cfg
         try:
             fingerprint = identity.digest(self.origin) if self.software else registration(self.g.cfg,self.ident)
             if not fingerprint or self.path.is_symlink():
@@ -590,8 +592,10 @@ class Console:
 
         state["offer"] = self.offer(caps,view)
         state["text_timeout"] = self.g.providers.text_timeout
-        if self.g.providers.model_free:
+        if self.g.providers.page_remote:
             state["remote"] = {k:k not in self.g.providers.unavailable for k in self.g.providers.remote}
+            if self.g.providers.transition:
+                state["transition_local"]=config["llm"].get("display_name","已有回环模型")
             if "qwen" in state["remote"]:
                 state["fast_model"]=self.g.providers.remote["qwen"]["model"]
         if self.online(digest):
@@ -705,6 +709,8 @@ class Console:
                             raise ValueError()
                         fields.add("ref")
                 if op=="chat" and "remote" in data:
+                    if self.g.providers.transition and (data.get("provider")!="ag" or data["remote"]!="once"):
+                        raise web.HTTPForbidden()
                     if ("permit" in data or "windows" in data or "ag" in data or not data.get("thread")
                             or data["remote"] not in ("once","start","follow")):
                         raise ValueError()
@@ -717,7 +723,7 @@ class Console:
                         fields.add("ref")
                 if op not in COMMANDS or set(data)!=fields or not EVENT.fullmatch(data["id"]):
                     raise ValueError()
-                if (op=="chat" and self.software and self.g.providers.model_free
+                if (op=="chat" and self.software and self.g.providers.page_remote
                         and ("remote" in data or "permit" in data)
                         and request.headers.get("Accept")==DELTA_TYPE):
                     channel=ChatResponse(request)

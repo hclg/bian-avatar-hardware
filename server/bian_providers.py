@@ -273,12 +273,29 @@ FAST_MODELS = {
 }
 
 
-def remote_config(cfg):
-    """A software gateway with no primary, local fallback or device model."""
+def page_profile(cfg):
+    """Mutually exclusive profiles. Transition only reuses an existing HTTP loopback."""
     if (cfg.get("role")!="gateway" or cfg.get("software_only") is not True
-            or cfg.get("software_owner") is not True or cfg["gateway_inference"]!="off"
-            or {"llm","fallback","voice_stock","asr","tts"} & cfg.keys()):
-        raise ValueError("gateway_inference must be off on a software-only gateway without local models")
+            or cfg.get("software_owner") is not True or {"fallback","voice_stock","asr","tts"} & cfg.keys()):
+        raise ValueError("page grants require a standalone software gateway")
+    if cfg["gateway_inference"]=="off" and "llm" not in cfg:
+        return
+    llm=cfg.get("llm")
+    if (cfg["gateway_inference"]!="transition_ag"
+            or not isinstance(llm,dict) or not isinstance(llm.get("url"),str)
+            or llm.get("cloud",False) is not False or "binary" in llm or "engine" in llm
+            or not re.fullmatch(r"http://(?:127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}/v1",endpoint(llm))
+            or not urlsplit(llm["url"]).port
+            or llm.get("key_env") in ("BIAN_AG_KEY","BIAN_QWEN_KEY")
+            or not isinstance(llm.get("display_name","local"),str)
+            or not re.fullmatch(r"[A-Za-z0-9 ._/-]{1,64}",llm.get("display_name","local"))
+            or {"qwen","qwen_calls_per_day","qwen_budget_database"} & cfg.keys()
+            or cfg.get("share_context",False) is not False):
+        raise ValueError("model-free requires off and no llm; transition_ag requires only an existing loopback primary")
+
+
+def remote_config(cfg):
+    page_profile(cfg)
     channels = {}
     for name,credential in (("qwen","BIAN_QWEN_KEY"),("ag","BIAN_AG_KEY")):
         item=cfg.get(name,{"enabled":False})
@@ -397,11 +414,13 @@ class Providers:
         if "text_profile" in llm and not companion_channel(cfg):
             raise ValueError("companion requires local non-streaming software chat or standalone PC")
         self.budget = DailyLimit(cfg)
-        self.model_free = "gateway_inference" in cfg
+        self.page_remote = "gateway_inference" in cfg
+        self.model_free = cfg.get("gateway_inference")=="off"
+        self.transition = cfg.get("gateway_inference")=="transition_ag"
         if not self.model_free and ("qwen" in cfg or "qwen_calls_per_day" in cfg or "qwen_budget_database" in cfg):
             raise ValueError("Qwen requires explicit gateway_inference off")
-        self.remote = remote_config(cfg) if self.model_free else {}
-        self.relay = None if self.model_free else relay_config(cfg)
+        self.remote = remote_config(cfg) if self.page_remote else {}
+        self.relay = None if self.page_remote else relay_config(cfg)
         self.external_limits = {"ag":self.budget}
         if "qwen" in self.remote:
             self.external_limits["qwen"]=DailyLimit(dict(cloud_calls_per_day=cfg.get("qwen_calls_per_day",0),

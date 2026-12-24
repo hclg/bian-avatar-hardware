@@ -47,7 +47,7 @@ async function send(data,controller=new AbortController()) {
         data.op==="chat"&&chatLimit>0&&chatLimit<=60?(Math.max(8,chatLimit)+6)*1000:
         ["silence","stop"].includes(data.op)?5000:70000);
     try {
-        const provider=data.op==="chat"&&state?.remote&&(data.provider||(data.permit?"qwen":null));
+        const provider=data.op==="chat"&&state?.remote&&(data.provider||(data.permit&&!state.transition_local?"qwen":null));
         const r = await fetch("api", {method:"POST",credentials:"omit",cache:"no-store",redirect:"error",
             headers:{"Content-Type":"application/json","Authorization":"Bearer "+token,
                 ...(provider?{Accept:deltaType}:{})},
@@ -347,12 +347,14 @@ function onlineChoice(){
     for(const option of select.options){
         if(!option.value)continue;
         const provider=option.value.split("-")[0];
-        option.disabled=option.hidden=option.value.includes("-")?!availableChoice(provider):
+        option.disabled=option.hidden=state?.transition_local?option.value!=="ag-once"||!proofFor("ag"):
+            option.value.includes("-")?!availableChoice(provider):
             !online||option.value==="task"&&!online.task_mode;
     }
     const choice=select.value;
     el("onlineChoice").hidden=(!online&&!proofFor("qwen")&&!proofFor("ag"))||!!permit||el("usePc").checked;
-    el("localName").textContent=remote?"仅规则与本页工具":"本地 · "+(online?.local||"本地主模型");
+    el("localName").textContent=state?.transition_local?"网关回环 · "+state.transition_local:
+        remote?"仅规则与本页工具":"本地 · "+(online?.local||"本地主模型");
     const name=remote?names[choice.split("-")[0]]:"Gemini";
     const hint=choice==="smart-once"?"仅本题，按需建议 "+names[suggested(el("text").value)]+"，可手动改选。":
         choice.endsWith("start")?"外发本题和开启后最近两轮 "+name+" 普通问答，切回即结束。":
@@ -389,7 +391,7 @@ function routing(s){
     const why={pc:"电脑优先 · 已核对",offline:"电脑离线 · 网关接续",
         model_offline:"电脑模型未连接 · 网关接续",expired:"授权已失效 · 请关闭后重新选择"};
     const button=el("automatic");
-    button.hidden=!permit&&(!s?.offer||!!remote&&!proofFor("qwen"));
+    button.hidden=!permit&&(!s?.offer||!!remote&&!s?.transition_local&&!proofFor("qwen"));
     button.disabled=changing||(!permit&&pending);
     button.textContent=permit?"关闭自动":"自动切换";
     el("permission").hidden=!!permit||!s?.windows;
@@ -401,6 +403,10 @@ function routing(s){
         const unavailable=Object.keys(remote).filter(p=>!remote[p]).map(p=>names[p]+" 凭据不可用");
         const providers=Object.keys(remote).filter(p=>remote[p]).map(p=>names[p]);
         const status=providers.length?"外部推理可申请 "+providers.join("、")+"。":"未配置可用远端模型。";
+        if(s.transition_local){
+            badge("model","日常问答 · 网关回环 "+s.transition_local+"。"+status+unavailable.join("。"));
+            return;
+        }
         badge("model","网关不运行模型。"+status+unavailable.join("。"));
         if(permit){
             const where={pc:"电脑优先 · 已核对",offline:"电脑离线 · 新问题使用"+names.qwen,
@@ -419,8 +425,8 @@ el("automatic").onclick=()=>{
     }
     if(!state?.offer||pending||changing)return;
     offered=state;
-    el("localConsent").hidden=!!state.remote;
-    el("remoteConsent").hidden=!state.remote;
+    el("localConsent").hidden=!!state.remote&&!state.transition_local;
+    el("remoteConsent").hidden=!state.remote||!!state.transition_local;
     el("pcMark").textContent=state.auto_id;
     el("consent").showModal();
 };
@@ -666,7 +672,7 @@ async function action(op,text) {
         }
         if(state.software)data.thread=thread;
         el("usePc").checked=false;
-        provider=data.provider||(data.permit&&state.remote?"qwen":null);
+        provider=data.provider||(data.permit&&state.remote&&!state.transition_local?"qwen":null);
         bubble(text,null,null,provider);
         el("text").value="";
     } else if(op==="stop"){
@@ -675,7 +681,7 @@ async function action(op,text) {
     } else badge("receipt","正在处理…");
     if(!urgent){pending=true;controls();}
     try {
-        const result=await send(data,op==="chat"?beginWait(data.ag||data.remote||permit&&state.remote&&state.auto_mode!=="pc",provider):undefined);
+        const result=await send(data,op==="chat"?beginWait(data.ag||data.remote||permit&&provider&&state.auto_mode!=="pc",provider):undefined);
         if(start!==generation)return;
         if(op==="chat"){
             if(session!==thread)return;
@@ -687,6 +693,7 @@ async function action(op,text) {
                 else endOnline();
             }
             const source=result.source==="fact"?"会话事实 · 仅当前会话":
+                state.transition_local&&result.via==="gateway_model"?"网关回环 · "+state.transition_local+modelLabel:
                 state.online&&result.via==="gateway_model"?"本地 · "+state.online.local+modelLabel:labels[result.via];
             bubble(result.message,ok||result.via.endsWith("_partial")?source:result.outcome==="denied"?"未执行":"未确认 · 未补发",
                 ok?null:text,provider);

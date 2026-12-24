@@ -271,9 +271,10 @@ def new_version(path):
 
 
 def build(args):
-    if getattr(args,"model_free",False) and (args.role!="gateway" or args.target not in ("linux","host")
+    if (getattr(args,"model_free",False) or getattr(args,"transition_ag",False)) and (
+            args.role!="gateway" or args.target not in ("linux","host")
             or not args.offline or args.assets or args.speech_wheels or args.nuget or args.full or args.preview_only):
-        raise ValueError("model-free requires offline host/Linux gateway wheels only")
+        raise ValueError("software profiles require offline host/Linux gateway wheels only")
     if getattr(args, "preview_only", False) and (
         args.role != "gateway" or args.target not in ("host","linux") or not args.offline
         or args.assets or args.nuget or args.full or args.speech_wheels
@@ -385,14 +386,18 @@ def _build(args, out):
         ]
         (out / "runtime").mkdir()
         (out / "runtime/preview-only").write_text("loopback-check-v1\n",encoding="ascii")
-    if getattr(args,"model_free",False):
+    profile="model-free" if getattr(args,"model_free",False) else "transition-ag" if getattr(args,"transition_ag",False) else None
+    if profile:
         files = ["server/bian_" + name + ".py" for name in MODULES] + [
             "server/addressee_detector.py","runtime/requirements.lock","scripts/bian_kit.py",
             "scripts/bian_init.py","runtime/ops/Caddyfile.software","runtime/model-free.example.toml",
             "docs/BOOK_BACKUP.md","docs/MODEL_FREE.md",
         ] + ["runtime/companion/"+name for name in ("index.html","app.js","app.css","star.png","pair.png")]
         (out/"runtime").mkdir()
-        (out/"runtime/model-free").write_text("software-v1\n",encoding="ascii")
+        if profile=="transition-ag":
+            files.remove("scripts/bian_init.py")
+            files.append("runtime/transition-ag.example.toml")
+        (out/"runtime"/profile).write_text("software-v1\n",encoding="ascii")
     for name in files:
         if (ROOT / name).is_symlink():
             raise ValueError("source link")
@@ -426,7 +431,7 @@ def _build(args, out):
                 },
                 files=files,
                 **({"profile":"preview-only"} if preview else {}),
-                **({"profile":"model-free"} if getattr(args,"model_free",False) else {}),
+                **({"profile":profile} if profile else {}),
             ),
             ensure_ascii=False,
             sort_keys=True,
@@ -510,7 +515,9 @@ if __name__ == "__main__":
             for flag in ("assets", "nuget", "wheels", "speech-wheels"):
                 p.add_argument("--" + flag, type=Path)
             p.add_argument("--preview-only", action="store_true", help="isolated backend check only, no UI or service")
-            p.add_argument("--model-free",action="store_true",help="software gateway without model media or launchers")
+            software=p.add_mutually_exclusive_group()
+            software.add_argument("--model-free",action="store_true",help="software gateway without model media or launchers")
+            software.add_argument("--transition-ag",action="store_true",help="existing loopback + page-scoped AG only")
             p.add_argument("--full", action="store_true")
             p.add_argument("--offline", action="store_true", help="require local wheelhouse, never fetch")
         else:

@@ -71,7 +71,7 @@ async def run(args,root,stack,mobile):
         async def respond(req):
             data=await req.json()
             calls.append((name,data["messages"]))
-            if name=="pc":
+            if name in ("pc","local"):
                 assert not req.headers.get("Authorization")
             else:
                 assert req.headers.get("Authorization")=="Bearer "+keys[name]
@@ -276,6 +276,8 @@ async def run(args,root,stack,mobile):
         if args.stream:
             text+='stream=true\n'
     qa,ga=(16,4) if args.desktop_client else (12,3)
+    if args.transition:
+        ga+=1
     cfg.write_text(f'qwen_calls_per_day={qa}\nqwen_budget_database="q.db"\ncloud_calls_per_day={ga}\nbudget_database="ag.db"\n'+text)
     check()
     cloud=await start(python,"-B",boot,cfg,**gateway_env)
@@ -285,7 +287,7 @@ async def run(args,root,stack,mobile):
     await p.click("#restoreLocal")
     await expect(loc("#notes")).to_contain_text(private)
     await tab("home")
-    async def approve(provider):
+    async def approve(provider,admin=kit):
         await p.click("#remoteManage")
         await p.select_option("#accessProvider",provider)
         if provider=="qwen":
@@ -294,7 +296,7 @@ async def run(args,root,stack,mobile):
         await expect(loc("#accessTicket")).to_be_visible()
         request=root/(provider+".request")
         request.write_text(await p.input_value("#accessTicket"))
-        execute(python,"-B",kit/"server/bian_remote.py","approve",cfg,"--provider",provider,
+        execute(admin/".venv/bin/python","-B",admin/"server/bian_remote.py","approve",cfg,"--provider",provider,
                 "--request-file",request,"--verified-individual")
         await p.click("#accessCheck")
         await expect(loc("#accessHint")).to_contain_text("已获准")
@@ -476,6 +478,68 @@ model="windows-double"
         assert all(x not in str(calls) for x in [private,code,*keys.values(),"不显示的思考"])
         metrics["panel_attempts"]=dict(qwen=4,ag=1,pc=1)
     await stop(cloud)
+    if args.transition:
+        stage=args.transition.resolve()
+        manifest=json.loads((stage/"manifest.json").read_text())
+        assert manifest["profile"]=="transition-ag" and not manifest["assets"]
+        assert not (stage/"scripts/bian_init.py").exists()
+        stage_python=stage/".venv/bin/python"
+        stage_boot=stage/"server/bian_runtime.py"
+        before=len(calls)
+        local_port=port()
+        primary=await endpoint("local",local_port)
+        ag="\n[ag]"+text.split("\n[ag]")[1].split("\n[qwen]")[0]
+        transition=base_config.replace('gateway_inference = "off"','gateway_inference = "transition_ag"')
+        transition+=f'cloud_calls_per_day={ga}\nbudget_database="ag.db"\n'
+        transition+=f'[llm]\nurl="http://127.0.0.1:{local_port}/v1"\nmodel="local"\ndisplay_name="test-0.5B"\n'
+        cfg.write_text(transition+ag)
+        assert subprocess.run([python,"-B",boot,cfg,"--check"],cwd=root,env=dict(env,**gateway_env),
+                              capture_output=True,timeout=10).returncode==2
+        assert b"existing loopback primary" in execute(stage_python,"-B",stage_boot,cfg,"--check",**gateway_env)
+        cloud=await start(stage_python,"-B",stage_boot,cfg,**gateway_env)
+        await until(ready)
+        await login(p)
+        await expect(loc("#model")).to_contain_text("test-0.5B")
+        assert await loc("#onlineChoice").is_hidden()
+        await tab("memory")
+        await p.click("#restoreLocal")
+        await expect(loc("#notes")).to_contain_text(private)
+        await tab("home")
+        await ask("附近散步怎么选路线","合成回复local","local")
+        await approve("ag",stage)
+        assert await loc("option[value='ag-start']").is_disabled()
+        assert [k for k,_ in calls[before:]]==["local"]
+        await ask("深入分析潮汐成因","合成回复ag","ag","ag-once")
+        assert len(calls[-1][1])==2 and await loc("#onlineMode").input_value()==""
+        await ask("再补充一点","合成回复local","local")
+        assert len(calls[-1][1])==4 and "潮汐成因" not in str(calls[-1][1])
+        await p.click("#remoteManage")
+        await p.click("#accessDrop")
+        await expect(loc("#accessHint")).to_contain_text("已撤销")
+        await p.click("#accessClose")
+        assert await loc("#onlineChoice").is_hidden()
+        await ask("接着说呢","合成回复local","local")
+        await expect(loc("#automatic")).to_be_visible(timeout=16000)
+        await p.click("#automatic")
+        await expect(loc("#localConsent")).to_be_visible()
+        await p.click("#agree")
+        await wait_for("电脑优先 · 已核对")
+        await ask("哪种土适合兰花","合成回复pc","pc")
+        await p.click("#automatic")
+        await p.goto("about:blank")
+        await stop(cloud)
+        cfg.write_text(transition+ag.replace("enabled=true","enabled=false"))
+        cloud=await start(stage_python,"-B",stage_boot,cfg,**gateway_env)
+        await until(ready)
+        await login(p)
+        assert await loc("#remoteManage").is_hidden()
+        await ask("夜晚能看到什么星星","合成回复local","local")
+        await p.goto("about:blank")
+        await stop(cloud)
+        await primary.cleanup()
+        assert [k for k,_ in calls[before:]]==["local","ag","local","local","pc","local"]
+        assert all(x not in str(calls) for x in [private,code,*keys.values(),"不显示的思考"])
+        metrics["transition_attempts"]=dict(local=4,ag=1,pc=1)
     cfg.write_text(base_config)
     check()
     cloud=await start(python,"-B",boot,cfg,**gateway_env)
@@ -489,7 +553,8 @@ model="windows-double"
     await ask("查看便签",private)
     await ask("潮汐是什么","网关未运行模型")
     assert owner()==initial and await p.evaluate("JSON.stringify(localStorage)")==copy
-    assert not errors and len(calls)==sum(counts.values())+sum(metrics.get("panel_attempts",{}).values())
+    assert not errors and len(calls)==sum(counts.values())+sum(
+        sum(metrics.get(k,{}).values()) for k in ("panel_attempts","transition_attempts"))
     await ctx.close()
     print(json.dumps(dict(view="mobile" if mobile else "desktop",model_assets=0,old_calls=0,
                           old_configs_rejected=2,rollback_verified=True,locked_db_draft_preserved=True,
@@ -505,6 +570,7 @@ async def main():
     parser.add_argument("--caddy",type=Path,required=True)
     parser.add_argument("--stream",action="store_true",help="new IDs, visible streaming, smart choice and interruption")
     parser.add_argument("--desktop-client",type=Path,help="isolated build of tests/desktop_safety/Brake.csproj")
+    parser.add_argument("--transition",type=Path,help="separately installed --transition-ag kit")
     args=parser.parse_args()
     if args.desktop_client and not args.stream:
         parser.error("--desktop-client requires --stream")

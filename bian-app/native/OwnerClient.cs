@@ -198,7 +198,7 @@ internal sealed class OwnerClient : IDisposable
         var scope=thread=Guid.NewGuid().ToString("N");
         var body=new JsonObject{["op"]="prefer",["id"]=Guid.NewGuid().ToString("N"),
             ["thread"]=scope,["offer"]=offer,["view"]=state["view"]!.ToString()};
-        if(state["remote"]!=null)Attach(state,body,"qwen");
+        if(state["remote"]!=null&&state["transition_local"]==null)Attach(state,body,"qwen");
         var result=await Call(body,5);
         if(thread!=scope||result["permit"]?.ToString() is not {Length:32} grant)
             throw new InvalidOperationException();
@@ -251,10 +251,11 @@ internal sealed class OwnerClient : IDisposable
                 throw new InvalidOperationException();
             body["windows"]=proof;
         }
-        var dest=provider??(op=="chat"&&Automatic&&state["remote"]!=null?"qwen":null);
+        var dest=provider??(op=="chat"&&Automatic&&state["remote"]!=null&&state["transition_local"]==null?"qwen":null);
         var scope=thread;
         if(provider!=null){
-            if(op!="chat"||Automatic||useComputer||Sensitive(text)||state["software"]?.GetValue<bool>()!=true)
+            if(op!="chat"||Automatic||useComputer||Sensitive(text)||state["software"]?.GetValue<bool>()!=true||
+                state["transition_local"]!=null&&(provider!="ag"||continuous))
                 throw new InvalidOperationException();
             Attach(state,body,provider);
             var follow=continuous&&provider==onlineProvider&&onlineRef!=null;

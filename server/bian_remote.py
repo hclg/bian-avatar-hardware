@@ -20,7 +20,8 @@ HEX = re.compile("[0-9a-f]{64}")
 
 def binding(cfg, owner, provider):
     item = cfg[provider]
-    return digest("|".join(("remote-v1", cfg["owner_origin"], owner, provider,
+    version="transition-ag-v1" if cfg.get("gateway_inference")=="transition_ag" else "remote-v1"
+    return digest("|".join((version, cfg["owner_origin"], owner, provider,
                             item["url"].rstrip("/"), item["model"])))
 
 
@@ -34,7 +35,8 @@ def change(cfg, provider, request, *, approve=False, verified=False, minutes=15)
     from bian_owner import SOFTWARE, scope, settings
     path, origin = settings(cfg)
     if (provider not in PROVIDERS or path.is_symlink() or cfg.get("software_only") is not True
-            or cfg.get("software_owner") is not True or cfg.get("gateway_inference") != "off"
+            or cfg.get("software_owner") is not True or (cfg.get("gateway_inference") != "off"
+                and not (cfg.get("gateway_inference")=="transition_ag" and provider=="ag"))
             or not re.fullmatch(r"(qwen|ag)\.[0-9]{10}\.[a-f0-9]{64}\.[a-f0-9]{64}",request)):
         raise ValueError()
     _, issued, page, _ = request.split(".")
@@ -53,6 +55,8 @@ def change(cfg, provider, request, *, approve=False, verified=False, minutes=15)
         if (not verified or not 1<=minutes<=60 or cfg[provider].get("enabled") is not True
                 or not 0<=now-int(issued)<=600):
             raise ValueError()
+        from bian_providers import remote_config
+        remote_config(cfg)
         db.execute("CREATE TABLE IF NOT EXISTS remote_pages (provider TEXT, target TEXT, page TEXT PRIMARY KEY, until INTEGER)")
         db.execute("UPDATE remote_pages SET until=0 WHERE provider=?",(provider,))
         # A retired proof cannot be made live by approving an old request again.

@@ -258,6 +258,60 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.state())["software"])
         self.assertEqual((await self.act(await self.question(proof)))["via"],"qwen")
 
+    def transition(self):
+        for field in ("qwen","qwen_calls_per_day","qwen_budget_database"):
+            self.cfg.pop(field)
+        self.cfg.update(gateway_inference="transition_ag",
+            llm=dict(url="http://127.0.0.1:9881/v1",model="local",display_name="loopback"))
+
+    async def test_transition_is_explicit_and_existing_primary_only(self):
+        before=self.owner()
+        self.transition()
+        self.assertTrue(bian_runtime.check(self.cfg).providers.transition)
+        llm=self.cfg["llm"]
+        for option in (dict(gateway_inference="off"),dict(qwen=dict(enabled=False)),dict(fallback={}),
+                       dict(share_context=True),dict(llm={}),dict(llm=dict(llm,cloud=True)),
+                       dict(llm=dict(llm,binary="/untrusted")),dict(llm=dict(llm,url="http://other.invalid/v1")),
+                       dict(llm=dict(llm,key_env="BIAN_AG_KEY")),dict(owner_database=str(self.root/"other")),
+                       dict(ag=dict(self.cfg["ag"],task_mode=True))):
+            with self.assertRaises(ValueError):
+                bian_runtime.check(dict(self.cfg,**option))
+        with self.assertRaises(ValueError):
+            bian_owner.provision(self.cfg,output=self.root/"other-code",software=True)
+        self.assertTrue(self.owner()==before)
+        self.assertFalse(self.calls)
+
+    async def test_transition_ag_only_once_with_separate_binding_and_revocation(self):
+        before=self.owner()
+        prior,old_request=await self.issue("ag")
+        self.transition()
+        self.cfg["cloud_calls_per_day"]=1
+        await self.restart()
+        state=await self.state()
+        self.assertEqual((state["transition_local"],state["remote"]),("loopback",{"ag":True}))
+        self.assertNotIn("online",state)
+        self.assertEqual((await self.raw(await self.question(prior))).status,403)
+        with self.assertRaises(ValueError):
+            bian_remote.change(self.cfg,"ag",old_request,approve=True,verified=True)
+        proof,request=await self.issue("ag")
+        for mode in ("start","follow","task"):
+            self.assertEqual((await self.raw(await self.question(proof,mode))).status,403)
+        self.assertFalse(self.calls)
+        self.block=asyncio.Event()
+        pending=asyncio.create_task(self.act(await self.question(proof)))
+        await asyncio.wait_for(self.started.wait(),2)
+        bian_remote.change(self.cfg,"ag",request)
+        self.block.set()
+        outcome=await pending
+        self.assertEqual(outcome["outcome"],"unknown")
+        self.assertNotIn("仅在此页的回答",str(outcome))
+        self.assertEqual((await self.raw(await self.question(proof))).status,403)
+        fresh,_=await self.issue("ag")
+        self.assertEqual((await self.act(await self.question(fresh)))["outcome"],"unavailable")
+        self.assertEqual(len(self.calls),1)
+        self.assertFalse(self.g.software.online_pairs)
+        self.assertTrue(self.owner()==before)
+
     async def test_expiry_rotation_config_change_and_old_request(self):
         proof,request=await self.issue()
         self.cfg["qwen"]["url"]="https://127.0.0.1:9786/v1"
