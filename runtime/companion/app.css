@@ -78,6 +78,8 @@ dialog::backdrop{background:#10254f50}
 #remoteDialog select,#accessTicket{font:inherit;width:100%;margin:6px 0;padding:8px;color:var(--ink);border:1px solid var(--line);border-radius:12px;background:white}
 #accessTicket{font:13px/1.5 monospace;overflow-wrap:anywhere;resize:vertical}
 #accessHint{color:var(--blue)}
+#accessModel,#model,#onlineNote,#remoteConsent,.routing span{overflow-wrap:anywhere;min-width:0}
+#messages div.preview{font-size:18px}
 .vaultTools,.routing{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .routing{font-size:13px;color:var(--blue)}
 .routing button,.vaultTools button{min-height:36px;padding:5px 12px;font-size:13px}

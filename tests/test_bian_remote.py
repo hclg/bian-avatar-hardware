@@ -118,9 +118,11 @@ class Remote(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.raw(await self.question(old))).status,403)
             proof=dict(provider="qwen",proof=secrets.token_hex(32))
             check=dict(op="access",**proof)
+            self.assertEqual((await self.raw(dict(check,fast_model="outdated"))).status,403)
             if model!="Qwen/Qwen2.5-7B-Instruct":
                 self.assertEqual((await self.raw(check)).status,403)
             ticket=await self.act(dict(check,fast_model=model))
+            self.assertEqual(set(ticket),{"request","until"})
             bian_remote.change(self.cfg,"qwen",ticket["request"],approve=True,verified=True)
             self.assertEqual((await self.act(await self.question(proof)))["via"],"qwen")
             self.assertEqual(self.payloads[-1]["model"],model)

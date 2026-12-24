@@ -42,6 +42,10 @@ async def run(args,root,stack,mobile):
     credentials.mkdir(mode=0o700)
     keys={p:secrets.token_urlsafe(32) for p in ("ag","qwen")}
     calls=[]
+    model=("Qwen/Qwen3-8B" if mobile else "THUDM/GLM-4-9B-0414") if args.stream else "Qwen/Qwen2.5-7B-Instruct"
+    pending,finish=asyncio.Event(),asyncio.Event()
+    cancelled,ignore=asyncio.Event(),asyncio.Event()
+    metrics={}
     held,release=asyncio.Event(),asyncio.Event()
     errors=[]
     async def stop(proc):
@@ -70,19 +74,56 @@ async def run(args,root,stack,mobile):
                 assert not req.headers.get("Authorization")
             else:
                 assert req.headers.get("Authorization")=="Bearer "+keys[name]
-                assert data["model"]==("Qwen/Qwen2.5-7B-Instruct" if name=="qwen" else "gemini-test")
-                assert set(data)=={"messages","model","max_tokens","stream"}
+                assert data["model"]==(model if name=="qwen" else "gemini-test")
+                fields={"messages","model","max_tokens","stream"}
+                if name=="qwen" and model=="Qwen/Qwen3-8B":
+                    fields.add("enable_thinking")
+                    assert data["enable_thinking"] is False
+                if name=="ag" and args.stream:
+                    fields.add("stream_options")
+                    assert data["stream_options"]==dict(include_usage=True)
+                assert set(data)==fields and data["stream"]==args.stream
             assert private not in str(data)
             question=data["messages"][-1]["content"]
-            if "撤权测试" in question:
+            if "撤权测试" in question and not args.stream:
                 held.set()
                 await release.wait()
             if "等候测试" in question:
-                await asyncio.sleep(1.6)
+                await asyncio.sleep(3.5 if args.stream else 1.6)
+                return web.Response(status=504)
             if "限流测试" in question:
                 raise web.HTTPTooManyRequests()
             if "断线测试" in question:
                 raise web.HTTPServiceUnavailable()
+            if args.stream and name in keys:
+                r=web.StreamResponse(headers={"Content-Type":"text/event-stream"})
+                await r.prepare(req)
+                async def delta(fields,reason=None):
+                    packet=dict(choices=[dict(delta=fields,finish_reason=reason)])
+                    await r.write(("data: "+json.dumps(packet,ensure_ascii=False)+"\n\n").encode())
+                try:
+                    await r.write(b": heartbeat\n\ndata: \n\ndata: {\"choices\":[]}\n\n")
+                    await delta(dict(role="assistant",content=""))
+                    await delta(dict(reasoning_content="不显示的思考"))
+                    if "海风" in question:
+                        await asyncio.sleep(.18)
+                    await delta(dict(content="合成回复"+name))
+                    if "海风" in question:
+                        pending.set()
+                        await finish.wait()
+                    if "取消测试" in question:
+                        cancelled.set()
+                        await ignore.wait()
+                    if "撤权测试" in question:
+                        held.set()
+                        await release.wait()
+                    await delta(dict(content="第二部分"),"length" if "截断测试" in question else "stop")
+                    await r.write(b'data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}}\n\n')
+                    if "缺尾测试" not in question:
+                        await r.write(b"data: [DONE]\n\n")
+                except ConnectionResetError:
+                    pass
+                return r
             return web.json_response(dict(choices=[dict(message=dict(role="assistant",content="合成回复"+name),
                 finish_reason="stop")],usage=dict(prompt_tokens=8,completion_tokens=3,total_tokens=11)))
         app=web.Application()
@@ -101,6 +142,8 @@ async def run(args,root,stack,mobile):
             return db.execute("SELECT * FROM owner").fetchall()
     initial=owner()
     text=f"bridge=true\nvoice_port={voice}\ntext_timeout=1\n"+cfg.read_text()
+    if args.stream:
+        text=text.replace("text_timeout=1","text_timeout=3")
     assert "llm" not in tomllib.loads(text)
     gateway_env=dict(CREDENTIALS_DIRECTORY=str(credentials),BIAN_LINK_TOKEN=link)
     # Simulate both a half-migrated config and accidentally reusing the old one.
@@ -139,6 +182,7 @@ async def run(args,root,stack,mobile):
     old={base+name:subprocess.check_output(["git","show",f"{OLD}:runtime/companion/{name or 'index.html'}"])
          for name in ("","app.js","app.css")}
     legacy=True
+    access_checks=[]
     async def audit(route):
         r=route.request
         if not r.url.startswith(base) or private in str(r.post_data):
@@ -146,6 +190,15 @@ async def run(args,root,stack,mobile):
             return await route.abort()
         if legacy and r.url in old:
             return await route.fulfill(response=await route.fetch(),body=old[r.url])
+        if not legacy and r.url==base+"api" and r.method=="POST":
+            body=r.post_data_json
+            if body.get("op")=="access" and body.get("provider")=="qwen":
+                response=await route.fetch()
+                fields=await response.json()
+                access_checks.append((set(body)=={"provider","op","proof","fast_model"},
+                                      body.get("fast_model")==model,set(fields)=={"request","until"},
+                                      bool(fields.get("until"))))
+                return await route.fulfill(response=response)
         await route.continue_()
     await ctx.route("**/*",audit)
     p=await ctx.new_page()
@@ -214,7 +267,9 @@ async def run(args,root,stack,mobile):
         await endpoint(name,number)
         text+=f'\n[{name}]\nenabled=true\ncloud=true\nmax_tokens=256\ncredential="{path.name}"\n'
         text+=f'url="https://127.0.0.1:{number}/v1"\n'
-        text+='model="Qwen/Qwen2.5-7B-Instruct"\n' if name=="qwen" else 'model="gemini-test"\n'
+        text+=f'model="{model}"\n' if name=="qwen" else 'model="gemini-test"\n'
+        if args.stream:
+            text+='stream=true\n'
     cfg.write_text('qwen_calls_per_day=12\nqwen_budget_database="q.db"\ncloud_calls_per_day=3\nbudget_database="ag.db"\n'+text)
     check()
     cloud=await start(python,"-B",boot,cfg,**gateway_env)
@@ -227,6 +282,8 @@ async def run(args,root,stack,mobile):
     async def approve(provider):
         await p.click("#remoteManage")
         await p.select_option("#accessProvider",provider)
+        if provider=="qwen":
+            await expect(loc("#accessModel")).to_contain_text(model)
         await p.click("#accessCheck")
         await expect(loc("#accessTicket")).to_be_visible()
         request=root/(provider+".request")
@@ -238,16 +295,75 @@ async def run(args,root,stack,mobile):
         await p.click("#accessClose")
         assert await loc("#onlineMode").input_value()==""
     await approve("qwen")
+    assert access_checks[:2]==[(True,True,True,False),(True,True,True,True)]
+    assert await p.evaluate("state.fast_model")==model
+    await expect(loc("#model")).to_contain_text(model)
+    assert await loc("option[value='smart-once']").is_disabled()
     other=await ctx.new_page()
     await login(other)
     assert await other.locator("#onlineChoice").is_hidden()
     await other.close()
     await ask("为什么雪是白的","网关未运行模型")
     await ask("怎么整理花园","合成回复qwen","qwen","qwen-start")
+    await expect(loc("#messages>div:last-child")).to_contain_text(model)
+    assert len(calls)==1 and calls[0][0]=="qwen"
     await ask("接着该做什么","合成回复qwen","qwen")
     assert [len(messages) for _,messages in calls]==[2,4]
     await p.select_option("#onlineMode","")
     await approve("ag")
+    if args.stream:
+        await p.select_option("#onlineMode","smart-once")
+        await p.fill("#text","海风吹起来是什么感觉")
+        await expect(loc("#onlineNote")).to_contain_text(model)
+        await p.evaluate("""() => {
+            window.seen={};
+            const input=document.querySelector('#question');
+            input.addEventListener('submit',()=>{seen.start=performance.now()},{capture:true,once:true});
+            const observer=new MutationObserver(()=>{
+                const row=document.querySelector('#messages .preview span');
+                if(document.querySelector('#messages').textContent.includes("不显示的思考"))seen.leak=true;
+                if(!row||seen.dom||!row.textContent.trim())return;
+                seen.dom=performance.now();
+                requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                    const r=document.createRange();r.selectNodeContents(row);
+                    const box=r.getClientRects()[0];
+                    if(!document.hidden&&row.isConnected&&box?.width>0&&box.height>0&&
+                       row.contains(document.elementFromPoint(box.left+2,box.top+box.height/2)))
+                        seen.visible=performance.now();
+                }));
+            });
+            observer.observe(document.querySelector('#messages'),{subtree:true,childList:true});
+        }""")
+        await p.click("#ask")
+        await asyncio.wait_for(pending.wait(),2)
+        async with asyncio.timeout(1.9):
+            while not await p.evaluate("!!seen.visible"):
+                await asyncio.sleep(.02)
+        await expect(loc("#messages .preview")).to_contain_text("合成回复qwen")
+        assert calls[-1][0]=="qwen" and not await loc("#ask").is_enabled()
+        await asyncio.sleep(.18)
+        finish.set()
+        await expect(loc("#ask")).to_be_enabled()
+        await expect(loc("#messages>div:last-child")).to_contain_text("第二部分")
+        marks=await p.evaluate("({...seen,finished:performance.now()})")
+        assert not marks.get("leak") and marks["finished"]>marks["visible"]>=marks["dom"]>=marks["start"]+175
+        metrics={key+"_ms":round(marks[key]-marks["start"]) for key in ("dom","visible","finished")}
+        await ask("比较两条徒步路线的利弊","合成回复ag","ag","smart-once")
+        await ask("分析雨后气温变化","合成回复qwen","qwen","qwen-once")
+        await ask("截断测试","未加入历史","qwen","qwen-start")
+        assert await loc("#onlineMode").input_value()==""
+        await ask("缺尾测试","未返回可用正文","qwen","qwen-start")
+        await p.select_option("#onlineMode","qwen-start")
+        await p.fill("#text","取消测试")
+        await p.press("#text","Enter")
+        await asyncio.wait_for(cancelled.wait(),2)
+        await expect(loc("#messages .preview")).to_contain_text("合成回复qwen")
+        await p.click("#endWait")
+        ignore.set()
+        await expect(loc("#ask")).to_be_enabled()
+        assert not await loc("#messages .preview").count()
+        assert await loc("#onlineMode").input_value()==""
+        assert all(len(m)==2 for _,m in calls[2:])
     await ask("解释雾是怎么来的","合成回复ag","ag","ag-once")
     assert len(calls[-1][1])==2 and await loc("#onlineMode").input_value()==""
     await ask("限流测试","上游限流","qwen","qwen-once")
@@ -319,7 +435,8 @@ model="windows-double"
     assert all(x not in str(calls) for x in [private,code,*keys.values()])
     assert not errors and not any(k=="old" for k,_ in calls), errors
     counts={k:sum(route==k for route,_ in calls) for k in ("qwen","ag","pc")}
-    assert counts==dict(qwen=7,ag=2,pc=3)
+    assert counts==(dict(qwen=12,ag=3,pc=3) if args.stream else dict(qwen=7,ag=2,pc=3)),counts
+    assert "不显示的思考" not in str(calls)
     assert "合成回复qwen" not in await loc("#messages").text_content()
     await p.click("#remoteManage")
     await p.select_option("#accessProvider","ag")
@@ -345,13 +462,16 @@ model="windows-double"
     print(json.dumps(dict(view="mobile" if mobile else "desktop",model_assets=0,old_calls=0,
                           old_configs_rejected=2,rollback_verified=True,locked_db_draft_preserved=True,
                           old_code_preserved=True,old_copy_preserved=True,other_page_allowed=False,
-                          attempts=counts,pc_recovered=True,late_revoked=True,replays=0,leaks=0)),flush=True)
+                          attempts=counts,pc_recovered=True,late_revoked=True,replays=0,leaks=0,
+                          stream=args.stream,model=model,access_model_matched=True,first_fast_attempts=1,
+                          **metrics)),flush=True)
 
 
 async def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--gateway",type=Path,required=True)
     parser.add_argument("--caddy",type=Path,required=True)
+    parser.add_argument("--stream",action="store_true",help="new IDs, visible streaming, smart choice and interruption")
     args=parser.parse_args()
     for mobile in (False,True):
         with tempfile.TemporaryDirectory() as tmp:

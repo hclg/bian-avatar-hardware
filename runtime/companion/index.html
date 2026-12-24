@@ -51,10 +51,11 @@
               <option value="once">联网 Gemini · 仅本题</option>
               <option value="start">联网 Gemini · 连续对话</option>
               <option value="task" id="taskMode" hidden>按任务选择 · 仅本题</option>
-              <option value="qwen-once" hidden>远端 Qwen · 仅本题</option>
-              <option value="qwen-start" hidden>远端 Qwen · 连续对话</option>
-              <option value="ag-once" hidden>联网 Gemini · 仅本题</option>
-              <option value="ag-start" hidden>联网 Gemini · 连续对话</option>
+              <option value="smart-once" hidden>按需选择 · 仅本题</option>
+              <option value="qwen-once" hidden>日常快答 · 仅本题</option>
+              <option value="qwen-start" hidden>日常快答 · 连续对话</option>
+              <option value="ag-once" hidden>Gemini 深思考 · 仅本题</option>
+              <option value="ag-start" hidden>Gemini 深思考 · 连续对话</option>
             </select>
           </label>
           <div id="onlineNote" role="status"></div>
@@ -171,7 +172,8 @@
 <dialog id="remoteDialog" aria-labelledby="accessTitle">
   <h2 id="accessTitle">本页远端许可</h2>
   <p>许可仅限本人专用页面。请通过已核实的私密渠道向管理员提供申请串，勿提供软件码。批准后回到本页检查，再主动选择文字模型。</p>
-  <label>提供方 <select id="accessProvider"><option value="qwen">SiliconFlow · Qwen2.5 7B</option><option value="ag">AG · Gemini</option></select></label>
+  <label>提供方 <select id="accessProvider"><option value="qwen">硅基流动 · 日常快答</option><option value="ag">AG · Gemini 深思考</option></select></label>
+  <p id="accessModel"></p>
   <textarea id="accessTicket" readonly rows="4" hidden aria-label="本页申请串" spellcheck="false"></textarea>
   <p id="accessHint" role="status"></p>
   <p>刷新或退出会丢失本页许可。联网可能计费，已发出的内容无法收回。关闭此窗口不会发出提问。</p>
@@ -181,7 +183,7 @@
   <h2>本次会话优先用电脑</h2>
   <p>请与 Windows 设置中的电脑标识核对 <b id="pcMark"></b>。仅在确认是自己的电脑时开启。</p>
   <p id="localConsent">新问题先到网关，优先由这台电脑回答。电脑离线时由网关本地模型接续，重新核实后切回。两端可看到自动模式下最近两轮问答。旧对话、便签、任务和私人记忆不会转交。</p>
-  <p id="remoteConsent" hidden>优先由已核实的电脑回答。电脑或其模型离线时，允许把新问题发给 SiliconFlow 的远端 Qwen，可能计费。同一电脑恢复后切回。两端各自只用本次模式下自己最近两轮普通问答，不互传历史。网关不运行模型。</p>
+  <p id="remoteConsent" hidden>优先由已核实的电脑回答。电脑或其模型离线时，允许把新问题发给<span id="autoFast"></span>，可能计费。同一电脑恢复后切回。两端各自只用本次模式下自己最近两轮普通问答，不互传历史。网关不运行模型。</p>
   <p>只发普通问题，请勿输入私密内容。可随时关闭，闲置 15 分钟失效。结果未知不重发。</p>
   <div class="pair"><button id="decline">取消</button><button id="agree">核对并开启</button></div>
 </dialog>
