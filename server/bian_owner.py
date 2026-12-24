@@ -8,6 +8,7 @@ from contextlib import closing
 import datetime
 import hashlib
 import hmac
+import json
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,7 @@ import bian_status
 from bian_limits import Deliveries
 from bian_meter import Usage
 from bian_link import record, secret
-from bian_providers import (BudgetDenied, ChatDeadline, IncompleteAnswer, PartialAnswer,
+from bian_providers import (BudgetDenied, ChatDeadline, IncompleteAnswer, LEGACY_FAST_MODEL, PartialAnswer,
                             ProviderRejected, Unavailable, UnverifiedAction)
 
 ROOT = Path(__file__).resolve().parent.parent / "runtime" / "companion"
@@ -41,6 +42,29 @@ HEADERS = {
 }
 EVENT = re.compile("[0-9a-f]{32}")
 COMMANDS = {"chat","volume","battery","speak","silence","stop"}
+DELTA_TYPE = "application/x-ndjson"
+
+
+class ChatResponse:
+    """Lazy opt-in stream on the original authenticated POST, never a GET or retry."""
+    def __init__(self,request):
+        self.request=request
+        self.stream=None
+
+    async def write(self,frame):
+        await self.stream.write((json.dumps(frame,ensure_ascii=False)+"\n").encode())
+
+    async def emit(self,provider,text):
+        if self.stream is None:
+            self.stream=web.StreamResponse(headers={**HEADERS,"Content-Type":DELTA_TYPE,
+                                                     "X-Accel-Buffering":"no"})
+            await self.stream.prepare(self.request)
+        await self.write(dict(provider=provider,delta=text))
+
+    async def finish(self,result):
+        await self.write(dict(result=result))
+        await self.stream.write_eof()
+        return self.stream
 
 
 def settings(cfg):
@@ -280,7 +304,14 @@ class Console:
             self.cleanup_remote=asyncio.get_running_loop().call_later(1,self.sweep_remote)
 
     def remote_status(self,data,digest):
-        if set(data)!={"op","provider","proof"}:
+        expected={"op","provider","proof"}
+        if data.get("provider")=="qwen" and data["op"]=="access":
+            model=self.g.providers.remote.get("qwen",{}).get("model")
+            if data.get("fast_model",LEGACY_FAST_MODEL)!=model:
+                raise web.HTTPForbidden()
+            if "fast_model" in data:
+                expected.add("fast_model")
+        if set(data)!=expected:
             raise ValueError()
         access=self.access(data,digest)
         if data["op"]=="release":
@@ -561,6 +592,8 @@ class Console:
         state["text_timeout"] = self.g.providers.text_timeout
         if self.g.providers.model_free:
             state["remote"] = {k:k not in self.g.providers.unavailable for k in self.g.providers.remote}
+            if "qwen" in state["remote"]:
+                state["fast_model"]=self.g.providers.remote["qwen"]["model"]
         if self.online(digest):
             relay = self.g.providers.relay
             state["online"] = dict(task_mode=relay.get("task_mode",False),local_on_limit=relay.get("local_on_limit",False),
@@ -684,14 +717,24 @@ class Console:
                         fields.add("ref")
                 if op not in COMMANDS or set(data)!=fields or not EVENT.fullmatch(data["id"]):
                     raise ValueError()
-                result = await self.command(data,digest)
+                if (op=="chat" and self.software and self.g.providers.model_free
+                        and ("remote" in data or "permit" in data)
+                        and request.headers.get("Accept")==DELTA_TYPE):
+                    channel=ChatResponse(request)
+                    result=await self.command(data,digest,channel.emit)
+                    if channel.stream is not None:
+                        if not self.permitted(digest):
+                            result=reply("授权失效，本轮已停止。","unknown")
+                        return await channel.finish(result)
+                else:
+                    result = await self.command(data,digest)
         except (ValueError,TypeError,KeyError):
             raise web.HTTPBadRequest() from None
         if not self.permitted(digest,authenticating=True):
             raise web.HTTPUnauthorized()
         return web.json_response(result,headers=HEADERS)
 
-    async def command(self, data, digest):
+    async def command(self, data, digest, emit=None):
         op = data["op"]
         peer = self.peer()
         if data["view"] != self.view(peer,digest):
@@ -743,7 +786,7 @@ class Console:
             if not valid():
                 raise web.HTTPConflict(text="session_changed")
             turn = self.g.meter.turn()
-            result = await self.execute(data,peer,valid,turn,digest)
+            result = await self.execute(data,peer,valid,turn,digest,emit)
             status = result["outcome"]
             if status not in ("verified","accepted","replied","denied","cancelled"):
                 status = "unavailable"
@@ -759,10 +802,10 @@ class Console:
                     self.usage.add(turn.events)
                 turn.defer(status)
 
-    async def execute(self, data, peer, valid, turn, digest):
+    async def execute(self, data, peer, valid, turn, digest, emit=None):
         op = data["op"]
         if op=="chat":
-            return await self.chat(data,peer,valid,turn,digest)
+            return await self.chat(data,peer,valid,turn,digest,emit)
         if not peer:
             return reply("机器人离线，未向设备发送请求。")
         if op=="speak":
@@ -813,7 +856,7 @@ class Console:
         finally:
             turn.record(key,"local",calls=1)
 
-    async def automatic(self,data,peer,valid,turn,digest):
+    async def automatic(self,data,peer,valid,turn,digest,emit=None):
         # Re-probe for each new question. Never forward the old frame on a new
         # socket, even when the same computer, policy and pairing survived.
         lease = self.lease(data,digest)
@@ -860,7 +903,7 @@ class Console:
             def still_offline():
                 return current() and socket is self.g.link.socket and generation==self.g.link.generation
             return await self.online_chat(data,data["text"],lease["owner"],lease["external_history"],
-                                          turn,still_offline,access=access,lease=lease)
+                                          turn,still_offline,access=access,lease=lease,emit=emit)
         elif local(self.g.cfg,"llm"):
             try:
                 message = await self.g.providers.chat(data["text"],lease["history"],turn,primary_only=True)
@@ -872,12 +915,12 @@ class Console:
         self.touch(data["permit"])
         return reply(message,"replied",via)
 
-    async def online_chat(self, data, text, key, history, turn, valid, *, access=None, lease=None):
+    async def online_chat(self, data, text, key, history, turn, valid, *, access=None, lease=None, emit=None):
         def allowed():
             return valid() and (self.allowed(access) if access else self.online(key[0]))
 
         provider=access[1] if access else None
-        name,via=("远端 Qwen","qwen") if provider=="qwen" else ("Gemini","gemini")
+        name,via=("硅基流动快答","qwen") if provider=="qwen" else ("Gemini","gemini")
         mode=data.get("remote") if access else data["ag"]
         retry="" if access else "可选择本地重答。"
         facts = self.facts.get(key)
@@ -887,7 +930,7 @@ class Console:
         use_local = mode == "task" and not reasoning_task(text)
         if not use_local:
             try:
-                answer = await self.g.providers.relay_chat(text, history, turn, allowed, provider=provider)
+                answer = await self.g.providers.relay_chat(text, history, turn, allowed, provider=provider,emit=emit)
             except BudgetDenied:
                 if access:
                     return reply(name+" 日限已用尽或无法核验。未外发，未切换。","unavailable")
@@ -932,7 +975,7 @@ class Console:
             return reply("未外发。本地主模型未确认应答，没有重试。","unknown")
         return reply(answer, "replied", "local_task" if use_local else "local_limit")
 
-    async def chat(self, data, peer, valid, turn, digest):
+    async def chat(self, data, peer, valid, turn, digest, emit=None):
         text = data["text"].strip()
         key = (digest,data.get("thread"))
         previous = self.online_pairs.pop(key,None)
@@ -961,7 +1004,7 @@ class Console:
         if not self.software and re.search(r"走|转向|前进|后退|点动|停|制动|刹车|播报|电量|音量|控制|移动", text):
             return reply("聊天不会控制设备。请使用设备面板查询或发出只停请求。","denied")
         if "permit" in data:
-            return await self.automatic(data,peer,valid,turn,digest)
+            return await self.automatic(data,peer,valid,turn,digest,emit)
         if "windows" not in data:
             thread = data.get("thread") if self.software else None
             key = (digest, thread)
@@ -979,7 +1022,7 @@ class Console:
                     return dict(reply(answer,"replied"),source="fact")
             if literal is None and ("ag" in data or access):
                 online_history = previous[1] if data.get("remote",data.get("ag"))=="follow" else []
-                return await self.online_chat(data,text,key,online_history,turn,valid,access=access)
+                return await self.online_chat(data,text,key,online_history,turn,valid,access=access,emit=emit)
             if literal is None and not local(self.g.cfg,"llm"):
                 if self.g.providers.model_free:
                     return reply("网关未运行模型。请选择已授权的电脑或获准远端模型。本页便签、待办和基础问答仍可用。")

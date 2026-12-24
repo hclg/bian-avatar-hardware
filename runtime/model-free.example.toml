@@ -16,12 +16,21 @@ cloud_calls_per_day = 0
 budget_database = "/protected/test/ag-budget.sqlite"
 
 [qwen]
+# Historical channel name. Use exactly ONE approved domestic ID. No winner assumed.
+# Qwen/Qwen2.5-7B-Instruct, THUDM/GLM-4-9B-0414, Qwen/Qwen3-8B,
+# Pro/Qwen/Qwen2.5-7B-Instruct, Qwen/Qwen2.5-14B-Instruct,
+# Qwen/Qwen3-30B-A3B-Instruct-2507
+# Only Qwen/Qwen3-8B gets enable_thinking=false (automatic).
+# Legacy configs omitting stream stay non-streaming. Opt in to usage options
+# only after verifying support. No automatic retry with different settings.
 enabled = false
 cloud = true
 url = "https://api.siliconflow.cn/v1"
 model = "Qwen/Qwen2.5-7B-Instruct"
 credential = "BIAN_QWEN_KEY"
 max_tokens = 256
+stream = true
+include_usage = false
 
 [ag]
 enabled = false

@@ -10,6 +10,7 @@ from pathlib import Path
 import stat
 import struct
 import sys
+import unicodedata
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -151,6 +152,8 @@ async def request(cfg, path, on_event=None, *, attempt=None, bearer=None, **kwar
                     if not line.startswith(b"data:"):
                         continue
                     data = line[5:].strip()
+                    if not data:
+                        continue
                     if data == b"[DONE]":
                         if attempt is not None:
                             attempt["wire"] = "complete"
@@ -257,6 +260,19 @@ def relay_secret(name="BIAN_AG_KEY"):
         raise ValueError("missing or invalid dedicated relay credential") from None
 
 
+LEGACY_FAST_MODEL = "Qwen/Qwen2.5-7B-Instruct"
+# Exact domestic catalog IDs. A change requires a reviewed capability and
+# a fresh page approval (the binding includes the full case-sensitive ID).
+FAST_MODELS = {
+    LEGACY_FAST_MODEL: "none",
+    "THUDM/GLM-4-9B-0414": "none",
+    "Qwen/Qwen3-8B": "disable",
+    "Pro/Qwen/Qwen2.5-7B-Instruct": "none",
+    "Qwen/Qwen2.5-14B-Instruct": "none",
+    "Qwen/Qwen3-30B-A3B-Instruct-2507": "none",
+}
+
+
 def remote_config(cfg):
     """A software gateway with no primary, local fallback or device model."""
     if (cfg.get("role")!="gateway" or cfg.get("software_only") is not True
@@ -270,21 +286,29 @@ def remote_config(cfg):
             raise ValueError("expected explicit "+name+".enabled")
         if not item["enabled"]:
             continue
-        if (item.keys()-{"enabled","cloud","url","model","credential","stream","max_tokens"}
+        options = {"thinking","include_usage"} if name=="qwen" else set()
+        if (item.keys()-{"enabled","cloud","url","model","credential","stream","max_tokens"}-options
                 or item.get("cloud") is not True or item.get("credential")!=credential
                 or not isinstance(item.get("url"),str) or type(item.get("stream",False)) is not bool
                 or type(item.get("max_tokens")) is not int or not 64<=item["max_tokens"]<=1024
                 or not isinstance(item.get("model"),str)
-                or not re.fullmatch(r"[A-Za-z0-9._/-]{1,64}",item["model"])
+                or not re.fullmatch(r"[A-Za-z0-9._/-]{1,128}",item["model"])
                 or not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/v1",endpoint(item))
                 or urlsplit(item["url"]).port==0):
             raise ValueError("invalid "+name+" endpoint, model, output limit or dedicated credential reference")
         if name=="qwen":
             synthetic=(urlsplit(item["url"]).hostname=="127.0.0.1"
                        and urlsplit(cfg["owner_origin"]).hostname in ("localhost","127.0.0.1","companion.invalid"))
-            if (item["model"]!="Qwen/Qwen2.5-7B-Instruct" or item.get("stream")
-                    or endpoint(item)!="https://api.siliconflow.cn/v1" and not synthetic):
-                raise ValueError("expected approved SiliconFlow Qwen2.5 7B non-streaming endpoint")
+            # Keep the existing channel/grant/ledger name. The administrator
+            # supplies the exact catalog ID with a verified capability, never a
+            # client-selected model, implicit alias or speculative retry.
+            model=item["model"]
+            if (endpoint(item)!="https://api.siliconflow.cn/v1" and not synthetic
+                    or model not in FAST_MODELS
+                    or item.get("thinking",FAST_MODELS[model])!=FAST_MODELS[model]
+                    or type(item.get("include_usage",False)) is not bool
+                    or item.get("include_usage") and not item.get("stream")):
+                raise ValueError("check SiliconFlow domestic endpoint, exact model and non-thinking capability")
         elif (not item["model"].startswith("gemini-") or urlsplit(item["url"]).hostname=="api.siliconflow.cn"
               or "qwen" in channels and endpoint(item)==endpoint(channels["qwen"])):
             raise ValueError("use a separate approved Gemini endpoint and model")
@@ -320,18 +344,24 @@ def relay_config(cfg):
     return relay.copy()
 
 
+def visible_text(text):
+    return any(not c.isspace() and unicodedata.category(c)[0] not in "CM" for c in text)
+
+
 class RelayStream:
-    """OpenAI-compatible deltas. No partial output before the terminal [DONE]."""
-    def __init__(self,turn,key):
+    """Only assistant content can be previewed. Completion still requires [DONE]."""
+    def __init__(self,turn,key,preview=None):
         self.turn,self.key = turn,key
-        self.text = []
+        self.preview = preview
+        self.text = ""
+        self.sent = 0
         self.finish = None
 
     async def receive(self, frame):
         self.turn.tokens(self.key,frame.get("usage"))
         choices = frame.get("choices",[])
         if not choices:
-            if not frame.get("usage"):
+            if choices!=[] or not frame.get("usage") and "choices" not in frame:
                 raise IncompleteAnswer()
             return
         if len(choices)!=1 or self.finish is not None or choices[0].get("index",0)!=0:
@@ -343,11 +373,21 @@ class RelayStream:
         if delta.get("role","assistant")!="assistant" or content is not None and not isinstance(content,str):
             raise IncompleteAnswer()
         if content:
-            self.text.append(content)
+            self.text+=content
+            if len(self.text)>8192:
+                raise IncompleteAnswer()
+            if "first_content_ms" not in self.turn.events[self.key] and visible_text(content):
+                self.turn.events[self.key]["first_content_ms"]=self.turn.elapsed()
+            # Bounded deltas. Do not delay the first visible character for a
+            # full sentence, [DONE], usage frame or another model request.
+            if (self.preview and visible_text(self.text[self.sent:])
+                    and (not self.sent or len(self.text)-self.sent>=16 or content.endswith(("。","！","？","\n")))):
+                if await self.preview(self.text,self.sent):
+                    self.sent=len(self.text)
         self.finish = choices[0].get("finish_reason")
 
     def choice(self):
-        return dict(finish_reason=self.finish,message=dict(role="assistant",content="".join(self.text)))
+        return dict(finish_reason=self.finish,message=dict(role="assistant",content=self.text))
 
 
 class Providers:
@@ -454,8 +494,8 @@ class Providers:
             return None
         return turn.attempt(stage, route, budget=receipt)
 
-    async def relay_chat(self, text, history, turn, authorized, *, provider=None):
-        """One attempt. Buffer upstream SSE and release only validated visible text."""
+    async def relay_chat(self, text, history, turn, authorized, *, provider=None, emit=None):
+        """One attempt. A preview cannot advance the thread or execute anything."""
         cfg = self.remote.get(provider) if provider else self.relay
         if not cfg or provider in self.unavailable or not authorized():
             raise Unavailable()
@@ -485,10 +525,26 @@ class Providers:
                 raise Unavailable()
             payload = dict(model=cfg["model"], messages=messages, max_tokens=cfg["max_tokens"],
                            stream=cfg.get("stream",False))
+            if provider=="qwen" and FAST_MODELS[cfg["model"]]=="disable":
+                payload["enable_thinking"]=False
             async with asyncio.timeout(min(25, self.text_timeout)):
                 if payload["stream"]:
-                    payload["stream_options"] = dict(include_usage=True)
-                    stream = RelayStream(turn,key)
+                    if provider!="qwen" or cfg.get("include_usage"):
+                        payload["stream_options"] = dict(include_usage=True)
+
+                    async def preview(value,sent):
+                        # Never forward raw SSE. Hold possible split markup or
+                        # secret prefixes, including a key split over chunks.
+                        if not authorized() or bearer in value:
+                            raise Unavailable()
+                        if "<" in value or bearer[0] in value and any(
+                                value.endswith(bearer[:i]) for i in range(1,min(len(value)+1,len(bearer)))):
+                            return False
+                        text_answer(value,True)
+                        await emit(provider,value[sent:])
+                        return True
+
+                    stream = RelayStream(turn,key,preview if provider and emit else None)
                     await request(cfg, "/chat/completions", attempt=event, bearer=bearer,
                                   json=payload, on_event=stream.receive)
                     choice = stream.choice()
@@ -506,7 +562,8 @@ class Providers:
             partial = choice["finish_reason"] == "length"
             answer = companion_answer(dict(message=message,finish_reason="stop" if partial else choice["finish_reason"]),
                                       limit=8192)
-            if bearer in answer or not authorized():
+            if (bearer in answer or not visible_text(answer) or not authorized()
+                    or re.search(r"</?(?:think(?:ing)?|reasoning|analysis)\b",answer,re.I)):
                 raise Unavailable()
             if partial:
                 raise PartialAnswer(answer)

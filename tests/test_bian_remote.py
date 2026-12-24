@@ -48,13 +48,19 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.started=asyncio.Event()
         self.failure=None
         self.answer=frame("仅在此页的回答")
+        self.payloads=[]
         async def fake(cfg,path,**kwargs):
             provider="ag" if cfg["model"]=="gemini-test" else "qwen"
             self.assertEqual(path,"/chat/completions")
             self.assertEqual(cfg,self.cfg[provider])
             self.assertTrue(kwargs["bearer"]==self.keys[provider])
             body=kwargs["json"]
-            self.assertEqual(set(body),{"model","messages","max_tokens","stream"})
+            self.payloads.append(body)
+            allowed={"model","messages","max_tokens","stream"}
+            if cfg["model"]=="Qwen/Qwen3-8B":
+                allowed.add("enable_thinking")
+                self.assertIs(body["enable_thinking"],False)
+            self.assertEqual(set(body),allowed)
             self.assertEqual(body["model"],cfg["model"])
             self.calls.append((provider,body["messages"]))
             self.started.set()
@@ -94,6 +100,86 @@ class Remote(unittest.IsolatedAsyncioTestCase):
 
     async def question(self,proof,mode="once",text="如何让书桌更整齐",**kw):
         return await self.event("chat",thread=self.thread,remote=mode,text=text,**proof,**kw)
+
+    async def restart(self):
+        self.g=bian_runtime.check(self.cfg)
+        self.server=await self.client(self.g.application("voice"))
+        self.addAsyncCleanup(self.g.meter.drain)
+
+    async def test_domestic_ids_and_model_bound_pages(self):
+        old,_=await self.issue()
+        self.cfg["qwen_calls_per_day"]=10
+        before=self.owner()
+        for model in ("THUDM/GLM-4-9B-0414","Qwen/Qwen3-8B","Pro/Qwen/Qwen2.5-7B-Instruct",
+                      "Qwen/Qwen2.5-14B-Instruct","Qwen/Qwen3-30B-A3B-Instruct-2507","Qwen/Qwen2.5-7B-Instruct"):
+            self.cfg["qwen"]["model"]=model
+            await self.restart()
+            self.assertEqual((await self.state())["fast_model"],model)
+            self.assertEqual((await self.raw(await self.question(old))).status,403)
+            proof=dict(provider="qwen",proof=secrets.token_hex(32))
+            check=dict(op="access",**proof)
+            if model!="Qwen/Qwen2.5-7B-Instruct":
+                self.assertEqual((await self.raw(check)).status,403)
+            ticket=await self.act(dict(check,fast_model=model))
+            bian_remote.change(self.cfg,"qwen",ticket["request"],approve=True,verified=True)
+            self.assertEqual((await self.act(await self.question(proof)))["via"],"qwen")
+            self.assertEqual(self.payloads[-1]["model"],model)
+            self.assertFalse(self.payloads[-1]["stream"])
+            old=proof
+        self.assertTrue(self.owner()==before)
+        self.assertEqual(len(self.calls),6)
+        for override in (dict(model="Qwen/qwen3-8B"),dict(model="Qwen/Qwen3-8B",thinking="none"),
+                         dict(model="THUDM/GLM-4-9B-0414",thinking="disable"),dict(enable_thinking=True),
+                         dict(include_usage=True),dict(url="https://api.siliconflow.cn.invalid/v1"),
+                         dict(url="https://api.siliconflow.com/v1")):
+            with self.assertRaises(ValueError):
+                bian_runtime.check(dict(self.cfg,qwen=dict(self.cfg["qwen"],**override)))
+
+    async def test_stream_first_visible_body_before_end_and_revoke(self):
+        self.cfg["qwen"]["stream"]=True
+        await self.restart()
+        proof,ticket=await self.issue()
+        first=asyncio.Event()
+        resume=asyncio.Event()
+        async def upstream(cfg,path,*,on_event,json,**kwargs):
+            self.assertNotIn("stream_options",json)
+            for delta in (dict(role="assistant"),dict(content=""),dict(reasoning_content="不可见"),
+                          dict(content=" \u200b"),dict(content="第一段正文。")):
+                await on_event(dict(choices=[dict(delta=delta)]))
+            first.set()
+            await resume.wait()
+            await on_event(dict(choices=[dict(delta=dict(content="第二段正文。"),finish_reason="stop")]))
+        request=await self.question(proof,"start")
+        with patch.object(bian_providers,"request",upstream):
+            response=await asyncio.wait_for(self.raw(request,Accept=bian_owner.DELTA_TYPE),2)
+            self.assertEqual(response.content_type,bian_owner.DELTA_TYPE)
+            line=json.loads(await response.content.readline())
+            self.assertTrue(first.is_set() and line["delta"].endswith("第一段正文。"))
+            self.assertNotIn("不可见",str(line))
+            self.assertFalse(self.g.software.online_pairs)
+            bian_remote.change(self.cfg,"qwen",ticket)
+            resume.set()
+            end=json.loads(await response.read())
+            self.assertEqual(end["result"]["outcome"],"unknown")
+            self.assertNotIn("第二段",str(end))
+        self.assertFalse(self.g.software.online_pairs)
+
+    async def test_no_tool_reasoning_or_key_preview_and_no_partial_history(self):
+        self.cfg["qwen"].update(stream=True,include_usage=True)
+        await self.restart()
+        proof,_=await self.issue()
+        key=self.keys["qwen"]
+        async def upstream(cfg,path,*,on_event,json,**kwargs):
+            self.assertEqual(json["stream_options"],dict(include_usage=True))
+            for text in chunks:
+                await on_event(dict(choices=[dict(delta=dict(content=text))]))
+            await on_event(dict(choices=[dict(delta={},finish_reason="stop")]))
+        with patch.object(bian_providers,"request",upstream):
+            for chunks in (["<thi","nk>隐藏</think>"],[key[:9],key[9:]],["我已添加便签"],["\u200b"]):
+                response=await self.raw(await self.question(proof,"start"),Accept=bian_owner.DELTA_TYPE)
+                self.assertEqual(response.content_type,"application/json")
+                self.assertNotEqual((await response.json())["outcome"],"replied")
+        self.assertFalse(self.g.software.online_pairs)
 
     async def test_model_free_configuration_and_missing_credentials(self):
         self.assertEqual((await self.state())["remote"],dict(qwen=True,ag=True))
