@@ -78,9 +78,9 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.server=await self.client(self.g.application("voice"))
         self.addAsyncCleanup(self.g.meter.drain)
 
-    def grant(self):
+    def grant(self,permanent=False):
         self.file=self.root/secrets.token_hex(8)
-        bian_owner.provision(self.cfg,output=self.file,software=True)
+        bian_owner.provision(self.cfg,output=self.file,software=True,permanent=permanent)
         self.headers=dict(Host="companion.invalid",Origin=fixture.ORIGIN,
                           Authorization="Bearer "+self.file.read_text().strip())
 
@@ -105,6 +105,165 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.g=bian_runtime.check(self.cfg)
         self.server=await self.client(self.g.application("voice"))
         self.addAsyncCleanup(self.g.meter.drain)
+
+    def personal(self,p="ag",enable=True):
+        bian_remote.change_owner(self.cfg,p,enable=enable,verified=True)
+
+    async def current(self,p="ag"):
+        return dict(provider=p,owner_grant=(await self.state())["remote_owner"][p])
+
+    async def test_personal_requires_live_permanent_exclusive_software_and_exact_target(self):
+        with self.assertRaises(ValueError):
+            self.personal()
+        self.grant(permanent=True)
+        before=self.owner()
+        self.assertFalse((await self.state())["remote_owner"])
+        with self.assertRaises(ValueError):
+            bian_remote.change_owner(self.cfg,"ag",enable=True)
+        for diff in (dict(software_only=False),dict(software_owner=False),dict(cloud_calls_per_day=21),
+                     dict(owner_origin="https://other.invalid"),dict(ag=dict(enabled=False))):
+            with self.assertRaises(ValueError):
+                bian_remote.change_owner(dict(self.cfg,**diff),"ag",enable=True,verified=True)
+        page,_=await self.issue("ag")
+        self.personal()
+        ag=await self.current()
+        self.assertEqual(self.owner(),before)
+        self.assertEqual((await self.raw(await self.question(page))).status,403)
+        self.assertEqual((await self.raw(await self.question(dict(ag,provider="qwen")))).status,403)
+        self.assertEqual((await self.raw(await self.question(dict(ag,proof=page["proof"])))).status,403)
+        for op in ("stop","battery","speak","owner-enable","owner-disable","volume"):
+            self.assertEqual((await self.raw(await self.event(op,**ag))).status,403)
+        self.assertEqual((await self.raw(dict(op="release",**ag))).status,400)
+        for name,value in (("model","gemini-changed"),("url","https://127.0.0.1:9145/v1")):
+            with patch.dict(self.cfg["ag"],{name:value}):
+                self.assertFalse((await self.state())["remote_owner"])
+                self.assertEqual((await self.raw(await self.question(ag))).status,403)
+        with patch.dict(self.cfg,budget_database=str(self.root/"other")):
+            self.assertFalse((await self.state())["remote_owner"])
+        with closing(sqlite3.connect(self.cfg["owner_database"])) as db,db:
+            db.execute("UPDATE owner SET until=?",(int(time.time())+500,))
+        self.assertEqual((await self.raw(await self.question(ag))).status,403)
+        self.assertFalse(self.calls)
+
+    async def test_personal_transition_follow_rules_privacy_failures_and_expiry(self):
+        self.grant(permanent=True)
+        self.personal()
+        stale=await self.current()
+        self.transition()
+        await self.restart()
+        self.assertEqual((await self.raw(await self.question(stale,"start"))).status,403)
+        self.personal()
+        with self.assertRaises(ValueError):
+            self.personal("qwen")
+        ag=await self.current()
+        first=await self.act(await self.question(ag,"start"))
+        ref=first["online_ref"]
+        for text in ("你能做什么","你好","现在几点了","我的密码是测试","帮我打开电脑"):
+            answer=await self.act(await self.question(ag,"follow",text,ref=ref))
+            self.assertEqual(answer["remote_status"],"local")
+            self.assertNotEqual(answer["online_ref"],ref)
+            ref=answer["online_ref"]
+        self.assertEqual(len(self.calls),1)
+        self.failure=bian_providers.ProviderRejected(429)
+        failed=await self.act(await self.question(ag,"follow","失败轮次",ref=ref))
+        self.assertIn("上游限流",failed["message"])
+        self.failure=None
+        again=await self.act(await self.question(ag,"follow","接着说",ref=failed["online_ref"]))
+        self.assertEqual(len(self.calls),3)
+        self.assertEqual([x["content"] for x in self.calls[-1][1][1:]],["如何让书桌更整齐",first["message"],"接着说"])
+        # Expire the real idle timer callback without sleeping for 15 minutes.
+        timer=next(iter(self.g.software.expiries.values()))
+        timer._run()
+        timer.cancel()
+        ended=await self.act(await self.question(ag,"follow","接着说",ref=again["online_ref"]))
+        self.assertEqual(ended["remote_status"],"ended")
+        self.assertEqual(len(self.calls),3)
+
+    async def test_personal_independent_revoke_regrant_and_code_rotation(self):
+        self.grant(permanent=True)
+        self.personal()
+        self.personal("qwen")
+        ag,q=await self.current(),await self.current("qwen")
+        await self.restart()
+        self.assertEqual(ag,await self.current())
+        self.assertFalse((await self.state())["model"])
+        first=await self.act(await self.question(ag,"start"))
+        self.personal(enable=False)
+        self.assertEqual((await self.raw(await self.question(ag))).status,403)
+        self.personal()
+        self.assertEqual((await self.raw(await self.question(ag))).status,403)
+        fresh=await self.current()
+        self.assertEqual((await self.act(await self.question(fresh,"follow",ref=first["online_ref"])))["remote_status"],"ended")
+        self.assertEqual((await self.act(await self.question(q,"start")))["via"],"qwen")
+        self.assertEqual(len(self.calls[-1][1]),2)
+        self.personal("qwen",False)
+        self.assertEqual((await self.raw(await self.question(q))).status,403)
+        self.assertEqual((await self.act(await self.question(fresh)))["via"],"gemini")
+        bian_owner.provision(self.cfg,software=True)
+        self.assertEqual((await self.raw(dict(op="state"))).status,401)
+        self.grant(permanent=True)
+        self.assertFalse((await self.state())["remote_owner"])
+        self.assertEqual((await self.raw(await self.question(fresh))).status,403)
+        self.assertEqual(len(self.calls),3)
+
+    async def test_personal_revoke_in_flight_even_if_immediately_reenabled(self):
+        self.grant(permanent=True)
+        self.personal()
+        self.block=asyncio.Event()
+        pending=asyncio.create_task(self.act(await self.question(await self.current(),"start")))
+        await asyncio.wait_for(self.started.wait(),2)
+        self.personal(enable=False)
+        self.personal()
+        self.block.set()
+        answer=await pending
+        self.assertNotIn("仅在此页的回答",str(answer))
+        self.assertEqual(answer["remote_status"],"ended")
+        self.assertFalse(self.g.software.online_pairs)
+        self.assertEqual(len(self.calls),1)
+
+    async def test_personal_no_qwen_key_or_replay_even_after_restart(self):
+        self.grant(permanent=True)
+        self.personal()
+        self.personal("qwen")
+        ag,q=await self.current(),await self.current("qwen")
+        (self.root/"BIAN_QWEN_KEY").unlink()
+        await self.restart()
+        state=await self.state()
+        self.assertEqual(state["remote"],dict(ag=True,qwen=False))
+        self.assertEqual(state["remote_owner"],dict(ag=ag["owner_grant"]))
+        self.assertEqual((await self.raw(await self.question(q))).status,403)
+        request=await self.question(ag,"start")
+        for extra in (dict(history=[]),dict(model="other"),dict(windows="0"*64),dict(proof="0"*64)):
+            self.assertIn((await self.raw(dict(request,**extra))).status,(400,403))
+        first=await self.act(request)
+        self.assertEqual(first["via"],"gemini")
+        self.assertEqual((await self.raw(request)).status,409)
+        await self.restart()
+        self.assertEqual((await self.raw(dict(request,view=(await self.state())["view"]))).status,409)
+        self.assertEqual(len(self.calls),1)
+        self.assertNotIn(ag["owner_grant"],str(self.payloads))
+        await self.g.meter.drain()
+        self.assertNotIn(ag["owner_grant"],(self.root/"usage").read_text())
+
+    async def test_personal_ag_twenty_shared_with_page_across_restarts_and_no_local_fallback(self):
+        self.grant(permanent=True)
+        self.cfg["cloud_calls_per_day"]=20
+        await self.restart()
+        page,_=await self.issue("ag")
+        await self.act(await self.question(page))
+        self.personal()
+        self.personal("qwen")
+        ag=await self.current()
+        for _ in range(19):
+            self.assertEqual((await self.act(await self.question(ag)))["via"],"gemini")
+        await self.restart()
+        self.personal(enable=False)
+        self.personal()
+        denied=await self.act(await self.question(await self.current()))
+        self.assertIn("日限",denied["message"])
+        self.assertEqual(len(self.calls),20)
+        self.assertEqual((await self.act(await self.question(await self.current("qwen"))))["via"],"qwen")
+        self.assertEqual(len(self.calls),21)
 
     async def test_domestic_ids_and_model_bound_pages(self):
         old,_=await self.issue()

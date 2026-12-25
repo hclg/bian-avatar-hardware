@@ -12,7 +12,7 @@ if (args.Length==4 && args[1]=="brain") {
             _=>{},CancellationToken.None,localOnly:true));
     return;
 }
-if(args.Length==4 && args[1] is "preference" or "topic" or "fast" or "transition"){
+if(args.Length==4 && args[1] is "preference" or "topic" or "fast" or "transition" or "personal"){
     var source=$"https://localhost:{port}";
     using var certificate=System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPem(
         System.IO.File.ReadAllText("cert.pem"));
@@ -22,6 +22,38 @@ if(args.Length==4 && args[1] is "preference" or "topic" or "fast" or "transition
             cert!=null&&certificate.RawData.AsSpan().SequenceEqual(cert.RawData)
     });
     if(client.Automatic)throw new Exception();
+    if(args[1]=="personal"){
+        await OwnerChecks.Run();
+        var personalState=await client.State();
+        bool transition=args[2]=="transition_ag";
+        if(!client.Allowed("ag")||client.HasPage("ag")||client.Allowed("qwen")==transition||
+            personalState["model"]!.GetValue<bool>()!=transition||personalState["deep_model"]?.ToString()!="gemini-test")
+            throw new Exception();
+        bool visible=false;
+        var first=await client.Send(personalState,"chat","怎样规划一个花园",provider:"ag",continuous:true,
+            progress:s=>visible=s.Contains("模拟回答"));
+        if(!visible||first["via"]?.ToString()!="gemini"||first["online_ref"]==null)throw new Exception();
+        var rule=await client.Send(await client.State(),"chat","你能做什么",provider:"ag",continuous:true);
+        if(rule["remote_status"]?.ToString()!="local"||rule["online_ref"]==null)throw new Exception();
+        var error=await client.Send(personalState,"chat","限流测试",provider:"ag",continuous:true);
+        if(error["outcome"]?.ToString()!="unknown"||error["online_ref"]==null)throw new Exception();
+        var follow=await client.Send(personalState,"chat","再补充两点",provider:"ag",continuous:true);
+        if(follow["via"]?.ToString()!="gemini"||follow["online_ref"]==null)throw new Exception();
+        await client.EndRemote();
+        if(!transition){
+            var fast=await client.Send(personalState,"chat","讲个故事",provider:"qwen",continuous:true);
+            var more=await client.Send(personalState,"chat","故事的结尾呢",provider:"qwen",continuous:true);
+            if(fast["via"]?.ToString()!="qwen"||more["online_ref"]==null)throw new Exception();
+        }
+        Console.WriteLine("revoke");
+        if(Console.ReadLine()!="revoked")throw new Exception();
+        try{await client.Send(personalState,"chat","不应派发",provider:"ag",continuous:true);throw new Exception();}
+        catch(System.Net.Http.HttpRequestException e) when(e.StatusCode==System.Net.HttpStatusCode.Forbidden){}
+        await client.State();
+        if(client.Allowed("ag")||client.Allowed("qwen")==transition)throw new Exception();
+        Console.WriteLine("verified");
+        return;
+    }
     if(args[1] is "fast" or "transition"){
         var current=await client.State();
         bool transition=args[1]=="transition";

@@ -1,5 +1,7 @@
 # 彼岸 · 赋身实体工程 (Avatar Genesis)
 
+> [永久软件码自用、Gemini 连续对话和硅基流动快答](docs/PERSONAL_REMOTE.md) · 原码按提供方开通与撤销、过渡网关先行、无本地模型切换与回退。
+
 > **无需机器人即可开始** · [PC 和网页首次启动](docs/SOFTWARE.md) · [双端能力、权限与回执](docs/PARITY.md) · [问候复核、首用与截图](docs/GREETINGS.md) · [原样复述与跨端续聊](docs/CONTINUITY.md) · [自动切换与截图](docs/SESSION_EVIDENCE.md) · [首轮证据](docs/PARITY_EVIDENCE.md) · [旧车兼容与 OTA 预检](docs/OTA_READINESS.md)
 
 > [云端伴侣与 Windows 协同](docs/CLOUD.md) 支持电脑关机时使用独立的中文网页。需单独授权，设备交互要求机器人已连接。功能默认关闭。保留现有站点和手控请先看[后端隔离预检](docs/PREVIEW.md)。

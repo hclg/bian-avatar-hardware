@@ -391,7 +391,7 @@ def _build(args, out):
         files = ["server/bian_" + name + ".py" for name in MODULES] + [
             "server/addressee_detector.py","runtime/requirements.lock","scripts/bian_kit.py",
             "scripts/bian_init.py","runtime/ops/Caddyfile.software","runtime/model-free.example.toml",
-            "docs/BOOK_BACKUP.md","docs/MODEL_FREE.md",
+            "docs/BOOK_BACKUP.md","docs/MODEL_FREE.md","docs/PERSONAL_REMOTE.md",
         ] + ["runtime/companion/"+name for name in ("index.html","app.js","app.css","star.png","pair.png")]
         (out/"runtime").mkdir()
         if profile=="transition-ag":

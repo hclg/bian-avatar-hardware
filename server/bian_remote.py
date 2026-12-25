@@ -1,4 +1,4 @@
-"""Independent, expiring approvals for a particular software page and provider.
+"""Independent approvals for one software page or the current personal permanent code.
 
 Only the offline administrator CLI issues approvals. A request contains the
 hash of a random page proof, never the proof itself or the software code.
@@ -8,9 +8,11 @@ from contextlib import closing
 import hmac
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import time
 import tomllib
+from typing import NamedTuple
 
 from bian_identity import digest
 
@@ -23,6 +25,76 @@ def binding(cfg, owner, provider):
     version="transition-ag-v1" if cfg.get("gateway_inference")=="transition_ag" else "remote-v1"
     return digest("|".join((version, cfg["owner_origin"], owner, provider,
                             item["url"].rstrip("/"), item["model"])))
+
+
+class OwnerAccess(NamedTuple):
+    owner: str
+    provider: str
+    grant: str
+
+
+def owner_target(cfg, owner, provider):
+    # Use the same ledger as legacy page grants. A different profile or
+    # destination must be explicitly approved again, even with the same code.
+    limit = cfg.get("cloud_calls_per_day")
+    if provider == "ag" and (type(limit) is not int or not 1 <= limit <= 20):
+        raise ValueError("personal Gemini requires a daily limit of at most 20")
+    ledger = cfg["budget_database" if provider == "ag" else "qwen_budget_database"]
+    return digest("personal-v1|" + binding(cfg, owner, provider) + "|" + str(Path(ledger).absolute()))
+
+
+def change_owner(cfg, provider, *, enable, verified=False):
+    """Offline only. Never read the plaintext code or rewrite its lifetime."""
+    from bian_owner import SOFTWARE, scope, settings, valid_owner
+    from bian_providers import remote_config
+    path, origin = settings(cfg)
+    if (provider not in PROVIDERS or path.is_symlink() or cfg.get("software_only") is not True
+            or cfg.get("software_owner") is not True or cfg.get("gateway_inference") not in ("off","transition_ag")):
+        raise ValueError()
+    if enable and (verified is not True or provider not in remote_config(cfg)):
+        raise ValueError()
+    with closing(sqlite3.connect(path.as_uri()+"?mode=rw",uri=True)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS owner_remote_grants "
+                   "(provider TEXT PRIMARY KEY, target TEXT NOT NULL, grant_id TEXT NOT NULL)")
+        db.execute("DELETE FROM owner_remote_grants WHERE provider=?", (provider,))
+        # No surviving fallback proof when switching modes or withdrawing access.
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_pages'").fetchone():
+            db.execute("UPDATE remote_pages SET until=0 WHERE provider=?", (provider,))
+        if enable:
+            current = valid_owner(db, SOFTWARE, scope(SOFTWARE,digest(origin)), time.time())
+            if not current or current[1] is not None:
+                raise ValueError()
+            db.execute("INSERT INTO owner_remote_grants VALUES(?,?,?)",
+                       (provider,owner_target(cfg,current[0],provider),secrets.token_hex(16)))
+
+
+def owner_grants(path, cfg, owner):
+    """Return only opaque grant generations. Recheck the permanent marker on every use."""
+    from bian_owner import SOFTWARE, scope, valid_owner
+    if (path.is_symlink() or cfg.get("software_only") is not True or cfg.get("software_owner") is not True
+            or cfg.get("gateway_inference") not in ("off","transition_ag")):
+        return {}
+    try:
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=.015)) as db:
+            db.execute("BEGIN")
+            current = valid_owner(db, SOFTWARE, scope(SOFTWARE,digest(cfg["owner_origin"])), time.time())
+            if not current or current[1] is not None or not hmac.compare_digest(current[0],owner):
+                return {}
+            rows = db.execute("SELECT provider,target,grant_id FROM owner_remote_grants").fetchall()
+    except (sqlite3.Error,ValueError,TypeError,KeyError,OSError):
+        return {}
+    result = {}
+    for provider,target,grant in rows:
+        try:
+            if (provider in PROVIDERS and cfg[provider]["enabled"] is True
+                    and (provider == "ag" or cfg["gateway_inference"] == "off")
+                    and re.fullmatch("[a-f0-9]{32}",grant)
+                    and hmac.compare_digest(target,owner_target(cfg,owner,provider))):
+                result[provider] = grant
+        except (ValueError,TypeError,KeyError,OSError):
+            continue
+    return result
 
 
 def ticket(cfg, owner, provider, page, issued):
@@ -91,26 +163,31 @@ def expires(path,cfg,access,*,release=False):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("approve","revoke"))
+    parser.add_argument("action",choices=("approve","revoke","owner-enable","owner-disable"))
     parser.add_argument("config",type=Path)
     parser.add_argument("--provider",choices=PROVIDERS,required=True)
-    parser.add_argument("--request-file",type=Path,required=True)
-    parser.add_argument("--verified-individual",action="store_true",help="verified individual identity and exclusive page")
-    parser.add_argument("--minutes",type=int,default=15)
+    parser.add_argument("--request-file",type=Path)
+    parser.add_argument("--verified-individual",action="store_true",help="verified individual and exclusive page or permanent code")
+    parser.add_argument("--minutes",type=int)
     args=parser.parse_args()
     try:
         from bian_runtime import storage
         with args.config.open("rb") as source:
             config=tomllib.load(source)
         storage(config)
-        if args.request_file.is_symlink() or not args.request_file.is_file():
-            raise ValueError()
-        with args.request_file.open("rb") as source:
-            request=source.read(256)
-        if len(request)>=256:
-            raise ValueError()
-        change(config,args.provider,request.decode("ascii").strip(),approve=args.action=="approve",
-               verified=args.verified_individual,minutes=args.minutes)
+        if args.action.startswith("owner-"):
+            if args.request_file is not None or args.minutes is not None:
+                raise ValueError()
+            change_owner(config,args.provider,enable=args.action=="owner-enable",verified=args.verified_individual)
+        else:
+            if not args.request_file or args.request_file.is_symlink() or not args.request_file.is_file():
+                raise ValueError()
+            with args.request_file.open("rb") as source:
+                request=source.read(256)
+            if len(request)>=256:
+                raise ValueError()
+            change(config,args.provider,request.decode("ascii").strip(),approve=args.action=="approve",
+                   verified=args.verified_individual,minutes=15 if args.minutes is None else args.minutes)
     except (OSError,sqlite3.Error,KeyError,TypeError,ValueError):
         raise SystemExit("No change confirmed. Verify provider, target, request, expiry and administrator approval.") from None
     print("Remote permission updated locally. Software code and lifetime unchanged.")

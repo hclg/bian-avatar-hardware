@@ -364,7 +364,8 @@ async def run(args,root,stack,mobile):
         await ask("比较两条徒步路线的利弊","合成回复ag","ag","smart-once")
         await ask("分析雨后气温变化","合成回复qwen","qwen","qwen-once")
         await ask("截断测试","未加入历史","qwen","qwen-start")
-        assert await loc("#onlineMode").input_value()==""
+        # An incomplete answer neither joins history nor changes the selected model.
+        assert await loc("#onlineMode").input_value()=="qwen-start"
         await ask("缺尾测试","未返回可用正文","qwen","qwen-start")
         await p.select_option("#onlineMode","qwen-start")
         await p.fill("#text","取消测试")
