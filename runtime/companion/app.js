@@ -64,7 +64,9 @@ function logout(note="") {
     localDraft=appliedDraft="";
     resetPage();
     token=""; generation++; poll++; sequence++; pending=false; state=null;
-    for (const name of ["text","words","token"]) el(name).value="";
+    for (const name of ["text","words","token","recoverToken","recoverPassword","recoverRepeat"]) el(name).value="";
+    el("recoverLocal").open=false;
+    badge("recoverNote","");
     el("messages").replaceChildren();
     el("receipt").textContent="尚未发送操作";
     el("receipt").className="";
@@ -730,6 +732,7 @@ async function action(op,text) {
 }
 el("loginForm").onsubmit=async e=>{
     e.preventDefault();
+    clearRecovery();
     generation++;
     thread=crypto.randomUUID().replaceAll("-","");
     token=el("token").value.trim();el("token").value="";
@@ -949,16 +952,30 @@ function resetStorage(){
     el("fileStatus").textContent="";
     vault=null;book=[];storageStatus("默认仅本页保留。");
 }
+async function deriveVault(code){
+    const input=await crypto.subtle.importKey("raw",encode(code),"HKDF",false,["deriveKey","deriveBits"]);
+    const params=purpose=>({name:"HKDF",hash:"SHA-256",salt:encode(location.origin),info:encode("bian-book-v1/"+purpose)});
+    const key=await crypto.subtle.deriveKey(params("data"),input,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+    const id=await crypto.subtle.deriveBits(params("slot"),input,128);
+    const slot="bian.book."+Array.from(new Uint8Array(id),x=>x.toString(16).padStart(2,"0")).join("");
+    return {key,slot};
+}
+async function decryptCopy(copy,key){
+    if(typeof copy!=="string"||copy.length>400000)throw Error();
+    const bytes=new Uint8Array(JSON.parse(copy));
+    const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)},key,bytes.slice(12));
+    const entries=JSON.parse(new TextDecoder().decode(raw));
+    if(!Array.isArray(entries)||entries.length>100||!entries.every(({kind,text,due})=>
+        ["queue","notes"].includes(kind)&&typeof text==="string"&&text.length<=120&&
+        (due===null||Number.isSafeInteger(due)&&due>0)))throw Error();
+    return entries;
+}
 async function initStorage(){
     const stamp=generation;
     resetStorage();
     try{
-        const input=await crypto.subtle.importKey("raw",encode(token),"HKDF",false,["deriveKey","deriveBits"]);
-        const params=purpose=>({name:"HKDF",hash:"SHA-256",salt:encode(location.origin),info:encode("bian-book-v1/"+purpose)});
-        const key=await crypto.subtle.deriveKey(params("data"),input,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
-        const id=await crypto.subtle.deriveBits(params("slot"),input,128);
+        const {key,slot}=await deriveVault(token);
         if(generation!==stamp)return;
-        const slot="bian.book."+Array.from(new Uint8Array(id),x=>x.toString(16).padStart(2,"0")).join("");
         const copy=localStorage.getItem(slot);
         vault={key,slot,copy,active:false};
         storageStatus(copy===null?"仅本页保留，尚未保存。":"有加密副本。请恢复或删除后再保存。");
@@ -1012,13 +1029,7 @@ el("restoreLocal").onclick=async()=>{
     const store=vault, previous=book;
     if(!store||store.active||!store.copy)return;
     try{
-        if(store.copy.length>400000)throw Error();
-        const bytes=new Uint8Array(JSON.parse(store.copy));
-        const raw=await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12)},store.key,bytes.slice(12));
-        const entries=JSON.parse(new TextDecoder().decode(raw));
-        if(!Array.isArray(entries)||entries.length>100||!entries.every(({kind,text,due})=>
-            ["queue","notes"].includes(kind)&&typeof text==="string"&&text.length<=120&&
-            (due===null||Number.isSafeInteger(due)&&due>0)))throw Error();
+        const entries=await decryptCopy(store.copy,store.key);
         if(conflict(store)||book!==previous||store.active)return;
         if((book.length||store.retry)&&!confirm("副本有 "+entries.length+" 项。恢复会替换本页 "+book.length+
             " 项，未保存的更改会丢失。建议先取消并导出本页备份。确认替换吗？"))return;
@@ -1238,6 +1249,61 @@ el("filePrepare").onclick=async()=>{
         el("fileInputs").hidden=false;
         badge("fileHint",s.exporting?"未导出。请检查授权、列表变化和疑似凭据，重新打开后再试。":
             "无法验证。请检查口令、文件、授权和列表状态。未更改本页。","warn");
+    }
+};
+
+let recoverBusy=false;
+function clearRecovery(note=""){
+    for(const id of ["recoverToken","recoverPassword","recoverRepeat"])el(id).value="";
+    el("recoverLocal").open=false;
+    badge("recoverNote",note);
+}
+el("recoverCancel").onclick=()=>clearRecovery("已取消，未导出，原浏览器数据未被修改。");
+el("recoverLocal").ontoggle=()=>{
+    if(!el("recoverLocal").open)for(const id of ["recoverToken","recoverPassword","recoverRepeat"])el(id).value="";
+};
+el("recoverForm").onsubmit=async e=>{
+    e.preventDefault();
+    if(recoverBusy||!el("panel").hidden)return;
+    const oldCode=el("recoverToken").value.trim();
+    const password=el("recoverPassword").value;
+    const repeat=el("recoverRepeat").value;
+    for(const id of ["recoverToken","recoverPassword","recoverRepeat"])el(id).value="";
+    if(!/^[A-Za-z0-9_-]{43}$/.test(oldCode)){
+        badge("recoverNote","请填写本人持有的 43 位旧软件码。若已遗失旧码，本机密文无法恢复。","hint warn");return;
+    }
+    if(!password||password!==repeat||Array.from(password.trim()).length<12||
+       password.includes(oldCode)||/^[a-z0-9_-]{43}$/i.test(password.trim())){
+        badge("recoverNote","请检查独立备份口令：两次输入须相同，至少 12 字，不能含访问码。原浏览器数据未被修改。","hint warn");return;
+    }
+    recoverBusy=true;
+    el("recoverExport").disabled=true;
+    badge("recoverNote","正在本机解锁旧副本，不会联网…","hint");
+    try{
+        const {key,slot}=await deriveVault(oldCode);
+        const copy=localStorage.getItem(slot);
+        if(copy===null){
+            badge("recoverNote","此浏览器未找到该旧码对应的本机副本。若未曾开启保存、已清理站点数据或更换了浏览器，则无法恢复。","hint warn");return;
+        }
+        let entries;
+        try{entries=await decryptCopy(copy,key);}
+        catch{badge("recoverNote","无法用此旧码在本机解密副本，原浏览器数据未被修改。","hint warn");return;}
+        if(!entries.length){
+            badge("recoverNote","该旧码的本机副本为空，没有可导出的便签或待办，原浏览器数据未被修改。","hint warn");return;
+        }
+        let blob;
+        try{blob=await sealBook(entries,password);}
+        catch{badge("recoverNote","未导出。副本中可能含疑似凭据或格式异常，原浏览器数据未被修改。","hint warn");return;}
+        const link=document.createElement("a");
+        link.href=URL.createObjectURL(blob);
+        link.download="bian-recover-"+Date.now()+".bian";
+        try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(link.href),10000);}
+        badge("recoverNote","已在本机导出加密备份（"+bookCounts(entries)+"），未联网、未登录、未改动原浏览器副本。请用新软件码登录后，在「记忆 → 换码前备份 → 预览与导入」中核对导入。","hint");
+    }catch{
+        badge("recoverNote","浏览器无法在本机解锁副本，未导出，原浏览器数据未被修改。","hint warn");
+    }finally{
+        recoverBusy=false;
+        el("recoverExport").disabled=false;
     }
 };
 

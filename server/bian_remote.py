@@ -32,7 +32,7 @@ def ticket(cfg, owner, provider, page, issued):
 
 def change(cfg, provider, request, *, approve=False, verified=False, minutes=15):
     """One active page per provider. Never modify the owner or its expiry."""
-    from bian_owner import SOFTWARE, scope, settings
+    from bian_owner import SOFTWARE, scope, settings, valid_owner
     path, origin = settings(cfg)
     if (provider not in PROVIDERS or path.is_symlink() or cfg.get("software_only") is not True
             or cfg.get("software_owner") is not True or (cfg.get("gateway_inference") != "off"
@@ -42,12 +42,11 @@ def change(cfg, provider, request, *, approve=False, verified=False, minutes=15)
     _, issued, page, _ = request.split(".")
     with closing(sqlite3.connect(path.as_uri()+"?mode=rw",uri=True)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT binding,token,until FROM owner WHERE id=?",(SOFTWARE,)).fetchone()
         now = time.time()
-        if (not row or row[0]!=scope(SOFTWARE,digest(origin)) or row[2]<=now
-                or not hmac.compare_digest(ticket(cfg,row[1],provider,page,issued), request)):
+        grant = valid_owner(db, SOFTWARE, scope(SOFTWARE,digest(origin)), now)
+        if not grant or not hmac.compare_digest(ticket(cfg,grant[0],provider,page,issued), request):
             raise ValueError()
-        target = binding(cfg,row[1],provider)
+        target = binding(cfg,grant[0],provider)
         if not approve:
             if not disable(db,target,page):
                 raise ValueError()
@@ -60,8 +59,11 @@ def change(cfg, provider, request, *, approve=False, verified=False, minutes=15)
         db.execute("CREATE TABLE IF NOT EXISTS remote_pages (provider TEXT, target TEXT, page TEXT PRIMARY KEY, until INTEGER)")
         db.execute("UPDATE remote_pages SET until=0 WHERE provider=?",(provider,))
         # A retired proof cannot be made live by approving an old request again.
+        deadline = int(now)+60*minutes
+        if grant[1] is not None:
+            deadline = min(grant[1], deadline)
         db.execute("INSERT INTO remote_pages VALUES(?,?,?,?)",
-                   (provider,target,page,min(row[2],int(now)+60*minutes)))
+                   (provider,target,page,deadline))
 
 
 def disable(db,target,page):

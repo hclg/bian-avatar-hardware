@@ -26,6 +26,20 @@
     </form>
     <p class="hint" role="status" id="loginNote">刷新或退出后需重新输入，聊天记录会清空。请勿输入设备密钥。</p>
     <details><summary>没有软件码或已过期？</summary><p>托管用户请向维护者领取有效软件码。自建用户首次运行随包的 bian_init.py software 后，从 owner-once.txt 读取限时软件码。聊天无需绑定机器人。自由问答需要已配置并获准的模型，连接后请核对回答端。</p></details>
+    <details id="recoverLocal">
+      <summary>旧码已过期？仅在本机导出旧便签与待办备份</summary>
+      <p>仅在原浏览器本机解密旧副本并下载加密备份文件，不会联网、不提交旧码或内容、不重新登录，也不修改或清除原浏览器副本。下载后请用新软件码登录，在「记忆 → 换码前备份 → 预览与导入」中核对导入。若已遗失旧码、清理站点数据、更换浏览器或未曾开启保存，则无法恢复。</p>
+      <form id="recoverForm" autocomplete="off">
+        <label>旧软件码<input id="recoverToken" type="password" maxlength="64" autocomplete="off" spellcheck="false" placeholder="仅本机解锁旧副本"></label>
+        <label>独立备份口令<input id="recoverPassword" type="password" maxlength="128" autocomplete="new-password" spellcheck="false" placeholder="至少 12 字，勿用访问码"></label>
+        <label>再次输入口令<input id="recoverRepeat" type="password" maxlength="128" autocomplete="new-password" spellcheck="false"></label>
+        <div class="vaultTools">
+          <button id="recoverExport" class="primary">本机解锁并导出备份</button>
+          <button id="recoverCancel" type="button">取消</button>
+        </div>
+      </form>
+      <p class="hint" id="recoverNote" role="status"></p>
+    </details>
   </section>
   <div id="panel" hidden>
     <nav aria-label="主菜单">

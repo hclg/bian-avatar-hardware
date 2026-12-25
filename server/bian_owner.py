@@ -93,17 +93,50 @@ def scope(ident, fingerprint):
 SOFTWARE = "software-owner-v1"
 
 
-def provision(cfg, device=None, client=None, output=None, hours=24, *, software=False, personal=False, online=False):
+def valid_owner(db, ident, expected_binding, now):
+    """Return (token_digest, until_or_none) if active, else None.
+
+    Missing, NULL or malformed expiry fields never become permanent unless
+    backed by an explicit matching permanent_owner row for SOFTWARE only.
+    """
+    row = db.execute("SELECT binding,token,until FROM owner WHERE id=?", (ident,)).fetchone()
+    if not row or row[0] != expected_binding or not isinstance(row[1], str) or not row[1]:
+        return None
+    until = row[2]
+    if type(until) is int:
+        return (row[1], until) if until > now else None
+    if until is None and ident == SOFTWARE:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='permanent_owner'").fetchone():
+            return None
+        perm = db.execute("SELECT binding,token FROM permanent_owner WHERE id=?", (ident,)).fetchone()
+        if (perm and perm[0] == expected_binding
+                and isinstance(perm[1], str) and hmac.compare_digest(perm[1], row[1])):
+            return (row[1], None)
+    return None
+
+
+def provision(cfg, device=None, client=None, output=None, hours=None, *,
+              software=False, personal=False, online=False, permanent=False):
     """Local CLI only. The device key never becomes a browser credential."""
     path, origin = settings(cfg) or (None,None)
+    if permanent:
+        if not software or not output or personal or online or hours is not None:
+            raise ValueError("permanent grant is only for an ordinary software code without hours or extra scopes")
+    else:
+        hours = 24 if hours is None else hours
+        if type(hours) is not int or not 1 <= hours <= 168:
+            raise ValueError("invalid owner settings")
     if output and cfg.get("gateway_inference")=="transition_ag":
-        raise ValueError("transition keeps the existing software grant")
+        if not permanent:
+            raise ValueError("transition keeps the existing software grant")
+        if not path or not path.is_file():
+            raise ValueError("transition requires existing software identity storage")
     if personal and (not software or not output):
         raise ValueError('personal continuation requires a new, individual software grant')
     if online and (not software or not output or "gateway_inference" in cfg or cfg.get("software_only") is not True
                    or cfg.get("ag",{}).get("enabled") is not True):
         raise ValueError("online chat needs a new software grant on an enabled software-only gateway")
-    if not path or path.is_symlink() or not 1 <= hours <= 168:
+    if not path or path.is_symlink():
         raise ValueError("invalid owner settings")
     if software:
         if cfg.get("software_owner") is not True or device is not None or client is not None:
@@ -119,24 +152,36 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
         db.execute("CREATE TABLE IF NOT EXISTS owner (id TEXT PRIMARY KEY, binding TEXT, token TEXT, until INTEGER)")
         db.execute("CREATE TABLE IF NOT EXISTS personal_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS online_owner (id TEXT PRIMARY KEY, token TEXT NOT NULL)")
+        if permanent:
+            db.execute("CREATE TABLE IF NOT EXISTS permanent_owner (id TEXT PRIMARY KEY, binding TEXT NOT NULL, token TEXT NOT NULL)")
         db.execute("BEGIN IMMEDIATE")
+        fingerprint = identity.digest(origin) if software else (registration(cfg,ident) if output else None)
+        if permanent:
+            existing = valid_owner(db, ident, scope(ident, fingerprint), time.time())
+            if existing and existing[1] is None:
+                raise ValueError("permanent software grant already active; revoke first to rotate")
         if software and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_pages'").fetchone():
             db.execute("DELETE FROM remote_pages")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='permanent_owner'").fetchone():
+            db.execute("DELETE FROM permanent_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM personal_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM online_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM owner WHERE id=?", (ident,))
         if output is None:
             return
-        fingerprint = identity.digest(origin) if software else registration(cfg,ident)
         if not fingerprint:
             raise ValueError("registration unavailable")
         token = secrets.token_urlsafe(32)
-        db.execute("INSERT INTO owner VALUES(?,?,?,?)",
-                   (ident,scope(ident,fingerprint),identity.digest(token),int(time.time())+hours*3600))
+        binding = scope(ident,fingerprint)
+        token_digest = identity.digest(token)
+        until = None if permanent else int(time.time())+hours*3600
+        db.execute("INSERT INTO owner VALUES(?,?,?,?)", (ident,binding,token_digest,until))
+        if permanent:
+            db.execute("INSERT INTO permanent_owner VALUES(?,?,?)", (ident,binding,token_digest))
         if personal:
-            db.execute("INSERT INTO personal_owner VALUES(?,?)",(ident,identity.digest(token)))
+            db.execute("INSERT INTO personal_owner VALUES(?,?)",(ident,token_digest))
         if online:
-            db.execute("INSERT INTO online_owner VALUES(?,?)",(ident,identity.digest(token)))
+            db.execute("INSERT INTO online_owner VALUES(?,?)",(ident,token_digest))
         with os.fdopen(os.open(output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as target:
             target.write(token+"\n")
             target.flush()
@@ -145,7 +190,7 @@ def provision(cfg, device=None, client=None, output=None, hours=24, *, software=
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation",choices=("grant","revoke"))
+    parser.add_argument("operation",choices=("grant","revoke","permanent"))
     parser.add_argument("config",type=Path)
     parser.add_argument("--software",action="store_true",help="independent, chat only; no device rights")
     parser.add_argument("--online-chat",action="store_true",help="allow explicit Gemini selection on a new software grant")
@@ -153,17 +198,18 @@ def main():
     parser.add_argument("--device")
     parser.add_argument("--client")
     parser.add_argument("--output",type=Path)
-    parser.add_argument("--hours",type=int,default=24)
+    parser.add_argument("--hours",type=int,default=None)
     args = parser.parse_args()
-    if bool(args.output) != (args.operation == "grant"):
-        parser.error("use a new --output file only for grant")
+    if bool(args.output) != (args.operation in ("grant","permanent")):
+        parser.error("use a new --output file only for grant or permanent")
     try:
         from bian_runtime import storage
         with args.config.open("rb") as file:
             cfg = tomllib.load(file)
         storage(cfg)
         provision(cfg,args.device,args.client,args.output,args.hours,software=args.software,
-                  personal=args.personal_continuation,online=args.online_chat)
+                  personal=args.personal_continuation,online=args.online_chat,
+                  permanent=args.operation=="permanent")
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):
         raise SystemExit("Owner change unconfirmed. Check target, paths, permissions and registration.") from None
     print("Owner change committed locally.")
@@ -243,9 +289,8 @@ class Console:
             # Concurrent page checks can race WAL startup/last-close. Even a
             # short SQLITE_BUSY must not look like revocation and erase drafts.
             with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro",uri=True,timeout=.015 if standalone else 0)) as db:
-                row = db.execute("SELECT binding,token,until FROM owner WHERE id=?", (self.ident,)).fetchone()
-            return bool(row and row[0] == scope(self.ident,fingerprint)
-                        and hmac.compare_digest(digest,row[1]) and time.time() < row[2]
+                grant = valid_owner(db, self.ident, scope(self.ident, fingerprint), time.time())
+            return bool(grant and hmac.compare_digest(digest, grant[0])
                         and digest != fingerprint
                         and (not self.g.link.token or digest != identity.digest(self.g.link.token)))
         except sqlite3.OperationalError as error:
