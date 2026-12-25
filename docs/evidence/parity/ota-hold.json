@@ -1,0 +1,42 @@
+{
+  "result": "HOLD",
+  "offline_build_verified": true,
+  "release_allowed": false,
+  "ota_required_for_ui": false,
+  "board_access": false,
+  "health_report_matches": false,
+  "version": "3.2.0",
+  "images": {
+    "bian.bin": "7ce7440653a833d7aa7759fdcb00741f58476c32a00141bb6b3496743e42543a",
+    "bootloader.bin": "f3d66500236ee9a7fe5530abbb4b547ea6b81238a33525b614d2e3123a268b3f",
+    "ota_data_initial.bin": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f",
+    "partition-table.bin": "4811619cacae08ef2e0e71b7220c6033a346ca5da7ca179082408c963ef530b5"
+  },
+  "blockers": [
+    "unsigned build",
+    "no release authorization",
+    "post-boot health unverified",
+    "unverified board target",
+    "unverified board board",
+    "unverified board flash_mib",
+    "unverified board screen",
+    "unverified board sda",
+    "unverified board scl",
+    "unverified board bus_hz",
+    "unverified board pca_address",
+    "unverified board pwm_hz",
+    "unverified board channels",
+    "missing driver_and_wiring_verified",
+    "missing independent_stop_verified",
+    "missing stable_slot_verified",
+    "missing nvs_backup_verified",
+    "missing rollback_bootloader_verified",
+    "missing identity_and_tls_verified",
+    "missing production_key_verified",
+    "missing recovery_rehearsed",
+    "stop-only firmware cannot preserve manual driving",
+    "unknown running slot",
+    "unknown or incompatible partition table",
+    "unknown running version"
+  ]
+}

@@ -36,6 +36,17 @@ class DesktopStop(runtime.Offline):
         self.assertTrue(self.hub.authorized)
         self.assertFalse(self.launches or self.hub.session.messages)
 
+    async def test_native_owner_protocol_and_local_only(self):
+        binary = await build_client(self)
+        await self.add_hub(llm=dict(cloud=True, url="https://count.invalid", model="test"),
+                           cloud_calls_per_day=1, budget_database=str(self.journal.with_name("local-quota")))
+        port = str(self.pc.port)
+        with patch.object(self.hub.provider, "chat") as model:
+            result = await run_client(binary, port, "companion", BIAN_HUB_PORT=port,
+                                      BIAN_ROVER_URL=str(self.server.make_url("/")))
+        model.assert_not_called()
+        self.assertIn("本机主模型", result)
+
     async def test_desktop_cost_is_owned_by_hub(self):
         from bian_meter import budget_snapshot, combined
 
@@ -146,7 +157,8 @@ class DesktopStop(runtime.Offline):
 
 
 if __name__ == "__main__":
-    unittest.main(defaultTest=["DesktopStop.test_desktop_pairing_is_two_explicit_operations",
+    unittest.main(defaultTest=["DesktopStop.test_native_owner_protocol_and_local_only",
+                               "DesktopStop.test_desktop_pairing_is_two_explicit_operations",
                                "DesktopStop.test_desktop_stop_fences_voice",
                                "DesktopStop.test_desktop_cost_is_owned_by_hub",
                                "DesktopStop.test_private_condition_and_cancel_have_distinct_delivery_ids"])

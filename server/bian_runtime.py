@@ -14,13 +14,13 @@ from bian_gateway import Gateway
 from bian_assets import ASR_FILES, TTS_FILES, configure, require_files
 from bian_hub import Hub
 from bian_media import Codec
-from bian_providers import Providers
+from bian_providers import Providers, page_profile
 
 
 def storage(config):
     """Protect SQLite files and their sidecars from accidental journal appends."""
     occupied = []
-    for key in ("registry", "database", "budget_database", "owner_database", "journal"):
+    for key in ("registry", "database", "budget_database", "qwen_budget_database", "owner_database", "journal"):
         value = config.get(key)
         if value is None or (key=="database" and value==":memory:"):
             continue
@@ -46,13 +46,21 @@ def storage(config):
 
 
 def check(config):
+    if ((Path(__file__).resolve().parents[1]/"runtime/model-free").exists()
+            and config.get("gateway_inference")!="off"):
+        raise ValueError("model-free media requires gateway_inference off")
+    if ((Path(__file__).resolve().parents[1]/"runtime/transition-ag").exists()
+            and config.get("gateway_inference")!="transition_ag"):
+        raise ValueError("transition media requires transition_ag")
+    if "gateway_inference" in config:
+        page_profile(config)
     configure(config)
     role = config["role"]
     if role not in ("gateway", "hub"):
         raise ValueError("invalid role")
-    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat"}.intersection(config):
+    if role == "gateway" and {"hub_timing", "planner", "rule_conditions", "prefer_rules", "profile", "hindsight", "database", "bridge_url", "owner_chat", "software_chat", "automatic_chat"}.intersection(config):
         raise ValueError("profiles, tasks and memory belong on the Windows Hub")
-    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing", "owner_database", "owner_origin"}.intersection(config):
+    if role == "hub" and {"bridge", "registry", "advertise", "libopus", "voice_timing", "owner_database", "owner_origin", "software_only", "software_owner"}.intersection(config):
         raise ValueError("device and speech settings belong on the gateway")
     if "condition_reads" in config and (role != "gateway" or type(config["condition_reads"]) is not bool
             or config["condition_reads"] and config.get("bridge") is not True):
@@ -66,6 +74,7 @@ def check(config):
     ports = (
         [config.get("hub_port", 8010)]
         if role == "hub"
+        else [config.get("voice_port", 8000)] if config.get("software_only") is True
         else [config.get("voice_port", 8000), config.get("ota_port", 8003)]
     )
     if any(type(n) is not int or not 1 <= n <= 65535 for n in ports) or len(set(ports)) != len(ports):
@@ -75,6 +84,18 @@ def check(config):
     if config.get("require_voice") and not (config.get("asr") and config.get("tts")):
         raise ValueError("missing ASR or TTS")
     storage(config)
+    if config.get("gateway_inference")=="transition_ag":
+        from bian_owner import SOFTWARE, settings
+        existing=settings(config)
+        if not existing:
+            raise ValueError("transition requires existing software identity storage")
+        owner,_=existing
+        try:
+            with closing(sqlite3.connect(owner.as_uri()+"?mode=ro",uri=True,timeout=.15)) as db:
+                if not db.execute("SELECT 1 FROM owner WHERE id=?",(SOFTWARE,)).fetchone():
+                    raise ValueError("missing existing software identity")
+        except sqlite3.Error:
+            raise ValueError("transition requires existing software identity storage") from None
     for name in ("asr", "tts", "llm", "fallback"):
         if name not in config:
             continue
@@ -116,7 +137,8 @@ def check(config):
             raise ValueError("missing voice")
     if role == "gateway":
         gateway = Gateway(config)
-        Codec(config.get("libopus"), 60).close()
+        if not gateway.software_only:
+            Codec(config.get("libopus"), 60).close()
         return gateway
     else:
         if not config.get("database"):
@@ -128,6 +150,8 @@ def check(config):
 def applications(config, gateway=None):
     if config["role"] == "gateway":
         gateway = gateway or Gateway(config)
+        if gateway.software_only:
+            return [(config.get("voice_port", 8000), gateway.application("voice"))]
         return [
             (config.get("voice_port", 8000), gateway.application("voice")),
             (config.get("ota_port", 8003), gateway.application("ota")),
@@ -159,6 +183,12 @@ if __name__ == "__main__":
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
         prepared = check(settings)
+        if prepared and prepared.providers.page_remote:
+            label="gateway local inference off" if prepared.providers.model_free else "transition: existing loopback primary"
+            print(label+"; remote options:",
+                  ", ".join(sorted(prepared.providers.remote)) or "none",flush=True)
+            for name in sorted(prepared.providers.unavailable):
+                print(name+" disabled: missing or invalid dedicated credential",file=sys.stderr,flush=True)
         if args.hub_port:
             if settings["role"] != "hub":
                 raise ValueError("wrong role")

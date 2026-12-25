@@ -27,18 +27,19 @@ public partial class MainWindow : Window
     readonly List<Button> tabs=new(), modes=new();
     readonly DispatcherTimer poll=new(){Interval=TimeSpan.FromSeconds(6)}, tip=new(){Interval=TimeSpan.FromSeconds(4)};
     readonly string config=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BianDesktop",ScopedHub?"hub-settings.json":"settings.json");
-    readonly string[] pages={"陪伴","对话","任务","设备","记忆","设置"}, modeIds={"talk","focus","meeting"};
+    readonly string[] pages={"陪伴","对话","任务","设备","记忆","设置","云端"}, modeIds={"talk","focus","meeting"};
     readonly bool test;
     Forms.NotifyIcon? tray;
     CancellationTokenSource? request;
     dynamic? voice;
     string alias="玄冥",mode="talk",robot="正在连接",historyId="";
     string? lastEpoch;
-    bool mini,hub,reading,checking,exit;
+    bool human,hub,reading,checking,exit;
     int page;
     JsonObject? state,rover;
     IntPtr handle;
-    Rect normal;
+    readonly OwnerPanel owner=new();
+    CompanionWindow? floating;
     Brush B(string key)=>(Brush)FindResource(key);
     TextBlock T(string text,double size=14,string color="Text")=>new(){Text=text,FontSize=size,Foreground=B(color),Margin=new Thickness(0,5,0,5)};
     Button Btn(string text,Action action,bool fill=false){
@@ -54,9 +55,9 @@ public partial class MainWindow : Window
             var pref=JsonNode.Parse(File.ReadAllText(config))!;
             alias=pref["alias"]?.ToString()??alias;
             reading=pref["reading"]?.GetValue<bool>()??false;
-            Orb.Still=pref["still"]?.GetValue<bool>()??false;
+            human=pref["human"]?.GetValue<bool>()??false;
         }catch{}
-        var icons=new[]{"\uEB51","\uE8F2","\uE9D5","\uE7F4","\uE8F1","\uE713"};
+        var icons=new[]{"\uEB51","\uE8F2","\uE9D5","\uE7F4","\uE8F1","\uE713","\uE753"};
         for(int i=0;i<pages.Length;i++){
             var n=i;var b=Btn("",()=>Go(n));var stack=new StackPanel();
             var icon=T(icons[i],19);icon.FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
@@ -69,11 +70,11 @@ public partial class MainWindow : Window
             modes.Add(b);Modes.Children.Add(b);
         }
         Quick.Children.Add(Btn("设备状态",()=>Go(3),true));
-        Quick.Children.Add(Btn("盯着构建",()=>Go(2),true));
+        Quick.Children.Add(Btn("云端 · 快答与深思考",()=>Go(6),true));
         Quick.Children.Add(Btn("切换会议",()=>ChangeMode(mode=="meeting"?"talk":"meeting"),true));
         tip.Tick+=(_,_)=>{Notice.Visibility=Visibility.Collapsed;tip.Stop();};
         Answer.Text=alias+"，今天想聊点什么？";
-        ShowState();Go(0);RenderSide();
+        DisplayForm();ShowState();Go(0);RenderSide();
         SizeChanged+=(_,_)=>Layout();
         PreviewKeyDown+=(_,e)=>{
             if(e.Key==Key.Escape){Interrupt();e.Handled=true;}
@@ -86,45 +87,52 @@ public partial class MainWindow : Window
     void SetupTray(){
         handle=new WindowInteropHelper(this).Handle;
         HwndSource.FromHwnd(handle)?.AddHook((IntPtr h,int m,IntPtr w,IntPtr l,ref bool handled)=>{
-            if(m==0x312){if(w.ToInt32()==1)RestoreMain();else Float(true);handled=true;}return IntPtr.Zero;});
+            if(m==0x312){if(w.ToInt32()==1)RestoreMain();else ShowCompanion();handled=true;}return IntPtr.Zero;});
         bool one=RegisterHotKey(handle,1,0x4003,0x42),two=RegisterHotKey(handle,2,0x4003,0x4A);
         if(!one||!two)Toast("部分快捷键被占用，可用托盘菜单打开窗口。");
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("打开彼岸    Ctrl + Alt + B",null,(_,_)=>RestoreMain());
-        menu.Items.Add("置顶小窗    Ctrl + Alt + J",null,(_,_)=>Float(true));
+        menu.Items.Add("置顶小窗    Ctrl + Alt + J",null,(_,_)=>ShowCompanion());
         menu.Items.Add("退出桌面",null,(_,_)=>Quit());
         tray=new Forms.NotifyIcon{Text="彼岸 · 原生桌面",Icon=System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!)??System.Drawing.SystemIcons.Application,ContextMenuStrip=menu,Visible=true};
         tray.DoubleClick+=(_,_)=>RestoreMain();
     }
     void Quit(){
-        if(exit)return;exit=true;poll.Stop();Interrupt();
+        if(exit)return;exit=true;poll.Stop();Interrupt();owner.Logout("");floating?.Close();
         UnregisterHotKey(handle,1);UnregisterHotKey(handle,2);tray?.Dispose();Application.Current.Shutdown();
     }
     void Layout(){
-        Rail.Visibility=Wordmark.Visibility=ModeBox.Visibility=MaxButton.Visibility=mini?Visibility.Collapsed:Visibility.Visible;
-        Aside.Visibility=!mini&&ActualWidth>=1030?Visibility.Visible:Visibility.Collapsed;
-        Quick.Visibility=!mini&&page==0?Visibility.Visible:Visibility.Collapsed;
-        Answer.FontSize=mini?17:23;Answer.LineHeight=mini?26:36;AnswerScroll.MaxHeight=mini?78:124;
+        Aside.Visibility=page!=0&&ActualWidth>=1030?Visibility.Visible:Visibility.Collapsed;
+        Quick.Visibility=page==0?Visibility.Visible:Visibility.Collapsed;
+        Answer.FontSize=ActualWidth>=1030?32:23;Answer.LineHeight=Answer.FontSize*1.45;
+        AnswerScroll.MaxHeight=Math.Max(90,ActualHeight*.31);
     }
-    public void RestoreMain(){Float(false);Input.Focus();}
-    void Float(bool value){
-        Show();if(WindowState!=WindowState.Normal)WindowState=WindowState.Normal;
-        if(mini!=value){
-            if(value)normal=new Rect(Left,Top,ActualWidth,ActualHeight);
-            mini=Topmost=value;MinWidth=value?345:800;MinHeight=value?420:600;
-            Width=value?395:normal.Width;Height=value?530:normal.Height;
-            Left=value?SystemParameters.WorkArea.Right-Width-24:normal.Left;Top=value?SystemParameters.WorkArea.Bottom-Height-24:normal.Top;
-            Layout();Go(0);
-        }
-        Activate();
+    public void RestoreMain(){
+        Show();if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+        Activate();Input.Focus();
     }
-    void ToggleMini(object o,RoutedEventArgs e)=>Float(!mini);
+    void DisplayForm(){
+        Portrait.Source=CompanionWindow.Portrait(human);
+        HumanForm.Background=human?B("Well"):Brushes.Transparent;
+        QForm.Background=human?Brushes.Transparent:B("Well");
+        floating?.Display((BitmapSource)Portrait.Source,human);
+    }
+    void SetForm(bool value){human=value;DisplayForm();if(!test)Save();}
+    void ChooseForm(object sender,RoutedEventArgs e)=>SetForm(sender==HumanForm);
+    void ShowCompanion(){
+        floating??=new CompanionWindow(()=>SetForm(!human));
+        floating.Display((BitmapSource)Portrait.Source,human);
+        floating.Show();
+    }
+    void ToggleMini(object o,RoutedEventArgs e){
+        if(floating?.IsVisible==true)floating.Hide();else ShowCompanion();
+    }
     void Minimize(object o,RoutedEventArgs e)=>WindowState=WindowState.Minimized;
     void Maximize(object o,RoutedEventArgs e)=>WindowState=WindowState==WindowState.Normal?WindowState.Maximized:WindowState.Normal;
     void HideWindow(object o,RoutedEventArgs e)=>Hide();
     void Save(){
         Directory.CreateDirectory(Path.GetDirectoryName(config)!);
-        File.WriteAllText(config,System.Text.Json.JsonSerializer.Serialize(new{alias=ScopedHub?null:alias,reading,still=Orb.Still}));
+        File.WriteAllText(config,System.Text.Json.JsonSerializer.Serialize(new{alias=ScopedHub?null:alias,reading,human}));
     }
     void ToggleAudio(object o,RoutedEventArgs e){reading=!reading;Save();if(!reading)Silence();ShowState();Toast(reading?"已开启 Windows 语音朗读":"已关闭朗读");}
     void Silence(){try{voice?.Speak("",3);}catch{}}
@@ -181,6 +189,7 @@ public partial class MainWindow : Window
     string VoiceStatus()=>hub?PairingStatus(state):"桌面中枢未连接，语音共享暂停";
     async Task Refresh(){
         if(checking||test)return;checking=true;
+        _=owner.Refresh();
         try{
             var old=hub;var was=robot;var previousVoice=VoiceStatus();var previousDevice=state?["candidate"]?.ToString();
             var device=Rover();
@@ -244,18 +253,22 @@ public partial class MainWindow : Window
             catch{Toast("未确认取消，请在本机查看任务。");}
             return;
         }
-        if(request!=null){Interrupt();return;}
+        if(request!=null){
+            if(sender==Send)Interrupt();
+            else Toast("正在等待上一条回复，草稿未发送。按 Esc 停止等待。");
+            return;
+        }
         if(text=="")return;
-        Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="…";
+        Input.Clear();Silence();Go(0);Question.Text=text;Answer.Text="正在等待回复，按 Esc 停止等待。";
         request=new CancellationTokenSource(TimeSpan.FromSeconds(40));ShowState();
         try{
             bool sensitive=false;
-            var reply=Local(text)??await Chat(text,hub,alias,mode,turns.TakeLast(6).ToArray(),x=>{Answer.Text=x;AnswerScroll.ScrollToBottom();},request.Token,()=>sensitive=true);
+            var reply=Local(text)??await Chat(text,hub,alias,mode,turns.TakeLast(6).ToArray(),x=>{Answer.Text=x;AnswerScroll.ScrollToBottom();},request.Token,()=>sensitive=true,localOnly:true);
             Answer.Text=reply;
             if(sensitive){ Question.Text="\u672c\u673a\u4efb\u52a1";return; }
             turns.Add(new(text,reply));if(turns.Count>24)turns.RemoveAt(0);RenderSide();Read(reply);
-        }catch(OperationCanceledException){Answer.Text="回复已停止。";}
-        catch{Answer.Text="没有收到完整回复，请检查网络和对话配置。";Input.Text=text;}
+        }catch(OperationCanceledException){Answer.Text="已停止等待或超时。结果未知，请核对本机状态，未补发。";}
+        catch{Answer.Text="回复未确认，请核对本机中枢版本和配置。没有转交云端。";if(Input.Text.Length==0)Input.Text=text;}
         finally{request.Dispose();request=null;ShowState();Input.Focus();}
     }
     void Go(int n){
@@ -270,12 +283,28 @@ public partial class MainWindow : Window
         void Heading(string text){var t=T(text,17);t.Margin=new Thickness(0,22,0,10);Body.Children.Add(t);}
         void Command(string title,Action action)=>Body.Children.Add(Btn(title,action,true));
         Line(pages[n],25,"Text");
+        if(n==6){Body.Children.Add(owner);return;}
+        void Draft(string text){
+            if(request!=null){Toast("请先结束当前对话");return;}
+            Go(0);Input.Text=text;Input.Focus();Input.CaretIndex=text.Length;
+        }
         if(n==1){
-            Line("本窗口保留最近 24 轮。对话模型按中枢或客户端配置使用。");
+            Line("本窗口保留最近 24 轮。本机输入只使用本机规则或本机主模型。");
+            Command("云端 · 另开输入选择快答与深思考",()=>Go(6));
             if(turns.Count==0)Heading("暂无对话记录");
             foreach(var t in turns.AsEnumerable().Reverse()){Heading(t.user);Line(t.reply,15);}
         }
         if(n==2){
+            Heading("本机提醒与审批");
+            Line(state?["agent_enabled"]?.GetValue<bool>()==true?
+                "点选后核对输入，再发送。待审操作需在本机查看任务，用本次六位码确认。":
+                "未核实本机任务权限。需要同版中枢、本机 profile 和 agent 授权。");
+            if(state?["agent_enabled"]?.GetValue<bool>()==true){
+                var commands=new WrapPanel();Body.Children.Add(commands);
+                foreach(var sample in new[]{"开启本机提醒","5分钟后提醒我喝水","关闭本机提醒","开启构建提醒","关闭构建提醒",
+                    "查看任务","确认任务","继续任务","取消任务","安排听歌并核对","规划如果未运行则打开QQ音乐"})
+                    commands.Children.Add(Btn(sample,()=>Draft(sample),true));
+            }
             Heading("构建跟踪");Line(Jobs.Text);Line("在项目根目录运行任务命令。只构建，不发布。");
             foreach(var type in new[]{"desktop","firmware"})Command("复制"+(type=="desktop"?"桌面":"固件")+"构建命令",()=>{Clipboard.SetText("python scripts/bian_build.py "+type);Toast("已复制");});
             if(state?["tasks"] is JsonArray jobs)foreach(var t in jobs.Where(x=>x!=null)){
@@ -288,9 +317,15 @@ public partial class MainWindow : Window
             var panel=new WrapPanel();Body.Children.Add(panel);
             foreach(var a in new[]{"打开计算器","打开记事本","打开资源管理器","打开任务管理器","切换静音","音量小一点","音量大一点","播放或暂停","下一首"})
                 panel.Children.Add(Btn(a,()=>{try{Toast(Local(a)!);}catch{Toast("Windows 未确认这项操作");}},true));
+            Heading("主人服务");
+            Command("云端连接、音量、电量、播报与制动",()=>Go(6));
+            Line("原车行驶、表情、休眠唤醒、OTA 和双云配置仍在原受信 /app/。现场核对版本与权限，禁动新板不能替代手控。");
+            Line("电脑电源、锁屏、鼠标、滚轮、开关程序、命令与文件使用现场电脑或原受信工具，不通过主人服务转交。");
             Heading("彼岸 Rover");Line(robot);
             if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"报告运动中":"未确认静止"));
-            Command("急停并核验底盘",async()=>Toast(await Brake()));
+            if(hub||rover!=null||!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")))
+                Command("请求急停并核验回执",async()=>Toast(await Brake()));
+            else Line("没有直达地址或中枢，急停不可用。紧急时请现场停机。");
             if(hub && ScopedHub && Paired(state)){
                 Heading("新板手控 · 仅仿真");
                 Command("准备单次点动",async()=>Toast(await DesktopClient.Manual("prepare")));
@@ -298,7 +333,7 @@ public partial class MainWindow : Window
                 foreach(var (title,action) in new[]{("前进","forward"),("后退","backward"),("左转","turn_left"),("右转","turn_right")})
                     controls.Children.Add(Btn(title,async()=>Toast(await DesktopClient.Manual(action)),true));
             }
-            Heading("跨端续聊");
+            Heading("跨端续聊");Line("车端按键开启语音，半双工收音最长 30 秒。不能远程开麦。");
             Line(VoiceStatus());
             if(hub&&CanDiscover(state))Command("重新发现语音设备",async()=>{
                 try{
@@ -321,14 +356,47 @@ public partial class MainWindow : Window
                 await Update("alias",box.Text.Trim());
             });
             else Command("保存称呼",async()=>{alias=box.Text.Trim();if(alias=="")alias="玄冥";Save();await Update("alias",alias);Toast("已保存本机称呼");});
+            Heading("本机私人记忆");
+            Line("偏好支持饮品、颜色、称呼和音乐。核对后发送，写入需在任务中确认。记忆对照仅在已配置的本机服务上单独授权。");
+            if(state?["agent_enabled"]?.GetValue<bool>()==true){
+                var commands=new WrapPanel();Body.Children.Add(commands);
+                foreach(var sample in new[]{"我的饮品是什么","记住我的饮品是茶然后核对","更正我的饮品为水并核对","忘记我的饮品",
+                    "查看任务","开启记忆对照","关闭记忆对照","记忆对照结果","清除对照副本"})
+                    commands.Children.Add(Btn(sample,()=>Draft(sample),true));
+            }else Line("本机任务未开启或中枢未连接。");
             Heading("对话隐私");Line("独立模式的聊天历史仅保存在内存。清除不影响外部模型服务的记录。");
             Command("清空近期对话",async()=>{if(MessageBox.Show("确认清空当前桌面和已连接中枢的会话？","彼岸",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;Interrupt();turns.Clear();Question.Text="";Answer.Text=alias+"，今天想聊点什么？";RenderSide();await Update("clear","");});
         }
         if(n==5){
             Heading("Windows 原生桌面   ·   4.1");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
-            Command(Orb.Still?"恢复动态光环":"减少动态效果",()=>{Orb.Still=!Orb.Still;Orb.InvalidateVisual();Save();Go(5);});
-            Heading("连接");Line(Connection.Text);Line(ScopedHub?"对话需要本机中枢。查看机器人和急停还需配置小车地址。":"未配置中枢，聊天不可用。查看机器人和急停需要小车地址。");
+            Command("显示悬浮陪伴",ShowCompanion);
+            Heading("本机对话模型");
+            Line(!hub?"请用个人启动入口运行本机中枢。":state?["local_model"]?.GetValue<bool>()==true?
+                "已配置本机模型。请另外启动模型服务，能否回答以实际应答为准。":
+                "未检测到本机模型配置。请检查 hub.toml 的 llm 设置并启动模型服务。");
+            Heading("软件问答授权");
+            if(state?["auto_enabled"]?.GetValue<bool>()==true){
+                Line(state["auto_id"]?.ToString() is {Length:>0} id?
+                    $"自动切换电脑标识 {id} · 请在云端或网页核对。自动模式最多接收两轮已授权的问答。":"自动切换已暂停。");
+            }
+            if(state?["software_allowed"]?.GetValue<bool>()==true||state?["auto_enabled"]?.GetValue<bool>()==true){
+                var enabled=state["prefs"]?["software_paused"]?.GetValue<bool>()!=true;
+                Line("暂停会撤销自动模式和软件问答，跨重启保留。设备主人逐题授权仍须单独管理。");
+                Command(enabled?"暂停接收软件问题":"恢复接收软件问题",async()=>{
+                    try{
+                        var result=await Post("update",new{op="software_paused",value=enabled});
+                        if(result["ok"]?.GetValue<bool>()!=true)throw new InvalidOperationException();
+                        await Refresh();Go(5);
+                        Toast(enabled?"已暂停接收软件问题":"已恢复接收软件问题，自动模式需重新开启");
+                    }catch{Toast("授权变化未确认，请刷新核实");}
+                });
+            }else Line("接收软件问题需本机模型、出站桥及 software_chat 授权。当前不可用。");
+            Heading("用量与费用 · 本机中枢");
+            Line(OwnerPanel.Usage(state?["usage"]));
+            Line("本进程累计，按配置单价估算，未知未计入。网关用量在云端面板另列。");
+            Command("打开云端面板",()=>Go(6));
+            Heading("连接");Line(Connection.Text);Line("本机输入只走本机规则或本机主模型。网关需单独连接，私人内容不会自动转交。Windows 听写受系统隐私设置约束。直达急停需配置小车地址。");
             Command("退出桌面程序",Quit);
         }
     }
@@ -336,7 +404,8 @@ public partial class MainWindow : Window
         try{
             var w=new MainWindow(true){ShowActivated=false,Left=-4000,Top=-3000,WindowStartupLocation=WindowStartupLocation.Manual};
             w.Show();await Task.Delay(350);
-            for(int i=0;i<6;i++){w.Go(i);w.UpdateLayout();}
+            for(int i=0;i<w.pages.Length;i++){w.Go(i);w.UpdateLayout();}
+            w.SetForm(true);w.ShowCompanion();w.floating!.UpdateLayout();w.floating.Hide();w.SetForm(false);
             w.Go(0);w.UpdateLayout();
             var bmp=new RenderTargetBitmap((int)w.ActualWidth,(int)w.ActualHeight,96,96,PixelFormats.Pbgra32);bmp.Render(w);
             var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(bmp));

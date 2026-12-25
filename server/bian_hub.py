@@ -1,6 +1,8 @@
 """Loopback-only WPF v4 API and a narrow Windows-to-gateway reverse bridge."""
 
 import asyncio
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -8,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 import bian_apps
+import bian_dialogue
 import bian_agent
 import bian_plan
 import bian_owner
@@ -19,7 +22,7 @@ from bian_link import PAIRING_PROTOCOL, authenticated, record, secret
 from bian_meter import Meter, current
 from bian_limits import Deliveries
 from bian_phase import HubProbe
-from bian_providers import Providers, Unavailable
+from bian_providers import ChatDeadline, IncompleteAnswer, Providers, Unavailable, UnverifiedAction
 from bian_session import Session, clean
 
 
@@ -31,6 +34,12 @@ class Hub:
         if "owner_chat" in config and (type(config["owner_chat"]) is not bool or
                 config["owner_chat"] and (not config.get("bridge_url") or not bian_owner.local(config,"llm"))):
             raise ValueError("owner_chat requires a bridge and a local primary model")
+        if "software_chat" in config and (type(config["software_chat"]) is not bool or
+                config["software_chat"] and (not config.get("bridge_url") or not bian_owner.local(config,"llm"))):
+            raise ValueError("software_chat needs an explicit bridge and local primary model")
+        if (type(config.get("automatic_chat",False)) is not bool or
+                config.get("automatic_chat") and not (config.get("software_chat") or config.get("owner_chat"))):
+            raise ValueError("automatic_chat requires an explicit local bridge chat grant")
         bian_plan.check(config)
         token = secret("BIAN_DESKTOP_TOKEN")
         address = config.get("bridge_url")
@@ -72,6 +81,8 @@ class Hub:
         self.launch = launch
         self.allowed = set(config.get("apps", [])) & bian_apps.NAMES.keys()
         self.share = config.get("share_context") is True
+        self.software_allowed = config.get("software_chat") is True
+        self.software_epoch = secrets.token_hex(16)
         self.owner_chat = config.get("owner_chat") is True
         self.owner_events = Deliveries(config["database"], "browser:" + config.get("profile", ""))
         self.seen = {}
@@ -82,8 +93,55 @@ class Hub:
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"), role="hub")
         self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
+        policy = None
+        if config.get("automatic_chat"):
+            scope = [self.address, self.link_token, config.get("profile"),
+                     self.software_allowed, self.owner_chat, config["llm"]]
+            policy = hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+        self.session.bind_computer(policy)
         self.agent = bian_agent.Agent(self, config, probe) if config.get("agent") is True else None
         self.busy = False
+
+    @property
+    def software_chat(self):
+        return self.software_allowed and self.session.prefs.get("software_paused",False) is False
+
+    @property
+    def computer(self):
+        return self.session.binding if not self.session.prefs.get("software_paused") else None
+
+    async def chat_capabilities(self):
+        # No provider request, credential or message. Readiness is a hint only.
+        binding = self.computer
+        if not binding:
+            return {}
+        address = urlsplit(self.provider.cfg["llm"]["url"])
+        try:
+            async with asyncio.timeout(.35):
+                _, writer = await asyncio.open_connection(address.hostname,address.port or 80)
+                writer.close()
+                await writer.wait_closed()
+            ready = True
+        except (OSError,TimeoutError):
+            ready = False
+        if self.computer != binding:
+            return {}
+        return {"automatic":binding, "ready":ready}
+
+    def chat_history(self, data):
+        if "automatic" not in data and "history" not in data:
+            return []
+        history = data["history"]
+        if (not self.computer or data.get("automatic") != self.computer
+                or not isinstance(history,list) or len(history)>2
+                or not bian_owner.ordinary(data["text"])):
+            raise ValueError("invalid automatic conversation")
+        for row in history:
+            if (not isinstance(row,dict) or set(row)!={"user","reply"} or
+                    any(not isinstance(v,str) or not 0<len(v)<=180 for v in row.values()) or
+                    not bian_owner.ordinary(row["user"])):
+                raise ValueError("invalid automatic history")
+        return history
 
     @property
     def compatible(self):
@@ -125,6 +183,10 @@ class Hub:
             message += "（已保存的绑定当前未生效）"
         pairing = dict(stored=stored, online=online, authorized=authorized, status=status, message=message)
         return dict(snapshot, candidate=candidate, pairing=pairing, local=True,
+                    auto_enabled=bool(self.session.binding), auto_id=(self.computer or "")[:10],
+                    software_allowed=self.software_allowed, software_chat=self.software_chat,
+                    local_only=True, agent_enabled=bool(self.agent), usage=self.meter.usage.summary(),
+                    local_model=bian_owner.local(self.provider.cfg, 'llm'),
                     reminder=bool(self.agent and self.agent.due()))
 
     def announce(self):
@@ -202,6 +264,8 @@ class Hub:
             return {"allow": False}
         if not self.compatible:
             return {}
+        if device is None and op in ("software_capabilities", "software_chat"):
+            return await self.software_dispatch(data)
         sid = data.get("peer_session")
         if (not isinstance(device,str) or not re.fullmatch("[a-f0-9]{32}",device)
                 or not isinstance(sid,str) or not re.fullmatch("[a-f0-9]{32}",sid)):
@@ -223,10 +287,14 @@ class Hub:
             # No conversation, approval, user identity or device readings on this path.
             if not self.authorized:
                 return {"paired":False}
+            extra = await self.chat_capabilities() if self.owner_chat else {}
+            if not self.authorized or self.peer != binding:
+                return {}
             return dict(paired=True, epoch=session.epoch, session=sid, agent=bool(self.agent),
-                        apps=bool(self.allowed), owner_chat=self.owner_chat)
+                        apps=bool(self.allowed), owner_chat=self.owner_chat, **extra)
         def current():
             return (self.peer == binding and device == session.prefs["paired"]
+                    and ("automatic" not in data or data["automatic"] == self.computer)
                     and data.get("epoch") == session.epoch and time.time() < data["expires"])
         if not current():
             return {}
@@ -246,7 +314,8 @@ class Hub:
                 turn = self.meter.turn()
                 outcome = "unavailable"
                 try:
-                    answer = await self.provider.chat(data["text"],[],turn,primary_only=True)
+                    async with asyncio.timeout(data["expires"]-time.time()):
+                        answer = await self.provider.chat(data["text"],self.chat_history(data),turn,primary_only=True)
                     if self.authorized and current():
                         outcome = "replied"
                         return dict(epoch=session.epoch,answer=answer)
@@ -288,6 +357,42 @@ class Hub:
             return session.bridge(data)
         return {}
 
+    async def software_dispatch(self, data):
+        # Dedicated opt-in. Never create a paired voice peer or call desktop().
+        if not self.software_chat:
+            return {"software_chat":False}
+        if data["op"] == "software_capabilities":
+            extra = await self.chat_capabilities()
+            return dict(software_chat=True, epoch=self.software_epoch, **extra) if self.software_chat else {}
+        socket = self.control.socket
+        def current():
+            return (self.software_chat and self.compatible and socket is self.control.socket
+                    and ("automatic" not in data or data["automatic"] == self.computer)
+                    and data.get("epoch")==self.software_epoch and time.time()<data["expires"])
+        text, event = data.get("text"), data.get("event")
+        if (not current() or self.busy or not isinstance(text,str) or not 0<len(text.strip())<=180
+                or not isinstance(event,str) or not bian_owner.EVENT.fullmatch(event)):
+            return {}
+        self.busy = True
+        try:
+            if await self.owner_events.admit(event)!="new" or not current():
+                return {}
+            turn = self.meter.turn()
+            outcome = "unavailable"
+            try:
+                async with asyncio.timeout(data["expires"]-time.time()):
+                    answer = await self.provider.chat(text,self.chat_history(data),turn,primary_only=True)
+                if current():
+                    outcome = "replied"
+                    return dict(epoch=self.software_epoch,answer=answer)
+            except (Unavailable,TimeoutError,OSError):
+                pass
+            finally:
+                turn.defer(outcome)
+            return {}
+        finally:
+            self.busy = False
+
     async def outbound(self):
         async def reject_redirect(*args):
             raise ValueError("bridge redirects disabled")
@@ -319,6 +424,7 @@ class Hub:
                         if self.timed:
                             self.timing = HubProbe()
                             self.timing.loop.start()
+                        self.software_epoch = secrets.token_hex(16)
                         self.connected = True
                         self.control.socket = ws
                         async for msg in ws:
@@ -366,7 +472,7 @@ class Hub:
         finally:
             turn.record(key, "local", calls=1)
 
-    async def desktop(self, text):
+    async def desktop(self, text, *, local_only=False):
         if not isinstance(text, str) or not 0 < len(text.strip()) <= 2000:
             raise ValueError()
         if direct_stop(text) or clean(text) == "撤销运动授权":
@@ -390,6 +496,23 @@ class Hub:
         turn = self.meter.turn()
         status = "failed"
         try:
+            if local_only:
+                # A literal transcription, including a quoted command, is
+                # never an agent action or material for the paired voice peer.
+                with s.changed:
+                    literal = bian_dialogue.exact(text,s.local_numbers)
+                    kind = bian_dialogue.parse(text)[0] if len(text)<=180 else None
+                    source = text if kind and (literal is not None or kind=="statement") else ""
+                    s.local_numbers = (s.local_numbers+[dict(user=source)])[-2:]
+                if literal is not None:
+                    status = "replied"
+                    return literal
+                clarification,_ = bian_dialogue.greeting(text,s.messages)
+                if clarification:
+                    with s.changed:
+                        s._add("pc",text,clarification)
+                    status = "replied"
+                    return clarification
             if bian_agent.matches(cmd):
                 if not self.agent:
                     status = "denied"
@@ -429,7 +552,20 @@ class Hub:
             with s.changed:
                 reply = s._manage(text)
             if not reply:
-                reply = await self.provider.chat(text, s.messages, turn)
+                if local_only:
+                    refusal = bian_dialogue.software_boundary(text)
+                    if refusal:
+                        status = "denied"
+                        return refusal
+                    if not bian_owner.local(self.provider.cfg, "llm"):
+                        status = "unavailable"
+                        return "没有本机主模型。可另在云端面板提问，本次没有转发。"
+                    if self.provider.cfg["llm"].get("text_profile") == "companion":
+                        reply = await self.provider.chat(text, s.messages, turn, primary_only=True, companion=True)
+                    else:
+                        reply = await self.provider.chat(text, s.messages, turn, primary_only=True)
+                else:
+                    reply = await self.provider.chat(text, s.messages, turn)
             if epoch != s.epoch:
                 status = "cancelled"
                 return "会话已变更。"
@@ -437,10 +573,21 @@ class Hub:
                 s._add("pc", text, reply)
             status = "replied"
             return reply
+        except ChatDeadline:
+            status = "unavailable"
+            return "等待本机模型超时。本轮未加入上下文，未重试或转交云端。"
+        except IncompleteAnswer:
+            status = "unavailable"
+            return "本机模型未返回完整的文字回答。本轮未加入上下文，未重试或转交云端。"
+        except UnverifiedAction:
+            status = "denied"
+            return "模型只有文字权限，未获得工具回执。未执行或安排操作。"
         except Unavailable:
             status = "unavailable"
             if turn.budget_denied:
                 return "本端外部请求额度不足或无法核验，本机功能仍可用。"
+            if local_only:
+                return "本机模型未确认应答。请检查模型是否已启动、端口及密钥配置。没有重试或转交云端。"
             if self.provider.cfg.get("llm") or self.provider.cfg.get("fallback"):
                 return "对话服务未确认，本机功能仍可用。"
             return "本机未配置可用对话模型。"
@@ -480,6 +627,8 @@ class Hub:
                     result = await self.update_pairing(data)
                 else:
                     result = self.session.update(data)
+                if data.get("op")=="software_paused":
+                    self.software_epoch = secrets.token_hex(16)
                 if data.get("op") in ("pair", "clear"):
                     if self.agent:
                         self.agent.expire(all_pending=True)
@@ -489,7 +638,9 @@ class Hub:
                 return web.json_response((self.agent and self.agent.claim()) or self.session.claim("pc"))
             if name == "build":
                 return web.json_response(self.receipts.build(data))
-            if name in ("chat", "stream"):
+            if name in ("chat", "stream", "local"):
+                if name == "local" and set(data) != {"message", "event_id"}:
+                    raise ValueError()
                 message = data["message"]
                 if not isinstance(message,str) or not 0 < len(message.strip()) <= 2000:
                     raise ValueError()
@@ -501,7 +652,7 @@ class Hub:
                         raise web.HTTPConflict()
                     if admitted != "new" or epoch != self.session.epoch:
                         raise web.HTTPServiceUnavailable()
-                reply = await self.desktop(message)
+                reply = await self.desktop(message, local_only=name == "local")
                 return web.json_response(dict(ok=True, reply=reply, private=bian_agent.matches(clean(data["message"]))))
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest() from None

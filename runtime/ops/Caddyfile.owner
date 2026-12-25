@@ -7,7 +7,7 @@
 https://{$BIAN_DOMAIN} {
 	tls {$BIAN_CERT} {$BIAN_CERT_KEY}
 	@ws path /xiaozhi/v1/ /bian/hub
-	@owner path /companion/ /companion/app.js /companion/app.css /companion/api
+	@owner path /companion/ /companion/app.js /companion/app.css /companion/star.png /companion/pair.png /companion/api
 	route {
 		reverse_proxy @owner 127.0.0.1:{$BIAN_VOICE_PORT:8000}
 		reverse_proxy /xiaozhi/ota/ 127.0.0.1:{$BIAN_OTA_PORT:8003}

@@ -1,0 +1,19 @@
+{"case": "original", "turn": 1, "question": "这张卡片的编号是1639，请重复编号，只输出数字。", "raw": null, "final": "1639", "via": "gateway", "requests": 0, "ms": 3.37, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "original", "turn": 2, "question": "上一条消息中卡片的编号是什么？只输出数字。", "raw": null, "final": "1639", "via": "gateway", "requests": 0, "ms": 3.1, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "off-by-one", "turn": 1, "question": "这张卡片的编号是3831，请重复编号，只输出数字。", "raw": null, "final": "3831", "via": "gateway", "requests": 0, "ms": 2.93, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "novel", "turn": 1, "question": "请原样复述编号 04607012。", "raw": null, "final": "04607012", "via": "gateway", "requests": 0, "ms": 3.24, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "leading", "turn": 1, "question": "记住卡片编号是 00042。", "raw": null, "final": "00042", "via": "gateway", "requests": 0, "ms": 2.6, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "leading", "turn": 2, "question": "刚才的编号是多少？", "raw": null, "final": "00042", "via": "gateway", "requests": 0, "ms": 2.83, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "repeated", "turn": 1, "question": "编号是 12121212，请原样复述。", "raw": null, "final": "12121212", "via": "gateway", "requests": 0, "ms": 3.08, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "same-digit", "turn": 1, "question": "请复述编号 888888。", "raw": null, "final": "888888", "via": "gateway", "requests": 0, "ms": 2.77, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "correction", "turn": 1, "question": "请记住编号 0124。", "raw": null, "final": "0124", "via": "gateway", "requests": 0, "ms": 2.59, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "correction", "turn": 2, "question": "更正为 0099。", "raw": null, "final": "0099", "via": "gateway", "requests": 0, "ms": 3.37, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "correction", "turn": 3, "question": "编号是什么？", "raw": null, "final": "0099", "via": "gateway", "requests": 0, "ms": 3.21, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "unclear", "turn": 1, "question": "编号是 0001 或 0002，请重复编号。", "raw": null, "final": "请明确提供一个要复述的短编号，或说明要更正为哪个编号。", "via": "gateway", "requests": 0, "ms": 3.29, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "unclear", "turn": 2, "question": "编号是多少？", "raw": null, "final": "请明确提供一个要复述的短编号，或说明要更正为哪个编号。", "via": "gateway", "requests": 0, "ms": 2.78, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "absent", "turn": 1, "question": "刚才的编号是多少？", "raw": null, "final": "请明确提供一个要复述的短编号，或说明要更正为哪个编号。", "via": "gateway", "requests": 0, "ms": 2.76, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "repeat-words", "turn": 1, "question": "请原样复述「好好学习，天天向上。好好学习，天天向上。」", "raw": null, "final": "好好学习，天天向上。好好学习，天天向上。", "via": "gateway", "requests": 0, "ms": 2.59, "finish": null, "tokens": null, "provider_cost": 0.0}
+{"case": "chat", "turn": 1, "question": "春天有哪些花？", "raw": "春天有桃花、杏花、樱花、梨花、海棠花、牡丹花等。", "final": "春天有桃花、杏花、樱花、梨花、海棠花、牡丹花等。", "via": "gateway_model", "requests": 1, "ms": 263.03, "finish": "stop", "tokens": 20, "provider_cost": 0.0}
+{"case": "chat", "turn": 2, "question": "选一种，写一句简短的问候。", "raw": "春天的花，你好！", "final": "春天的花，你好！", "via": "gateway_model", "requests": 1, "ms": 138.76, "finish": "stop", "tokens": 7, "provider_cost": 0.0}
+{"case": "ordinary-numbers", "turn": 1, "question": "请解释为什么有人喜欢重复数字 1212。", "raw": "因为1212是一个循环数字，重复出现。", "final": "因为1212是一个循环数字，重复出现。", "via": "gateway_model", "requests": 1, "ms": 178.51, "finish": "stop", "tokens": 13, "provider_cost": 0.0}
+{"total_requests": 3, "local": true, "mode": "candidate"}

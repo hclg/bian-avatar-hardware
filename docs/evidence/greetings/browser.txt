@@ -1,0 +1,7 @@
+{"cold": {"duplicates_rejected": 7, "reads": 2, "tts": 1, "tts_start": 1, "tts_sentence_start": 1, "frames": 17, "tts_stop": 1, "stop": 2}}
+PASS: previous Hub denied
+Document PiP active: True
+PASS: two explicit Windows questions, no tools
+{"power_loss_and_recovery": {"duplicates_rejected": 14, "reads": 3, "tts": 1, "tts_start": 1, "tts_sentence_start": 1, "frames": 17, "tts_stop": 1, "stop": 7, "model": 4}}
+PASS: desktop and mobile browser
+PASS: no-Hub, installed PC, two reconnects, stale receipts, duplicates and revocation

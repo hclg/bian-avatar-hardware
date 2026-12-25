@@ -1,0 +1,2 @@
+{"view": "desktop", "upstream_sse": false, "old_restored": true, "rotated_http": 401, "unsaved_cleared": true, "new_restore": false, "old_copy_unchanged": true, "page_stream": false, "mock_calls": 12, "local_qwen_calls": 2, "budget_slots": 12, "partial_chars": 600, "leaks": 0, "errors": 0}
+{"view": "mobile", "upstream_sse": true, "old_restored": true, "rotated_http": 401, "unsaved_cleared": true, "new_restore": false, "old_copy_unchanged": true, "page_stream": false, "mock_calls": 13, "local_qwen_calls": 2, "budget_slots": 13, "partial_chars": 600, "leaks": 0, "errors": 0}

@@ -170,5 +170,69 @@ class Assets(unittest.TestCase):
             args = local_llm.command(binary, model, small=True, key_file=key)
             self.assertIn(str(key), args)
             self.assertNotIn("x"*32, str(args))
+            self.assertNotIn("--chat-template",args)
+            with self.assertRaises(ValueError):
+                local_llm.command(binary,model,small=True,companion=True,context=2048)
+            pinned=local_llm.command(binary,model,small=True,key_file=key,companion=True,context=2048)
+            for name,val in {"--chat-template":"chatml","--parallel":"1","--threads":"2","-c":"2048",
+                             "--host":"127.0.0.1","-ngl":"0"}.items():
+                self.assertEqual(pinned[pinned.index(name)+1],val)
             with self.assertRaises(ValueError):
                 local_llm.command(binary, model)
+
+    def test_companion_capability_probe_rejects_mismatched_servers(self):
+        import local_llm
+        cfg=dict(total_slots=1,eos_token="<|im_end|>",default_generation_settings=dict(
+            n_ctx=2048,params=dict(ignore_eos=False,stop=[],temperature=.8,top_p=.95,top_k=40)))
+        msg=dict(role="assistant",content="雨")
+        choice=dict(message=msg,finish_reason="stop")
+        usage=dict(prompt_tokens=3,completion_tokens=2)
+        def request(path,body=None):
+            if path=="/props":
+                return cfg
+            if path=="/apply-template":
+                self.assertEqual([m["role"] for m in body["messages"]],["system","user","assistant","user"])
+                return dict(prompt=local_llm.template(body["messages"])+extra)
+            if path=="/tokenize":
+                return dict(tokens=[1,2,3])
+            self.assertEqual(path,"/v1/chat/completions")
+            return dict(choices=[choice],usage=usage)
+        extra=""
+        self.assertTrue(local_llm.inspect_companion(request)["exact"])
+        for mapping,key,bad in ((cfg,"total_slots",2),(cfg,"eos_token",""),
+                                (cfg["default_generation_settings"],"n_ctx",512),
+                                (cfg["default_generation_settings"]["params"],"stop",["."]),
+                                (choice,"finish_reason","length"),(usage,"prompt_tokens",2),
+                                (msg,"role","system"),(msg,"content","<think>"),
+                                (msg,"content","</think>"),(msg,"content","<|im_end|>"),
+                                (msg,"content",None),(msg,"function_call",{"name":"test"}),
+                                (msg,"tool_calls",["action"]),(msg,"reasoning_content","trial")):
+            with patch.dict(mapping,{key:bad}),self.assertRaises(ValueError):
+                local_llm.inspect_companion(request)
+        extra="extra"
+        with self.assertRaises(ValueError):
+            local_llm.inspect_companion(request)
+
+    def test_non_thinking_pc_bundle_cannot_replace_voice_or_gateway_model(self):
+        import local_llm
+        model=self.assets/"llm"
+        model.write_bytes(b"desktop")
+        binary=self.assets/"inference"
+        binary.write_bytes(b"MZ"+bytes(58)+(64).to_bytes(4,"little")
+                           +b"PE\0\0\x64\x86"+bytes(16)+b"\x02\0\x0b\x02")
+        inventory={k: dict(sha256=stock.sha(self.assets/k)) for k in ("llm","inference")}
+        key=self.base/"key"
+        key.write_bytes(b"a"*32)
+        with patch.object(stock,"PC_GGUF",stock.sha(model)),patch.object(local_llm,"PC_GGUF",stock.sha(model)):
+            value=stock.stage_inference(self.assets,self.dest,"windows",inventory,pc4=True)
+            self.assertEqual(stock.inference_tree(self.dest,"windows",pc4=True),value)
+            for target,options in (("windows",{}),("windows",dict(small=True,pc4=True)),("linux",dict(pc4=True))):
+                with self.assertRaises(ValueError):
+                    stock.inference_tree(self.dest,target,**options)
+            exe=self.dest/"llama-server.exe"
+            with self.assertRaises(ValueError):
+                local_llm.command(exe,model,pc4=True)
+            argv=local_llm.command(exe,model,pc4=True,companion=True,key_file=key,context=2048)
+            self.assertIn("--jinja",argv)
+            self.assertIn(local_llm.PC_TEMPLATE,argv)
+            self.assertTrue(local_llm.template([],True).endswith("<think>\n\n</think>\n\n"))

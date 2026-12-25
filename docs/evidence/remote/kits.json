@@ -1,0 +1,20 @@
+[
+  {
+    "target": "host",
+    "profile": "model-free",
+    "files": 54,
+    "assets": 0,
+    "manifest_sha256": "f04326c82a9613841ba721e393e6826ec11b6ce9388fb0c45d8e0366a7e6f4a8",
+    "verified": true,
+    "installed_and_started": true
+  },
+  {
+    "target": "linux",
+    "profile": "model-free",
+    "files": 54,
+    "assets": 0,
+    "manifest_sha256": "ece6533b07257f0f40304a18e78a9ccc84438d431674b6a61f15de474e599b7e",
+    "verified": true,
+    "installed_and_started": false
+  }
+]

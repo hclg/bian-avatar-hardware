@@ -1,0 +1,10 @@
+{"native": ["8832", "8832"], "expected": "8832"}
+PASS PC alone, real C# client, private approval/readback and reminder cancellation
+{"name": "desktop", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n3128", "expected": "3128"}
+{"name": "mobile", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n8760", "expected": "8760"}
+{"name": "desktop", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n3128", "expected": "3128"}
+{"name": "mobile", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n8760", "expected": "8760"}
+PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub
+{"pc_answer": "1+1=2"}
+{"gateway_answer": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate and revoke

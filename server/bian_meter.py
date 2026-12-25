@@ -103,6 +103,8 @@ def valid_row(row):
                     or item["stage"] == "tool" or item["source"] == "local"
                     or item["route"] not in ("primary", "fallback")))
                 or item.get("wire") not in (None, "not_sent", "sending", "response", "complete")
+                or ("reasoning" in item and (item["stage"] != "llm" or not duration(item["reasoning"])
+                    or item["reasoning"] > item["units"].get("output", -1)))
                 or (item["source"] in ("estimated", "measured")
                     and item["units"].keys() != set(UNITS[item["stage"]]))
                 or ("mirror_usage" in item and (
@@ -115,9 +117,31 @@ def valid_row(row):
     return True
 
 
+class Usage:
+    """Small process counters, no turn IDs, prompts, units or provider names."""
+    def __init__(self):
+        self.turns = self.calls = self.unpriced = self.estimated = 0
+        self.known = 0.0
+
+    def add(self, events):
+        self.turns += 1
+        for attempt in events.values():
+            self.calls += 1
+            if attempt.get("cost") is None:
+                self.unpriced += 1
+            else:
+                self.known += attempt["cost"]
+                self.estimated += attempt.get("source") == "estimated"
+
+    def summary(self):
+        return dict(turns=self.turns, calls=self.calls, unpriced=self.unpriced,
+                    estimated=self.estimated, known=round(self.known, 8))
+
+
 class Meter:
     def __init__(self, path=None, prices=None, *, role="unscoped"):
         self.role = role
+        self.usage = Usage()
         self.path = path
         self.prices = prices or {}
         for rate in self.prices.values():
@@ -232,6 +256,7 @@ class Turn:
         if usage is None:
             return
         self.record(key, "missing")
+        self.events[key].pop("reasoning", None)
         if not isinstance(usage, dict):
             return
         total, out = usage.get("prompt_tokens"), usage.get("completion_tokens")
@@ -249,6 +274,14 @@ class Turn:
             self.record(key, "estimated", input=total, cached=0, output=out)
         elif type(cached) is int and 0 <= cached <= total:
             self.record(key, "measured", input=total - cached, cached=cached, output=out)
+        # OpenAI-compatible reasoning tokens are a subset of completion tokens.
+        breakdown = usage.get("completion_tokens_details")
+        if isinstance(breakdown, dict) and "reasoning_tokens" in breakdown:
+            reasoning = breakdown["reasoning_tokens"]
+            if type(reasoning) is int and 0 <= reasoning <= out and self.events[key]["units"]:
+                self.events[key]["reasoning"] = reasoning
+            else:
+                self.record(key, "missing")
 
     def defer(self, status):
         event = self._finish(status)
@@ -277,6 +310,7 @@ class Turn:
         if status not in RESULTS:
             raise ValueError("invalid result")
         self.closed = True
+        self.meter.usage.add(self.events)
         for event in self.events.values():
             if event["ms"] is None:
                 event["ms"] = self.elapsed() - event["start"]
@@ -391,6 +425,8 @@ def summarize(lines, *, budgets=None):
             elif e["stage"] != "tool" and e["source"] != "local" and e["route"] != "local":
                 audit["unlinked"] += 1
             units.update(e["units"])
+            if "reasoning" in e:
+                units["reasoning_in_output"] += e["reasoning"]
             group = by_stage.setdefault(e["stage"] + "." + e["route"], Counter())
             group[e["source"]] += 1
             if e.get("wire"):

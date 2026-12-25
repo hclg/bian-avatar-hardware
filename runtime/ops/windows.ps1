@@ -1,10 +1,18 @@
 # Foreground login supervisor. The user controls registration and secret injection.
-param([string]$Config="data/hub.toml")
+param([string]$Config="data/hub.toml", [switch]$Personal)
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
 $python = (Resolve-Path ".venv/Scripts/python.exe").Path
 $desktop = (Resolve-Path "dist/desktop/Bian_Desktop_V4.exe").Path
 $Config = (Resolve-Path $Config).Path
+if ($Personal) {
+    # Session-only token, shared with these two child processes, never a device credential.
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    $env:BIAN_DESKTOP_TOKEN = [Convert]::ToBase64String($bytes)
+    Remove-Item Env:BIAN_ROVER_URL -ErrorAction SilentlyContinue
+}
 $port = & $python -B server/bian_runtime.py $Config --hub-port
 if ($LASTEXITCODE -ne 0) { throw "Check hub configuration" }
 $env:BIAN_HUB_PORT = "$port"
@@ -23,7 +31,7 @@ try {
         } catch { Start-Sleep -Milliseconds 300 }
     }
     if (!$ready) { throw "Hub unavailable" }
-    foreach ($name in @("BIAN_LINK_TOKEN", "BIAN_MEMORY_TOKEN", "BIAN_MODEL_KEY", "BIAN_ROVER_TOKEN")) {
+    foreach ($name in @("BIAN_LINK_TOKEN", "BIAN_MEMORY_TOKEN", "BIAN_MODEL_KEY", "BIAN_LOCAL_LLM_KEY", "BIAN_ROVER_TOKEN")) {
         Remove-Item "Env:$name" -ErrorAction SilentlyContinue
     }
     $ui = Start-Process -FilePath $desktop -PassThru

@@ -111,6 +111,8 @@ cp root/usr/lib/x86_64-linux-gnu/libopus.so.0.10.1 opus
 
 ## 分端可选推理
 
+下文是原介质验收。后续已在隔离开发机实际加载 0.5B、1.5B，PC 4B 自检超时。见[离线模型复验](MODEL_REPLAY.md)。目标系统与设备仍须独立验证。
+
 网关和 Windows 分机各自的 127.0.0.1 只到达该机。语音只读实验不使用对话模型。需要动态规划时，将 [planner] 放在 Windows Hub 配置，顶层启用 agent 和独立 profile，每日上限应单独设置。网关的 agent 仅用于显式开启桥接后的语音提议。SQLite 保存在 Windows 本机，对照服务可省略。两端的可选 [llm] 与 Windows [planner] 示例均使用本机别名 bian-local。没有配置时只保留确定性入口。
 
 如需推理，按上文固定版本分别核准 CPU 单文件程序和 GGUF，放入相应目标的 inventory。推理介质中 inference 必须是目标平台的独立可执行文件，llm 是同一 Q4_K_M。以下离线检查只复制、核对清单摘要和文件头，不启动服务。示例变量为绝对路径，Windows 可在 PowerShell 设置同名变量。
