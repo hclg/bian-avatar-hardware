@@ -1,0 +1,2 @@
+{"commit": "9b2b818", "identity_reads": 2000, "concurrent_reads": 2000, "spurious_denials": 135}
+{"commit": "72dfb70", "identity_reads": 2000, "concurrent_reads": 2000, "spurious_denials": 0}

@@ -1,6 +1,37 @@
 """Small, anchored transcription tasks. Never infer a code from an assistant reply."""
 import re
 
+
+def software_boundary(text):
+    """Return a refusal for operation requests on text-only channels.
+
+    This only selects an answer. No model or matched phrase can grant rights.
+    The browser owns its book and never supplies entries to this function.
+    """
+    compact = re.sub(r"\s+", "", text).rstrip("。！!?？")
+    if re.match(r"^(?:请)?(?:问|介绍|解释|讲讲|说说|分析|为什么|怎么|如何)", compact):
+        if not re.search(r"我的(?:便签|待办|提醒)|然后帮我|顺便帮我", compact):
+            return
+    if re.search(r"便签|备忘录|待办|笔记|提醒我|^提醒|^记下", compact):
+        return "此处无法读写网页列表，未执行。请在网页软件码会话的普通模式中操作本页便签和待办。"
+    if re.search(r"(?:电脑|机器人|设备).{0,8}(?:上线|恢复|连上|联网|开机).{0,6}(?:后|时|再)|"
+                 r"发(?:送)?(?:给.{1,10})?(?:消息|邮件|短信|微信)|给.{1,12}发(?:送|消息|邮件|短信|微信)",compact):
+        return "没有发送或安排后台任务。电脑和设备上线后也不会补做。"
+    if re.search(r"为什么|有何|有什么(?:用|好处|区别|影响)|是什么(?:原因|意思)?|如何|怎么(?:做|办|用|理解)",compact):
+        return
+    if re.match(r"^(?:(?:彼岸|麻烦你?|能不能|能否|可以|请你?|帮我|替我|给我|现在|马上)[，,]*)*"
+                r"(?:打开|运行|执行|启动|关机|关掉|关闭|确认任务|取消任务|查看任务|审批|授权|"
+                r"急停|制动|刹车|播报|前进|后退|控制|读取文件|删除文件|发送|设置闹钟|"
+                r"(?:让|叫)?(?:小车|机器人|电脑)(?:去|帮|打开|运行|前进|后退|移动|转向|播放|关机))", compact):
+        return "没有执行或安排此操作。请在对应的电脑或设备入口核对授权。"
+
+
+def claims_action(answer):
+    """A model string is never an action receipt or promise of future work."""
+    return bool(re.search(r"(?:我(?:已经?|会|将)|已(?:经)?|帮你|为你|给你)(?:为你|帮你|成功|自动)?"
+                          r"(?:添加|新增|修改|记下|保存|创建|删除|取消|安排|设置|设好|发送|启动|打开|执行|提醒|通知|预约)"
+                          r"|(?:任务|操作|提醒|消息|待办|便签)(?:已|设置成功|添加成功|完成了)", answer))
+
 ASK = "请明确提供一个要复述的短编号，或说明要更正为哪个编号。"
 NAME = r"(?:(?:我的|这张|这次的|这个)?(?:卡片的?|卡的)?编号|卡号)"
 REPEAT = r"(?:请|帮我)?(?:原样|准确|完整|再)?(?:复述|重复|照抄|输出|抄写|告诉我|说出)(?:一下|一遍)?"

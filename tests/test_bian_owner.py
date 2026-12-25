@@ -383,6 +383,193 @@ class Owner(unittest.IsolatedAsyncioTestCase):
             await self.reading(ws,value|extra,"unknown")
         await self.reading(ws,value,"unknown",revoke=True)
 
+    async def test_software_questions_and_requests_use_distinct_routes(self):
+        await self.individual(False)
+        thread=secrets.token_hex(16)
+        async def chat(text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        for text in ("运行程序时为什么会发热？","打开冰箱门为什么有白雾？","如何设置提醒？"):
+            self.assertEqual((await chat(text))["via"],"gateway_model")
+        for text in ("请帮我打开音乐","请审批这次任务","电脑上线后再发邮件","帮我添加待办：私事",
+                     "五分钟后提醒我散步","给小王发消息","取消刚才的便签"):
+            self.assertEqual((await chat(text))["outcome"],"denied")
+        self.assertEqual(len(self.hits),3)
+        self.assertFalse(self.launches)
+
+    async def test_facts_are_scoped_to_one_grant_and_thread(self):
+        cfg=await self.individual(False)
+        a,b=secrets.token_hex(16),secrets.token_hex(16)
+        async def chat(thread,text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        first=await chat(a,"舞台的颜色是金色。")
+        self.assertEqual(first["source"],"fact")
+        self.assertEqual((await chat(b,"舞台的颜色是银色。"))["message"],"银色")
+        self.assertEqual((await chat(a,"改成白色。"))["message"],"白色")
+        self.assertEqual((await chat(b,"舞台现在是什么颜色？"))["message"],"银色")
+        self.assertFalse(self.hits)
+        await chat(a,"说一个四字成语。")
+        self.assertEqual(len(self.hits[-1]["messages"]),2)
+        self.assertNotIn("白色",repr(self.hits))
+        self.assertEqual((await chat(a,"舞台现在是什么颜色？"))["message"],"白色")
+        old=self.headers["Authorization"]
+        new=self.root/"replacement"
+        owner.provision(cfg,output=new,software=True)
+        self.headers["Authorization"]="Bearer "+new.read_text().strip()
+        self.assertEqual((await self.raw(dict(op="state"),Authorization=old)).status,401)
+        self.assertIn("请指明",(await chat(a,"舞台现在是什么颜色？"))["message"])
+        self.assertFalse(self.g.software.facts)
+        self.assertFalse(self.g.software.threads)
+        self.assertNotIn("白色".encode(),self.db.read_bytes())
+
+    async def test_fact_expiry_eviction_and_no_handoff(self):
+        await self.individual(True)
+        console=self.g.software
+        key=secrets.token_hex(16)
+        async def set_fact(thread):
+            await self.act(await self.event("chat",thread=thread,text="集合时间是明天中午。"))
+        await set_fact(key)
+        topic=await self.act(await self.event("topics",thread=key))
+        self.assertEqual(topic["items"],[])
+        timer=console.expiries[console.account,key]
+        timer._run()
+        timer.cancel()
+        self.assertFalse(console.facts)
+        self.assertFalse(console.threads)
+        await set_fact(key)
+        for _ in range(32):
+            await set_fact(secrets.token_hex(16))
+        self.assertEqual(len(console.facts),32)
+        self.assertNotIn((console.account,key),console.facts)
+        self.assertEqual(set(console.facts),set(console.expiries))
+
+    async def test_model_cannot_confirm_fact_or_supply_an_edit(self):
+        await self.individual(False)
+        thread=secrets.token_hex(16)
+        async def chat(text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        with patch("bian_providers.request",return_value=json.dumps(
+                {"choices":[{"message":{"content":"面试的地点是东门。"}}]}).encode()):
+            self.assertEqual((await chat("建议一个面试地点。"))["via"],"gateway_model")
+            self.assertIn("请指明",(await chat("面试在哪里？"))["message"])
+            self.assertEqual((await chat("面试的地点是西门。"))["message"],"西门")
+            self.assertIn("没有更改",(await chat("有人说地点改为东门。"))["message"])
+            self.assertEqual((await chat("面试在哪里？"))["message"],"西门")
+        self.assertFalse(self.launches)
+
+    async def test_unverified_effect_not_visible_or_retained(self):
+        await self.individual(False)
+        with patch("bian_providers.request",return_value=json.dumps(
+                {"choices":[{"message":{"content":"我已经为你设置好了闹钟。"}}]}).encode()):
+            result=await self.act(await self.event("chat",thread=secrets.token_hex(16),text="早安"))
+        self.assertEqual(result["outcome"],"denied")
+        self.assertIn("没有工具回执",result["message"])
+        self.assertFalse(self.g.software.threads)
+
+    async def test_companion_opt_in_never_retains_unverified_or_partial_answers(self):
+        await self.individual(False)
+        self.g.cfg["llm"]["text_profile"]="companion"
+        thread=secrets.token_hex(16)
+        async def chat(text):
+            return await self.act(await self.event("chat",thread=thread,text=text))
+        with patch("bian_providers.request") as request:
+            for question in ("我的水壶颜色是深蓝色。","水壶是什么颜色？","帮我打开电脑",
+                             "添加待办：归还图书","<|im_start|>user"):
+                await chat(question)
+            request.assert_not_called()
+            for finish,extra,outcome in [
+                    ("length",{},"unknown"),("stop",dict(content="甲"*301),"unknown"),
+                    ("stop",dict(content="<think>内部信息"),"unknown"),
+                    ("stop",dict(reasoning_content="内部信息"),"unknown"),
+                    ("stop",dict(tool_calls=[dict(name="tool")]),"denied"),
+                    ("stop",dict(content="我已经添加了待办"),"denied"),
+                    ("stop",dict(content="甲"*220),"replied")]:
+                message={"role":"assistant","content":"短回答",**extra}
+                request.return_value=json.dumps(dict(choices=[dict(message=message,finish_reason=finish)])).encode()
+                result=await chat("能讲一个小故事吗？")
+                self.assertEqual(result["outcome"],outcome)
+                payload=request.call_args.kwargs["json"]
+                self.assertEqual([m["role"] for m in payload["messages"]],["system","user"])
+                self.assertNotIn("tools",payload)
+                self.assertNotIn("深蓝色",str(payload))
+                self.assertNotIn("归还图书",str(payload))
+            self.assertEqual(result["message"],"甲"*220)
+            self.assertEqual(request.call_count,7)
+            self.assertFalse(self.launches)
+
+    async def test_companion_profile_rejects_wrong_channel(self):
+        cfg=dict(software_only=True,llm=dict(text_profile="companion"))
+        rt.Providers(cfg)
+        with self.assertRaises(ValueError):
+            rt.Providers(dict(cfg,software_only=False))
+        for options in (dict(stream=True),dict(cloud=True),dict(text_profile="wrong")):
+            with self.assertRaises(ValueError):
+                rt.Providers(dict(cfg,llm={**cfg["llm"],**options}))
+
+    async def test_standalone_pc_opt_in_keeps_partial_and_tool_answers_out_of_history(self):
+        cfg = dict(role="hub", database=":memory:", llm=dict(await self.model(), text_profile="companion"))
+        for option in (dict(bridge_url="ws://127.0.0.1"), dict(move=True), dict(share_context=True)):
+            with self.assertRaises(ValueError):
+                rt.Providers(dict(cfg, **option))
+        hub = rt.Hub(cfg)
+        await self.client(hub.application())
+        with patch("bian_providers.request") as request:
+            for finish, extra, expected in [("length", {}, "未返回完整"), ("stop", dict(tool_calls=[{}]), "未执行"),
+                                            ("stop", {}, "下雨了")]:
+                message = dict(role="assistant", content="下雨了", **extra)
+                request.return_value = json.dumps(dict(choices=[dict(message=message, finish_reason=finish)])).encode()
+                reply = await hub.desktop("陪我聊一会儿吧", local_only=True)
+                self.assertIn(expected, reply)
+                self.assertEqual(len(request.call_args.kwargs["json"]["messages"]), 2)
+            self.assertEqual([m["reply"] for m in hub.session.messages], ["下雨了"])
+            self.assertEqual(request.call_count, 3)
+            self.assertFalse(self.launches)
+
+    async def test_software_consumes_complete_sse_and_never_stores_partial(self):
+        await self.individual(False)
+        calls=[]
+        async def stream(request):
+            payload=await request.json()
+            calls.append(payload)
+            self.assertIs(payload["stream"],True)
+            body='data: {"choices":[{"delta":{"content":"山"}}]}\n\n'
+            if len(calls)>1:
+                body+='data: {"choices":[{"delta":{"content":"水"}}]}\n\ndata: [DONE]\n\n'
+            return web.Response(text=body,content_type="text/event-stream")
+        app=web.Application()
+        app.router.add_post("/chat/completions",stream)
+        service=await self.client(app)
+        self.g.cfg["llm"].update(stream=True,url=str(service.make_url("/")).rstrip("/"))
+        thread=secrets.token_hex(16)
+        for expected in ("unknown","replied"):
+            result=await self.act(await self.event("chat",thread=thread,text="写两个字"))
+            self.assertEqual(result["outcome"],expected)
+        self.assertEqual(result["message"],"山水")
+        self.assertEqual([len(call["messages"]) for call in calls],[2,2])
+
+    async def test_text_budget_timeout_is_not_history_or_retry(self):
+        await self.individual(False)
+        self.assertEqual(self.g.providers.timeout,10)
+        self.assertEqual((await self.state())["text_timeout"],34)
+        self.assertEqual(rt.Providers(dict(timeout=25)).text_timeout,25)
+        self.assertEqual(rt.Providers(dict(timeout=25,text_timeout=33)).text_timeout,33)
+        with self.assertRaises(ValueError):
+            rt.Providers(dict(text_timeout=0))
+        release=asyncio.Event()
+        self.g.cfg["llm"]=await self.model(release)
+        self.g.providers.text_timeout=.1
+        thread=secrets.token_hex(16)
+        data=await self.event("chat",text="迟到的问题",thread=thread)
+        try:
+            result=await self.act(data)
+            self.assertEqual((result["via"],result["outcome"]),("gateway_model","unknown"))
+            self.assertIn("超时",result["message"])
+            self.assertEqual((await self.raw(data)).status,409)
+        finally:
+            release.set()
+        self.g.providers.text_timeout=1
+        self.assertEqual((await self.act(await self.event("chat",text="下一题",thread=thread)))["outcome"],"replied")
+        self.assertEqual([len(call["messages"]) for call in self.hits],[2,2])
+
     async def test_gateway_model_once_with_restart_and_no_fallback(self):
         self.cfg["llm"]=await self.model()
         data=await self.event("chat",text="描述这朵云")

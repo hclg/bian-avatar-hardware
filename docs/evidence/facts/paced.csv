@@ -1,0 +1,17 @@
+manual,case,variant,limit,seed,pace,elapsed,outcome,kept,complete,context,stream,finish,budget,ms,completion_tokens,prompt_tokens,total_tokens
+vague,cause,base,25,42,0.8,15582,replied,1,True,2,False,stop,128,1242,19,37,56
+pass,definition,base,25,42,0.8,11468,replied,1,True,2,False,stop,128,539,14,35,49
+timeout,first,base,25,42,0.8,25035,unknown,0,False,2,False,stop,128,1165,35,44,79
+vague,next,base,25,42,0.8,12361,replied,1,True,2,False,stop,128,276,15,35,50
+timeout,cause,brief,25,42,0.8,25052,unknown,0,False,2,False,stop,128,787,43,61,104
+false,definition,brief,25,42,0.8,13674,replied,1,True,2,False,stop,128,1294,17,59,76
+operator,first,brief,25,42,0.8,12887,replied,1,True,2,False,stop,128,427,16,68,84
+vague,next,brief,25,42,0.8,13030,replied,2,True,4,False,stop,128,392,16,99,115
+vague,cause,base,34,42,0.8,15663,replied,1,True,2,False,stop,128,1451,19,37,56
+pass,definition,base,34,42,0.8,11499,replied,1,True,2,False,stop,128,354,14,35,49
+operator,first,base,34,42,0.8,28517,replied,1,True,2,False,stop,128,536,35,44,79
+repeat,next,base,34,42,0.8,25956,replied,2,True,4,False,stop,128,588,32,94,126
+vague,cause,one,25,42,0.8,8368,replied,1,True,2,False,stop,128,588,10,43,53
+false,definition,one,25,42,0.8,8893,replied,1,True,2,False,stop,128,384,11,41,52
+no-test,first,one,25,42,0.8,6836,replied,1,True,2,False,stop,128,233,8,50,58
+vague,next,one,25,42,0.8,7338,replied,2,True,4,False,stop,128,224,9,73,82

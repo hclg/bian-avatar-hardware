@@ -14,13 +14,13 @@ from bian_gateway import Gateway
 from bian_assets import ASR_FILES, TTS_FILES, configure, require_files
 from bian_hub import Hub
 from bian_media import Codec
-from bian_providers import Providers
+from bian_providers import Providers, page_profile
 
 
 def storage(config):
     """Protect SQLite files and their sidecars from accidental journal appends."""
     occupied = []
-    for key in ("registry", "database", "budget_database", "owner_database", "journal"):
+    for key in ("registry", "database", "budget_database", "qwen_budget_database", "owner_database", "journal"):
         value = config.get(key)
         if value is None or (key=="database" and value==":memory:"):
             continue
@@ -46,6 +46,14 @@ def storage(config):
 
 
 def check(config):
+    if ((Path(__file__).resolve().parents[1]/"runtime/model-free").exists()
+            and config.get("gateway_inference")!="off"):
+        raise ValueError("model-free media requires gateway_inference off")
+    if ((Path(__file__).resolve().parents[1]/"runtime/transition-ag").exists()
+            and config.get("gateway_inference")!="transition_ag"):
+        raise ValueError("transition media requires transition_ag")
+    if "gateway_inference" in config:
+        page_profile(config)
     configure(config)
     role = config["role"]
     if role not in ("gateway", "hub"):
@@ -76,6 +84,18 @@ def check(config):
     if config.get("require_voice") and not (config.get("asr") and config.get("tts")):
         raise ValueError("missing ASR or TTS")
     storage(config)
+    if config.get("gateway_inference")=="transition_ag":
+        from bian_owner import SOFTWARE, settings
+        existing=settings(config)
+        if not existing:
+            raise ValueError("transition requires existing software identity storage")
+        owner,_=existing
+        try:
+            with closing(sqlite3.connect(owner.as_uri()+"?mode=ro",uri=True,timeout=.15)) as db:
+                if not db.execute("SELECT 1 FROM owner WHERE id=?",(SOFTWARE,)).fetchone():
+                    raise ValueError("missing existing software identity")
+        except sqlite3.Error:
+            raise ValueError("transition requires existing software identity storage") from None
     for name in ("asr", "tts", "llm", "fallback"):
         if name not in config:
             continue
@@ -163,6 +183,12 @@ if __name__ == "__main__":
         with args.config.open("rb") as file:
             settings = tomllib.load(file)
         prepared = check(settings)
+        if prepared and prepared.providers.page_remote:
+            label="gateway local inference off" if prepared.providers.model_free else "transition: existing loopback primary"
+            print(label+"; remote options:",
+                  ", ".join(sorted(prepared.providers.remote)) or "none",flush=True)
+            for name in sorted(prepared.providers.unavailable):
+                print(name+" disabled: missing or invalid dedicated credential",file=sys.stderr,flush=True)
         if args.hub_port:
             if settings["role"] != "hub":
                 raise ValueError("wrong role")

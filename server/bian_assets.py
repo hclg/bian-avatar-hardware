@@ -12,6 +12,7 @@ WHEEL = "25e025093c4399d7278f543568ed8cc5460ac3a4bf48c23673ace1e25d26619f"
 MODEL = "3af8b0e7e0f835ae9d414ce5df580237a3cfb08d586c9fbbb0f7ff29ad5b14ba"
 GGUF = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e"
 SMALL_GGUF = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+PC_GGUF = "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
 CN = "vosk-model-small-cn-0.22"
 DATA = "share/espeak-ng-data"
 ASR_FILES = ("am/final.mdl", "graph/Gr.fst", "graph/HCLr.fst", "graph/disambig_tid.int",
@@ -130,10 +131,12 @@ def configure(cfg):
         cfg["asr"]["process_isolation"] = True
 
 
-def inference_tree(root, target, *, small=False):
+def inference_tree(root, target, *, small=False, pc4=False):
     """Separate CPU-only pair, no voice dependency on the desktop."""
     if target not in ("windows", "linux") or root.is_symlink() or not root.is_dir():
         raise ValueError("invalid inference directory or target")
+    if pc4 and (small or target!="windows"):
+        raise ValueError("PC 4B requires a separate Windows desktop bundle")
     name = "llama-server.exe" if target == "windows" else "llama-server"
     binary = root / name
     files = {}
@@ -141,7 +144,8 @@ def inference_tree(root, target, *, small=False):
         if path.is_symlink() or not path.is_file() or path.name not in {name, "model.gguf"}:
             raise ValueError("unexpected inference file")
         files[path.name] = sha(path)
-    if files.get("model.gguf") != (SMALL_GGUF if small else GGUF) or name not in files:
+    expected = PC_GGUF if pc4 else SMALL_GGUF if small else GGUF
+    if files.get("model.gguf") != expected or name not in files:
         raise ValueError("missing or incorrect Q4_K_M model or local executable")
     with binary.open("rb") as stream:
         header = stream.read(64)
@@ -162,7 +166,7 @@ def inference_tree(root, target, *, small=False):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def stage_inference(assets, destination, target, inventory, *, small=False):
+def stage_inference(assets, destination, target, inventory, *, small=False, pc4=False):
     if destination.exists() or destination.is_symlink():
         raise ValueError("choose a new inference directory")
     with tempfile.TemporaryDirectory(dir=destination.parent) as work:
@@ -177,6 +181,6 @@ def stage_inference(assets, destination, target, inventory, *, small=False):
             if sha(out) != inventory[key]["sha256"]:
                 raise ValueError("inference asset changed during import")
         (root / name).chmod(0o700)
-        digest = inference_tree(root, target, small=small)
+        digest = inference_tree(root, target, small=small, pc4=pc4)
         root.rename(destination)
         return digest

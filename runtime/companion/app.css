@@ -56,6 +56,17 @@ nav button[aria-current]{background:#d7e7fc}
 .dock{margin-top:auto}
 dialog{width:min(460px,94vw);border:1px solid var(--line);border-radius:24px;padding:22px;color:var(--ink)}
 #topic{max-height:90dvh}
+#bookFile{max-height:90dvh;overflow-wrap:anywhere}
+#bookFile label,#bookFile input{display:block;width:100%;margin:6px 0}
+#bookFile input[type=file]{padding:7px;border-radius:12px;font-size:14px}
+#bookFile .vaultTools{margin-top:16px}
+#bookFile button{min-height:42px;font-size:15px}
+#fileDetails{background:#eef5ff;padding:10px 14px;border-radius:14px}
+#fileRows{padding:0;max-height:26dvh;overflow:auto;margin:6px 0}
+#fileRows li{display:block;white-space:pre-wrap}
+#fileCurrent,#fileStatus,#fileHint{white-space:pre-line;color:var(--blue)}
+#fileHint.warn{color:#a42624}
+#fileTools{border-top:1px solid var(--line);padding:10px 0}
 #topicSend,#topicReceive{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}
 #topic select,#topic input{flex:1;min-width:140px;max-width:100%}
 #topic select{border-radius:14px;font:inherit;color:var(--ink);padding:6px;border:1px solid var(--line)}
@@ -64,12 +75,25 @@ dialog{width:min(460px,94vw);border:1px solid var(--line);border-radius:24px;pad
 #pairPreview:not(:empty){background:#eef5ff;border-radius:16px;padding:12px 16px;margin:12px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 #displayCode:not(:empty){display:block;letter-spacing:.1em;font:600 20px monospace;margin:16px 0}
 dialog::backdrop{background:#10254f50}
+#remoteDialog select,#accessTicket{font:inherit;width:100%;margin:6px 0;padding:8px;color:var(--ink);border:1px solid var(--line);border-radius:12px;background:white}
+#accessTicket{font:13px/1.5 monospace;overflow-wrap:anywhere;resize:vertical}
+#accessHint{color:var(--blue)}
+#accessModel,#model,#onlineNote,#remoteConsent,.routing span{overflow-wrap:anywhere;min-width:0}
+#messages div.preview{font-size:18px}
 .vaultTools,.routing{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .routing{font-size:13px;color:var(--blue)}
 .routing button,.vaultTools button{min-height:36px;padding:5px 12px;font-size:13px}
 #routeState{flex:1;overflow-wrap:anywhere}
+#waiting{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--blue)}
+#progress{flex:1}
+#endWait{font-size:13px;padding:4px 10px}
+#messages span{white-space:pre-wrap}
+#messages .recover{font-size:14px;margin-top:6px;display:block}
 #storageStatus,#taskStorage{color:var(--blue);margin-bottom:14px}
 #permission{display:flex;align-items:center;font-size:14px;gap:5px}
+#onlineChoice{font-size:13px;line-height:1.45}
+#onlineChoice select{font:inherit;color:var(--blue);background:white;border:1px solid currentColor;border-radius:8px;padding:5px;max-width:76%}
+#onlineNote{margin:4px 0}
 #usePc{min-height:auto;width:17px;height:17px}
 .composer{border-radius:34px;background:#fffffff2;border:1px solid #fff;box-shadow:0 8px 32px #4c75a024;padding:7px;gap:2px}
 .composer input{flex:1;border:none;background:none;padding:6px 9px}
@@ -126,7 +150,7 @@ aside.real .portrait{width:auto;max-width:100%}
  .page{margin:0;width:100%}
  #home{height:calc(100dvh - 166px - env(safe-area-inset-bottom));min-height:460px;padding:0 16px 4px}
  #messages{margin-top:22px;max-height:40dvh;width:50%}
- #messages:has(.mine){margin-top:8px;max-height:43dvh}
+ #messages:has(.mine){margin-top:8px;max-height:43dvh;width:100%;padding:10px 12px;background:#f9fbfff0;border-radius:18px}
  #messages:has(.mine) .mine{font-size:14px;padding:4px 9px}
  #messages:has(.mine) div{margin-bottom:5px}
  #messages:has(.mine) div:not(.mine):first-child{display:none}
