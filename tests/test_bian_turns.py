@@ -314,17 +314,25 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.peer.say = bian_gateway.Voice.say.__get__(self.peer)
         self.g.providers.synthesize = AsyncMock(return_value=b"\x01\x00"*(488*24)+bytes(301*48))
         async def tick(duration):
-            self.assertAlmostEqual(duration,.06)
+            self.assertGreaterEqual(duration, 0)
+            waits.append(duration)
             self.now += duration
         for compact,uplink,packets in ((False,"unknown",14),(True,"unknown",10),
                                       (True,"button-half-v1",14)):
             self.g.cfg["tts"] = dict(engine="espeak-ng",compact_tail=compact)
             self.peer.uplink = uplink
             begin = self.now
+            waits = []
             with patch.object(bian_gateway,"asyncio",wraps=asyncio) as loop:
                 loop.sleep = tick
                 await self.word("彼岸你好")
-            self.assertAlmostEqual(self.now-begin,.06*packets)
+            rover = uplink == "button-half-v1"
+            self.assertAlmostEqual(self.now-begin,.06*(packets + int(rover)))
+            if rover:
+                self.assertEqual(waits[:3], [.06, 0, 0])
+                self.assertAlmostEqual(waits[-1], .12)
+            else:
+                self.assertEqual(waits, [.06] * packets)
             self.assertAlmostEqual(self.peer.read_until,self.now+6)
             self.assertFalse(self.peer.playing)
 
