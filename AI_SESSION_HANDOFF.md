@@ -1,12 +1,15 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 17:05 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 17:13 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
-**下一步先解决云端生产授权差异，再接设备。** 先核对远端最新提交和两个并行会话状态。以临时软件身份在隔离副本比较生产与仓库的长期授权、撤销、刷新、原码恢复，保留原站点与最新账本。不要拿 main 直接覆盖现网。之后用受信设备注册和独立网关验证发现、WSS、配对、语音。电脑关机后的真实出声未通过前，不能关闭旧语音。
+**下一步是核实真车身份和语音依赖，再接设备。** 2026-12-26 17:13，codex/bian-v5-cloud-auth 从 17c38e8 建立。已将下述四份生产代码按 Git 摘要核对后纳入单仓。没有修改现网、授权或用户库。隔离临时身份的 16 项远端授权测试通过，包括重启、按提供方隔离、撤销、失效、换码和拒绝旧页面凭证。Node 语法检查通过，未用本人身份验证网页和模型。不要重发码或默认开启外发。授权模式变更仅按本人确认的提供方单独操作。
+
+- vultr-main 的 /opt/bian-v5-stage-20261226/auth-check 是隔离副本。tests/proxy_offline.py 采用仅允许 localhost 的回环解析器，解决 PrivateNetwork 仅回环时系统 DNS 无结果的问题，保留证书和域名校验。系统包解压到 tools/usr/bin/caddy，不注册服务。proxy.log 记录临时身份下 HTTPS 发现、设备 WS hello、bian-pair-v2 及拒绝路径，直连和反代一致，私有路径均 404。实际生产 OpenResty、真机、实声和授权续聊待验。
+- 未在 /etc/bian、/var/lib/bian、/opt/bian/current 找到既有设备部署。不得猜测设备标识或从旧日志提取令牌。按 rover/UPSTREAM.md 与 OTA 工作线核对独立强凭据及设备注册交接，不能用软件码。确认匹配前禁止切流或清旧依赖。需要完整的 ASR、TTS、libopus、受信证书、独立注册库与桥接授权。保持 move、共享、OTA 报价关闭，先测握手和实际出声。
 
 ## 版本与现场快照
 
@@ -48,7 +51,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes vultr-biz 'date -Is; docker ps
 
 - 当前主机是 vultr-main，业务机 vultr-biz。旧 gcp-tokyo 文档已过时。业务机 bian-control-hub 容器不能当作新版设备网关。主机系统时间 UTC，换算北京时间加 8 小时。
 - https://bian-chat.hclogo.cn/companion/ 是生产软件站点。OpenResty 配置在 /opt/1panel/www/conf.d/bian-chat.hclogo.cn.conf。反代至回环 18371。生产服务 bian-web-e102106.service，目录 /opt/bian-web-e102106/app，入口 server/bian_runtime.py，启动逻辑在上级 ops/live_launch.py。私有状态根目录 /var/lib/bian-web-e102106/private。旧手控 https://bian.hclogo.cn/app/ 与 OpenClaw 共域，不能整站覆盖。
-- 12 月 25 日 14:37 生产服务启动。12 月 26 日复核软件模式开启，gateway_inference=off，bridge、move、share_context 关闭，Qwen、AG 分别有配置，未验证本人登录、实际回复或计费。服务名 e102106 不等于发行提交。生产 bian_owner.py、bian_remote.py、runtime/companion/app.js 和 index.html 与 b1b71d25 不同。生产有 owner_target、change_owner、owner_grants 等长期授权逻辑。V5 又调整了 bian_dialogue.py、bian_gateway.py。先保留并验证生产差异，不能删除长期授权、重签码、清站点数据、修改过期时间或用旧备份覆盖最新撤权及额度账本。
+- 12 月 25 日 14:37 生产服务启动。12 月 26 日复核软件模式开启，gateway_inference=off，bridge、move、share_context 关闭，Qwen、AG 分别有配置，未验证本人登录、实际回复或计费。服务名 e102106 不等于发行提交。生产 bian_owner.py、bian_remote.py、runtime/companion/app.js 和 index.html 与旧 b1b71d25 不同，本轮已核对同步。生产有 owner_target、change_owner、owner_grants 等长期授权逻辑。V5 又调整了 bian_dialogue.py、bian_gateway.py。后续发布仍需逐项复核，不能删除长期授权、重签码、清站点数据、修改过期时间或用旧备份覆盖最新撤权及额度账本。
 - 隔离测试在 vultr-main 的 /opt/bian-v5-stage-20261226，candidate 是筛选后的测试源码，不是完整发行包。独立 .venv、opus/usr/lib/x86_64-linux-gnu/libopus.so.0、final.log。用 systemd 临时非特权进程、PrivateNetwork 和 PrivateTmp 运行，没有常驻设备服务、没有公开新端口。测试身份不允许上线。
 
 ## 开发、验收与回退

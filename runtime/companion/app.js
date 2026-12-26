@@ -60,6 +60,7 @@ async function send(data,controller=new AbortController()) {
 }
 function logout(note="") {
     discardAccess();
+    ownerGrants={};
     finishWait();
     localDraft=appliedDraft="";
     resetPage();
@@ -224,7 +225,7 @@ function switchOff(){
     thread=crypto.randomUUID().replaceAll("-","");
     poll++;
 }
-let onlineRef="";
+let onlineRef="",ownerGrants={};
 // A page proof lives only in this document. An administrator sees a request
 // containing its digest and an owner/provider binding, never the proof.
 const pages=new Map(),accessDialog=el("remoteDialog");
@@ -239,13 +240,26 @@ function availableChoice(provider){
     return provider==="smart"?proofFor("qwen")&&proofFor("ag"):proofFor(provider);
 }
 function proofFor(provider){
+    if(state?.remote?.[provider]&&ownerGrants[provider])return {provider,owner_grant:ownerGrants[provider]};
     const page=pages.get(provider);
     return state?.remote?.[provider]&&page?.until?{provider,proof:page.proof}:null;
 }
-function clearProvider(provider){
-    if(el("onlineMode").value==="smart-once")endOnline();
-    if(el("onlineMode").value.startsWith(provider+"-")||provider==="qwen"&&permit||waiting?.provider===provider)
+function requireChoice(){
+    endOnline();
+    el("onlineMode").value="expired";
+    onlineChoice();
+    controls();
+}
+function clearProvider(provider,expired=true){
+    const mode=el("onlineMode").value;
+    if(mode==="smart-once"||mode.startsWith(provider+"-")||provider==="qwen"&&permit||waiting?.provider===provider){
+        const draft=waiting?.provider===provider&&waiting.text;
         switchOff();
+        if(expired){
+            requireChoice();
+            if(draft)bubble("许可变化，结果未知，未补发。请核对后再发送。","未确认",draft);
+        }
+    }
     for(const row of [...el("messages").children])if(row.dataset.provider===provider)row.remove();
     if(lastProvider===provider){
         lastReply="";lastProvider=null;window.speechSynthesis?.cancel();
@@ -263,13 +277,15 @@ function discardAccess(){
 function showAccess(note=""){
     const provider=el("accessProvider").value,page=pages.get(provider);
     el("accessModel").textContent=names[provider];
+    el("accessCheck").hidden=!!ownerGrants[provider];
     el("accessTicket").hidden=!page?.request||!!page.until;
     el("accessTicket").value=page?.request||"";
     el("accessDrop").hidden=!page?.until;
     el("accessCheck").disabled=!!page?.busy||!state?.remote?.[provider];
     el("accessCheck").textContent=page?"检查许可":"生成申请串";
-    badge("accessHint",note||(page?.until?"已获准至 "+new Date(page.until*1000).toLocaleString("zh-CN")+"，请关闭后选择。":
-        page?.request?"等待管理员批准。申请串 10 分钟有效。":"请在本人专属页面申请，勿在共享设备操作。"));
+    badge("accessHint",ownerGrants[provider]?"已开通本人自用，重登无需申请。关闭后自行选择，默认不外发。":
+        note||(page?.until?"已获准至 "+new Date(page.until*1000).toLocaleString("zh-CN")+"，请关闭后选择。":
+        page?.request?"等待管理员批准，自动检查。申请串 10 分钟有效。":"请在本人专属页面申请，勿在共享设备操作。"));
 }
 el("remoteManage").onclick=()=>{
     const current=el("accessProvider");
@@ -301,7 +317,10 @@ async function verifyPage(page,drop=false){
             autoNotice=message;
         }else{
             page.until=result.until;
-            page.request=result.request;
+            if(!page.request||Date.now()-page.issued>=600000){
+                page.request=result.request;
+                page.issued=Date.now();
+            }
             if(page.until)autoNotice="";
         }
     }catch(code){
@@ -316,7 +335,7 @@ async function verifyPage(page,drop=false){
         message="本次未能核验，请检查连接和服务配置。";
     }finally{
         page.busy=false;
-        if(!drop&&generation===page.generation&&state){
+        if(!drop&&generation===page.generation&&state&&(active()||message&&!pages.has(provider))){
             if(el("accessProvider").value===provider&&accessDialog.open)showAccess(message);
             routing(state);
         }
@@ -324,7 +343,7 @@ async function verifyPage(page,drop=false){
 }
 el("accessCheck").onclick=()=>{
     const provider=el("accessProvider").value;
-    if(!state?.remote?.[provider])return;
+    if(!state?.remote?.[provider]||ownerGrants[provider])return;
     if(!pages.has(provider)){
         const proof=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");
         pages.set(provider,{provider,proof,generation});
@@ -335,7 +354,7 @@ el("accessCheck").onclick=()=>{
 el("accessDrop").onclick=async()=>{
     const provider=el("accessProvider").value,page=pages.get(provider);
     if(!page)return;
-    clearProvider(provider);
+    clearProvider(provider,false);
     const result=verifyPage(page,true);
     routing(state);
     showAccess("正在撤销…");
@@ -347,22 +366,24 @@ function onlineChoice(){
     const online=state?.online,remote=state?.remote;
     const select=el("onlineMode");
     for(const option of select.options){
-        if(!option.value)continue;
+        if(!option.value||option.value==="expired")continue;
         const provider=option.value.split("-")[0];
-        option.disabled=option.hidden=state?.transition_local?option.value!=="ag-once"||!proofFor("ag"):
+        option.disabled=option.hidden=state?.transition_local?
+            !(option.value==="ag-once"&&proofFor("ag")||option.value==="ag-start"&&ownerGrants.ag):
             option.value.includes("-")?!availableChoice(provider):
             !online||option.value==="task"&&!online.task_mode;
     }
     const choice=select.value;
-    el("onlineChoice").hidden=(!online&&!proofFor("qwen")&&!proofFor("ag"))||!!permit||el("usePc").checked;
+    el("onlineChoice").hidden=(!online&&!proofFor("qwen")&&!proofFor("ag")&&choice!=="expired")||!!permit||el("usePc").checked;
     el("localName").textContent=state?.transition_local?"网关回环 · "+state.transition_local:
         remote?"仅规则与本页工具":"本地 · "+(online?.local||"本地主模型");
     const name=remote?names[choice.split("-")[0]]:"Gemini";
-    const hint=choice==="smart-once"?"仅本题，按需建议 "+names[suggested(el("text").value)]+"，可手动改选。":
-        choice.endsWith("start")?"外发本题和开启后最近两轮 "+name+" 普通问答，切回即结束。":
+    const hint=choice==="expired"?"对话已结束，请重新选择回答端。":
+        choice==="smart-once"?"仅本题，按需建议 "+names[suggested(el("text").value)]+"，可手动改选。":
+        choice.endsWith("start")?"当前 "+name+"，只外发本题和开启后该模型最近两轮普通问答。切换或闲置 15 分钟结束上下文。":
         choice==="task"?"日常问答留在本地。长问题、分析和解释等会把本题发给 Gemini。":
         choice.endsWith("once")?"仅向 "+name+" 发送本题，不带历史。":"未选择外部推理。";
-    el("onlineNote").textContent=hint+(choice?" 联网可能计费，请勿输入隐私。"+
+    el("onlineNote").textContent=hint+(choice&&choice!=="expired"?" 联网可能计费，请勿输入隐私。"+
         (online?.local_on_limit?"本地额度检查未通过时改用本地单题。":""):"");
 }
 function endOnline(){
@@ -375,20 +396,26 @@ el("onlineMode").onchange=()=>{
     const mode=el("onlineMode").value;
     endOnline();
     el("onlineMode").value=mode;
-    onlineChoice();
+    autoNotice="";
+    routing(state);
+    controls();
 };
-el("usePc").onchange=endOnline;
+el("usePc").onchange=()=>{endOnline();controls();};
 el("text").addEventListener("input",()=>{if(el("onlineMode").value==="smart-once")onlineChoice();});
 function routing(s){
     const remote=s?.remote;
     if(remote){
+        names.ag="AG Gemini"+(s.deep_model?" · "+s.deep_model:"");
+        labels.gemini="联网 Gemini"+(s.deep_model?" · "+s.deep_model:"")+modelLabel;
+        labels.gemini_partial=names.ag+" · 正文未完，未加入历史";
         names.qwen="硅基流动 · "+(s.fast_model||"Qwen/Qwen2.5-7B-Instruct");
         labels.qwen="外部推理 · "+names.qwen+modelLabel;
         labels.qwen_partial=names.qwen+" · 正文未完，未加入历史";
         el("autoFast").textContent=names.qwen;
     }
     const selected=el("onlineMode").value;
-    if(permit||!s?.online&&(!remote||!availableChoice(selected.split("-")[0]))||el("usePc").checked)endOnline();
+    if(permit||el("usePc").checked)endOnline();
+    else if(selected&&selected!=="expired"&&!s?.online&&(!remote||!availableChoice(selected.split("-")[0])))requireChoice();
     onlineChoice();
     const why={pc:"电脑优先 · 已核对",offline:"电脑离线 · 网关接续",
         model_offline:"电脑模型未连接 · 网关接续",expired:"授权已失效 · 请关闭后重新选择"};
@@ -403,10 +430,11 @@ function routing(s){
     el("remoteManage").hidden=!remote||!Object.values(remote).some(Boolean);
     if(remote){
         const unavailable=Object.keys(remote).filter(p=>!remote[p]).map(p=>names[p]+" 凭据不可用");
-        const providers=Object.keys(remote).filter(p=>remote[p]).map(p=>names[p]);
-        const status=providers.length?"外部推理可申请 "+providers.join("、")+"。":"未配置可用远端模型。";
+        const providers=Object.keys(remote).filter(p=>remote[p]).map(p=>names[p]+
+            (ownerGrants[p]?" 已开通自用":proofFor(p)?" 本页已获准":" 可申请"));
+        const status=providers.length?providers.join("、")+"。":"未配置可用远端模型。";
         if(s.transition_local){
-            badge("model","日常问答 · 网关回环 "+s.transition_local+"。"+status+unavailable.join("。"));
+            badge("model","网关回环 "+s.transition_local+"。"+status+unavailable.join("。"));
             return;
         }
         badge("model","网关不运行模型。"+status+unavailable.join("。"));
@@ -472,17 +500,32 @@ function controls() {
         const button=el(op==="chat"?"ask":op);
         const reason=state?.actions?.[op]??"网关未连接或版本不兼容";
         button.disabled=reason!=="" || (pending && !["stop","silence"].includes(op)) ||
-            (op==="chat" && (changing||!!permit&&!state?.route));
+            (op==="chat" && (changing||!!permit&&!state?.route||el("onlineMode").value==="expired"));
         button.title=reason;
     }
     el("automatic").disabled=changing||(!permit&&pending);
     for(const b of document.querySelectorAll(".chips button")) b.disabled=el("ask").disabled;
 }
 function render(s) {
+    const selectedProvider=el("accessProvider").value;
+    const accessChanged=s&&ownerGrants[selectedProvider]!==s.remote_owner?.[selectedProvider];
+    const interrupted=el("onlineMode").value&&(!s||state&&s.view!==state.view);
     if(s&&state&&s.view!==state.view)discardAccess();
     el("fileTools").hidden=!s?.software;
     if(!s?.software||s.view!==state?.view)closeBookFile();
-    if(!s||s.view!==state?.view)endOnline();
+    if(interrupted)requireChoice();
+    if(s){
+        const grants=s.remote_owner||{};
+        for(const p of ["ag","qwen"]){
+            if(grants[p]===ownerGrants[p])continue;
+            if(ownerGrants[p]||pages.get(p)?.until){
+                clearProvider(p);
+                autoNotice="远端许可已变化，旧对话已结束。";
+            }
+            pages.delete(p);
+        }
+        ownerGrants=grants;
+    }
     if (!s || s.windows!==state?.windows) el("usePc").checked=false;
     if (state && (!s || state.view!==s.view)) badge("receipt","设备会话已变化，先前的读数已失效。");
     if(topic.open&&(!s||s.view!==state?.view||!s.continuation&&state?.continuation))withdraw();
@@ -520,6 +563,7 @@ function render(s) {
         badge("model",s.model?"模型参考近两轮普通问答。明确事实仅限当前会话，闲置 15 分钟失效，刷新会退出。":"网关仅基础问答，未配置本地模型。");
     }
     routing(s);
+    if(accessChanged&&accessDialog.open)showAccess();
     controls();
 }
 function bubble(text,source,draft,provider) {
@@ -556,6 +600,7 @@ function bubble(text,source,draft,provider) {
     box.append(div);
     while(box.childElementCount>40) box.firstChild.remove();
     box.scrollTop=box.scrollHeight;
+    return div;
 }
 let waiting=null;
 function preview(controller,provider,text){
@@ -607,7 +652,7 @@ async function refresh(login=false) {
         if(stamp!==poll)return;
         if(typeof s?.view!=="string"||s.view.length!==64||!s.actions)throw 503;
         render(s);
-        for(const page of pages.values())if(page.until)verifyPage(page);
+        for(const page of pages.values())verifyPage(page);
         if(login){
             el("login").hidden=true;
             el("links").hidden=el("float").hidden=el("logout").hidden=el("panel").hidden=false;
@@ -621,16 +666,16 @@ async function refresh(login=false) {
         else render(null);
     }
 }
-async function action(op,text) {
+async function action(op,text,shortcut=false) {
     const urgent=op==="stop"||op==="silence";
     if(state?.actions?.[op]!==""||(!urgent&&pending))return;
     const session=thread, start=generation, seq=op==="stop"?++brakeSequence:++sequence;
     const data={op,id:crypto.randomUUID().replaceAll("-",""),view:state.view};
-    let provider;
+    let provider,question;
     if(text)data.text=text;
     if(op==="chat"){
         stopListening();
-        if(changing||permit&&!state.route)return;
+        if(changing||permit&&!state.route||el("onlineMode").value==="expired")return;
         if(appliedDraft===text){
             voiceNote("本页已更改，未重复执行。请到记忆页重试保存。");
             return;
@@ -638,12 +683,10 @@ async function action(op,text) {
         const intent=bookIntent(text);
         const online=state.software&&(state.online||state.remote)&&!permit&&!el("usePc").checked&&el("onlineMode").value;
         if(!intent&&(localDraft===text||book.some(row=>row.text.length>=(online||permit?1:4)&&text.includes(row.text)))){
-            if(online)endOnline();
             voiceNote("含本页内容，未发送。请明确指定便签或待办操作。");
             return;
         }
         if(intent){
-            if(online&&!online.endsWith("start"))endOnline();
             const separate=permit||el("usePc").checked;
             el("usePc").checked=false;
             if(separate||!state.software){
@@ -653,7 +696,7 @@ async function action(op,text) {
             await localTurn(intent,text);
             return;
         }
-        bookFocus=null;localDraft="";
+        if(!shortcut){bookFocus=null;localDraft="";}
         if(permit&&/密码|口令|令牌|验证码|密钥|私密|私人记忆|审批|文件|password|bearer|api[_-]?key|secret|token|[a-z0-9_-]{32,}/i.test(text.replace(/\s/g,""))){
             voiceNote("疑似私密内容，未发送。请在本机处理。");return;
         }
@@ -665,40 +708,53 @@ async function action(op,text) {
             const mode=remoteMode||online;
             if(remoteMode){
                 const grant=proofFor(destination);
-                if(!grant||!availableChoice(choice)){endOnline();voiceNote("远端许可失效，未发送");return;}
+                if(!grant||!availableChoice(choice)){requireChoice();voiceNote("远端许可失效，未发送");return;}
                 Object.assign(data,grant);
             }
             data[remoteMode?"remote":"ag"]=mode==="start"&&onlineRef?"follow":mode;
             if(mode==="start"&&onlineRef){data.ref=onlineRef;onlineRef="";}
-            if(mode!=="start")endOnline();
+            if(!remoteMode&&mode!=="start")endOnline();
         }
         if(state.software)data.thread=thread;
         el("usePc").checked=false;
         provider=data.provider||(data.permit&&state.remote&&!state.transition_local?"qwen":null);
-        bubble(text,null,null,provider);
-        el("text").value="";
+        question=bubble(text,null,null,provider);
+        if(!shortcut)el("text").value="";
     } else if(op==="stop"){
         el("brakeReceipt").hidden=false;
         badge("brakeReceipt","正在请求制动，请现场确认。");
     } else badge("receipt","正在处理…");
     if(!urgent){pending=true;controls();}
     try {
-        const result=await send(data,op==="chat"?beginWait(data.ag||data.remote||permit&&provider&&state.auto_mode!=="pc",provider):undefined);
+        const controller=op==="chat"?beginWait(data.ag||data.remote||permit&&provider&&state.auto_mode!=="pc",provider):undefined;
+        if(provider&&waiting)waiting.text=text;
+        const result=await send(data,controller);
         if(start!==generation)return;
         if(op==="chat"){
             if(session!==thread)return;
             if(data.view!==state?.view||typeof result?.message!=="string"||!result.message.trim()||
                 !Object.hasOwn(labels,result.via)||!["replied","denied","unknown","unavailable"].includes(result.outcome))throw Error();
             const ok=result.outcome==="replied";
-            if((data.ag||data.remote)&&el("onlineMode").value.endsWith("start")){
+            const local=data.remote&&result.remote_status==="local";
+            if(data.remote){
+                if(local||result.remote_status==="ended")delete question.dataset.provider;
+                if(result.remote_status==="ended")requireChoice();
+                else if(data.remote==="once"){
+                    if(!local)endOnline();
+                }else if(/^[0-9a-f]{32}$/.test(result.online_ref||""))onlineRef=result.online_ref;
+                else if(data.remote==="follow"||!result.remote_status)requireChoice();
+                if(!ok&&(local||result.remote_status==="ended")&&!el("text").value)el("text").value=text;
+            }else if(data.ag&&el("onlineMode").value.endsWith("start")){
                 if(ok&&result.via===(data.provider==="qwen"?"qwen":"gemini")&&/^[0-9a-f]{32}$/.test(result.online_ref||""))onlineRef=result.online_ref;
                 else endOnline();
             }
             const source=result.source==="fact"?"会话事实 · 仅当前会话":
                 state.transition_local&&result.via==="gateway_model"?"网关回环 · "+state.transition_local+modelLabel:
                 state.online&&result.via==="gateway_model"?"本地 · "+state.online.local+modelLabel:labels[result.via];
-            bubble(result.message,ok||result.via.endsWith("_partial")?source:result.outcome==="denied"?"未执行":"未确认 · 未补发",
-                ok?null:text,provider);
+            const partial=result.via.endsWith("_partial");
+            const failure=(provider?names[provider]+" · ":"")+(result.outcome==="denied"?"未执行":"未确认 · 未补发");
+            bubble(result.message,ok||partial?source:failure,
+                ok?null:text,local||!ok&&!partial?null:provider);
         }
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","上次制动请求 · "+result.message);
@@ -710,12 +766,21 @@ async function action(op,text) {
             failures[code]||"未获得结果，不会自动重发。请核对设备。";
         if(op==="chat"){
             if(session!==thread)return;
-            if(data.ag||data.remote)endOnline();
-            if(!failures[code]){
+            if(data.remote){
+                delete question.dataset.provider;
+                if(code===403||code===409||!failures[code])requireChoice();
+                else if(data.ref)onlineRef=data.ref;
+                if(code===403&&!el("text").value)el("text").value=text;
+                bubble(failures[code]?note:"未取得有效回复，上游可能已收到并计费。未自动重发。",
+                    names[provider]+" · 未确认",text);
+            }else if(!failures[code]){
                 switchOff();
                 render(state);
                 bubble("未取得有效回复，可能断线或超时。已开始新对话，未自动重发。","结果未知",text,provider);
-            }else bubble(note,"未确认",text,provider);
+            }else{
+                if(data.ag)endOnline();
+                bubble(note,"未确认",text,provider);
+            }
         }
         else if(op==="stop"){
             if(seq===brakeSequence)badge("brakeReceipt","制动未确认。"+note);
@@ -744,7 +809,7 @@ el("loginForm").onsubmit=async e=>{
 el("logout").onclick=()=>logout();
 el("refresh").onclick=()=>refresh();
 for(const id of ["volume","battery","stop","silence"])el(id).onclick=()=>action(id);
-for(const b of document.querySelectorAll(".chips button"))b.onclick=()=>action("chat",b.textContent);
+for(const b of document.querySelectorAll(".chips button"))b.onclick=()=>action("chat",b.textContent,true);
 for(const [form,input,op] of [["speech","words","speak"],["question","text","chat"]]){
     el(form).onsubmit=e=>{
         e.preventDefault();
@@ -755,6 +820,7 @@ for(const [form,input,op] of [["speech","words","speak"],["question","text","cha
 window.addEventListener("pagehide",()=>logout());
 window.addEventListener("offline",()=>{poll++;render(null);});
 window.addEventListener("online",()=>{if(!el("panel").hidden)refresh();});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!el("panel").hidden)refresh();});
 setInterval(()=>{if(!el("panel").hidden&&!document.hidden)refresh();},4000);
 
 function openPage(id){

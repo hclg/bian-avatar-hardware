@@ -52,7 +52,7 @@
     <div id="alarm" role="alert" hidden></div>
     <section id="home" class="page">
       <div id="messages" role="log" aria-label="对话记录"></div>
-      <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
+      <div class="chips"><small>本地规则</small><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
       <div class="dock">
         <p id="model"></p>
         <div id="waiting" hidden><span id="progress" role="status"></span><button id="endWait">停止等待</button></div>
@@ -62,6 +62,7 @@
           <label>文字模型
             <select id="onlineMode">
               <option value="" id="localName">本地模型</option>
+              <option value="expired" disabled hidden>请重新选择回答端</option>
               <option value="once">联网 Gemini · 仅本题</option>
               <option value="start">联网 Gemini · 连续对话</option>
               <option value="task" id="taskMode" hidden>按任务选择 · 仅本题</option>
@@ -184,13 +185,13 @@
   <button id="topicClose">关闭并撤销未接收的码</button>
 </dialog>
 <dialog id="remoteDialog" aria-labelledby="accessTitle">
-  <h2 id="accessTitle">本页远端许可</h2>
-  <p>许可仅限本人专用页面。请通过已核实的私密渠道向管理员提供申请串，勿提供软件码。批准后回到本页检查，再主动选择文字模型。</p>
+  <h2 id="accessTitle">远端许可</h2>
+  <p>自用资格由管理员单独开通和撤销。逐页许可请通过私密渠道只提供申请串，勿提供软件码。获准后请主动选择文字模型。</p>
   <label>提供方 <select id="accessProvider"><option value="qwen">硅基流动 · 日常快答</option><option value="ag">AG · Gemini 深思考</option></select></label>
   <p id="accessModel"></p>
   <textarea id="accessTicket" readonly rows="4" hidden aria-label="本页申请串" spellcheck="false"></textarea>
   <p id="accessHint" role="status"></p>
-  <p>刷新或退出会丢失本页许可。联网可能计费，已发出的内容无法收回。关闭此窗口不会发出提问。</p>
+  <p>刷新或退出会结束对话并丢失逐页许可，自用资格保留。联网可能计费，已发出的内容无法收回。</p>
   <div class="vaultTools"><button id="accessCheck" class="primary">生成申请串</button><button id="accessDrop" hidden>撤销本页许可</button><button id="accessClose">关闭</button></div>
 </dialog>
 <dialog id="consent">
