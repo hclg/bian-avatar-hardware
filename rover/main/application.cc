@@ -16,7 +16,6 @@
 
 #include <driver/gpio.h>
 #include <esp_log.h>
-#include <esp_ota_ops.h>
 #include <arpa/inet.h>
 #include <cJSON.h>
 #include <algorithm>
@@ -674,14 +673,9 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->Start();
-    // A trial must not depend on a button press within the rollback window.
-    // Only negotiate the authenticated session. Do not enter listening mode.
-    esp_ota_img_states_t trial_state;
-    const auto* running = esp_ota_get_running_partition();
-    if (running && esp_ota_get_state_partition(running, &trial_state) == ESP_OK &&
-        trial_state == ESP_OTA_IMG_PENDING_VERIFY) {
-        protocol_->OpenAudioChannel();
-    }
+    // Restore the authenticated Hub session after normal boots as well as
+    // trials. No listen event or microphone permission is granted here.
+    protocol_->OpenAudioChannel();
 }
 
 void Application::ShowActivationCode(const std::string& code, const std::string& message) {

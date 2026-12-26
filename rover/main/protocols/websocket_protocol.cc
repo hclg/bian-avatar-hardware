@@ -72,7 +72,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
         version_ = version;
     }
 
-    bian::voice_path().revoke();
+    bian::voice_path().opening(websocket_ != nullptr, bian::audio_ms());
     RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
     xEventGroupClearBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);

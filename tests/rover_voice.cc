@@ -10,6 +10,22 @@
 #endif
 
 static void transitions() {
+    bian::VoicePath cold;
+    cold.opening(false, 0);
+    assert(!cold.permit(0) && cold.click(10));
+    auto before = cold.permit(10);
+    cold.opening(false, 11);
+    assert(!cold.epoch(11) && !cold.listen(before, 11, true, true));
+    assert(cold.listen(cold.permit(12), 12, true, true));
+    cold.opening(false, 13);
+    assert(!cold.permit(13) && cold.click(14));
+    cold.opening(true, 15);
+    assert(!cold.permit(15) && cold.click(16));
+    cold.opening(false, 20);
+    assert(!cold.permit(16 + cold.window_ms));
+    cold.mute(true);
+    cold.opening(false, 21);
+    assert(!cold.permit(21));
     bian::AudioBoundary boundary;
     int cycles = 0;
     auto reset = [&] { ++cycles; return true; };

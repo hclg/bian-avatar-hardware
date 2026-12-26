@@ -46,6 +46,17 @@ public:
     }
     void revoke() { close(false); }
     void pause() { close(true); }
+    void opening(bool replacing, uint32_t now) {
+        // Only a fresh, unconsumed button click can span the first handshake.
+        // Never retain a live turn, renew its deadline or resurrect a revoked click.
+        auto old = permit(now);
+        if (replacing || !old || (old & 2u)) {
+            revoke();
+            return;
+        }
+        const auto fresh = old + 4u;
+        state_.compare_exchange_strong(old, fresh);
+    }
     void mute(bool muted) {
         muted_ = muted;
         revoke(); // Unmuting is never permission to resume.
