@@ -1,12 +1,45 @@
-import time
+from urllib.parse import urlparse
 
+import time
 import httpx
 import openai
-from openai.types import CompletionUsage
+from bian_meter import current as current_turn
 from config.logger import setup_logging
-from core.utils.util import check_model_key
 from core.providers.llm.base import LLMProviderBase
-from urllib.parse import urlparse
+from core.utils.util import check_model_key
+from openai.types import CompletionUsage
+
+
+def _request(client, params, route="primary", *, include_usage=False):
+    turn = current_turn.get()
+    if turn is None:
+        return client.chat.completions.create(**params)
+    key = turn.attempt("llm", route)
+    try:
+        # Only the explicit, separately metered fallback may retry a voice request.
+        if include_usage:
+            params = dict(params, stream_options={"include_usage": True})
+        client = client.with_options(max_retries=0)
+        return ObservedStream(client.chat.completions.create(**params), turn, key)
+    except Exception:
+        turn.record(key, "missing")
+        raise
+
+
+class ObservedStream:
+    def __init__(self, raw, turn, key):
+        self.raw, self.turn, self.key = raw, turn, key
+
+    def __iter__(self):
+        for chunk in self.raw:
+            usage = getattr(chunk, "usage", None)
+            if usage and hasattr(usage, "model_dump"):
+                self.turn.tokens(self.key, usage.model_dump())
+            yield chunk
+
+    def close(self):
+        self.raw.close()
+
 
 TAG = __name__
 logger = setup_logging()
@@ -30,6 +63,7 @@ THINKING_DISABLED_MODEL_EXCLUSIONS = {
 class LLMProvider(LLMProviderBase):
     def __init__(self, config):
         self.model_name = config.get("model_name")
+        self.include_usage = config.get("bian_stream_usage", False) is True
         # 可选实例级思考强度: off/disabled/none/disable | low/medium/high | 空/其他=按域名默认
         self.thinking_mode = str(config.get("thinking") or "").strip().lower()
         self.api_key = config.get("api_key")
@@ -78,7 +112,7 @@ class LLMProvider(LLMProviderBase):
 
         model_key_msg = check_model_key("LLM", self.api_key)
         if model_key_msg:
-            logger.bind(tag=TAG).error(model_key_msg)
+            logger.bind(tag=TAG).error("模型凭据配置无效")
         self.client = openai.OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=custom_timeout)
 
         # Optional multi-model routing:
@@ -138,10 +172,10 @@ class LLMProvider(LLMProviderBase):
             exclusions = THINKING_DISABLED_MODEL_EXCLUSIONS.get(disabled_domain, ())
             if any(ex in model_name for ex in exclusions):
                 logger.bind(tag=TAG).info(
-                    f"域名 {domain} 命中禁思考规则, 但模型 {self.model_name} 强制思考且拒绝该参数, 跳过注入")
+                    "模型要求思考模式，跳过注入")
                 break
             request_params.setdefault("extra_body", {}).update(params)
-            logger.bind(tag=TAG).info(f"为域名 {domain} 禁用思考模式，参数: {params}")
+            logger.bind(tag=TAG).info("已按提供方设置禁用思考模式")
             break
 
     def response(self, session_id, dialogue, **kwargs):
@@ -169,14 +203,14 @@ class LLMProvider(LLMProviderBase):
         self._apply_thinking_disabled(request_params)
 
         try:
-            responses = self.client.chat.completions.create(**request_params)
+            responses = _request(self.client, request_params, include_usage=self.include_usage)
         except Exception as e:
             if self.fallback_client:
-                logger.bind(tag=TAG).warning(f"主模型 {self.model_name} 异常 ({e})，自动切换兜底模型 {self.fallback_model_name}")
+                logger.bind(tag=TAG).warning(f"主模型 {self.model_name} 异常 ({type(e).__name__})，自动切换兜底模型 {self.fallback_model_name}")
                 fb_params = dict(request_params)
                 fb_params["model"] = self.fallback_model_name
                 fb_params.pop("extra_body", None)
-                responses = self.fallback_client.chat.completions.create(**fb_params)
+                responses = _request(self.fallback_client, fb_params, "fallback", include_usage=self.include_usage)
             else:
                 raise
 
@@ -293,7 +327,7 @@ class LLMProvider(LLMProviderBase):
             "model": self.model_name,
             "messages": dialogue,
             "stream": True,
-            "tools": functions,
+            **({"tools": functions} if current_turn.get() is None and functions else {}),
         }
 
         optional_params = {
@@ -316,7 +350,7 @@ class LLMProvider(LLMProviderBase):
             last_msg = dialogue[-1]
             last_role = last_msg.get("role", "")
             last_text = str(last_msg.get("content", ""))
-            agent_hints = ("帮我", "查一下", "搜索", "天气", "新闻", "电脑", "打开", "关闭", "文件", "更新", "为什么", "怎么", "分析", "规划", "屏幕", "鼠标", "键盘", "音量", "状态", "汇报", "截图", "锁屏", "休眠", "关机", "最小化", "切换")
+            agent_hints = ("帮我", "查一下", "搜索", "天气", "新闻", "电脑", "打开", "关闭", "文件", "更新", "为什么", "怎么", "分析", "规划")
             if last_role == "tool" or len(last_text) > 28 or any(h in last_text for h in agent_hints):
                 use_agent = True
 
@@ -327,4 +361,38 @@ class LLMProvider(LLMProviderBase):
         else:
             logger.bind(tag=TAG).info(f"[双模型路由] 极速日常对话 -> {self.model_name}")
 
-        yield from self._voice_stream(active_client, request_params, use_agent)
+        if current_turn.get() is None:
+            yield from self._voice_stream(active_client, request_params, use_agent)
+            return
+        try:
+            stream = _request(active_client, request_params, "agent" if use_agent else "primary",
+                              include_usage=self.include_usage)
+        except Exception as e:
+            fb_client = self.client if use_agent else self.fallback_client
+            fb_model = self.model_name if use_agent else self.fallback_model_name
+            if fb_client and fb_model:
+                logger.bind(tag=TAG).warning(f"模型 {request_params['model']} 工具调用异常 ({type(e).__name__})，自动切换兜底模型 {fb_model}")
+                fb_params = dict(request_params)
+                fb_params["model"] = fb_model
+                fb_params.pop("extra_body", None)
+                stream = _request(fb_client, fb_params, "retry_primary" if use_agent else "fallback",
+                                  include_usage=self.include_usage)
+            else:
+                raise
+
+        try:
+            for chunk in stream:
+                if getattr(chunk, "choices", None):
+                    delta = chunk.choices[0].delta
+                    content = getattr(delta, "content", "")
+                    tool_calls = getattr(delta, "tool_calls", None) if current_turn.get() is None else None
+                    yield content, tool_calls
+                elif isinstance(getattr(chunk, "usage", None), CompletionUsage):
+                    usage_info = getattr(chunk, "usage", None)
+                    logger.bind(tag=TAG).info(
+                        f"Token 消耗：输入 {getattr(usage_info, 'prompt_tokens', '未知')}，"
+                        f"输出 {getattr(usage_info, 'completion_tokens', '未知')}，"
+                        f"共计 {getattr(usage_info, 'total_tokens', '未知')}"
+                    )
+        finally:
+            stream.close()

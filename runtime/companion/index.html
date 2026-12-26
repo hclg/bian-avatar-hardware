@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>彼岸 · 在你身边</title>
+<link rel="preload" as="image" href="pair.png">
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="sky" aria-hidden="true"><div class="portrait"></div></div>
+<header>
+  <strong><i>✦</i> 彼岸</strong>
+  <div class="links" id="links" hidden><span>云端<b id="cloud"></b></span><span>电脑<b id="pc"></b></span><span>机器人<b id="robot"></b></span></div>
+  <div class="choice"><button id="miniature" aria-pressed="true">Q 版</button><button id="human" aria-pressed="false">真人</button></div>
+  <button id="float" hidden>◱ 小窗</button>
+</header>
+<main>
+  <section id="login">
+    <h1>我在，<br>今天想聊点什么？</h1>
+    <form id="loginForm" autocomplete="off">
+      <label for="token">输入软件码即可聊天，也可使用设备主人码</label>
+      <input id="token" type="password" maxlength="64" required autocomplete="off" placeholder="软件码或设备主人码">
+      <button class="primary">连接彼岸</button>
+    </form>
+    <p class="hint" role="status" id="loginNote">刷新或退出后需重新输入，聊天记录会清空。请勿输入设备密钥。</p>
+    <details><summary>没有软件码或已过期？</summary><p>托管用户请向维护者领取有效软件码。自建用户首次运行随包的 bian_init.py software 后，从 owner-once.txt 读取限时软件码。聊天无需绑定机器人。自由问答需要已配置并获准的模型，连接后请核对回答端。</p></details>
+    <details id="recoverLocal">
+      <summary>旧码已过期？仅在本机导出旧便签与待办备份</summary>
+      <p>仅在原浏览器本机解密旧副本并下载加密备份文件，不会联网、不提交旧码或内容、不重新登录，也不修改或清除原浏览器副本。下载后请用新软件码登录，在「记忆 → 换码前备份 → 预览与导入」中核对导入。若已遗失旧码、清理站点数据、更换浏览器或未曾开启保存，则无法恢复。</p>
+      <form id="recoverForm" autocomplete="off">
+        <label>旧软件码<input id="recoverToken" type="password" maxlength="64" autocomplete="off" spellcheck="false" placeholder="仅本机解锁旧副本"></label>
+        <label>独立备份口令<input id="recoverPassword" type="password" maxlength="128" autocomplete="new-password" spellcheck="false" placeholder="至少 12 字，勿用访问码"></label>
+        <label>再次输入口令<input id="recoverRepeat" type="password" maxlength="128" autocomplete="new-password" spellcheck="false"></label>
+        <div class="vaultTools">
+          <button id="recoverExport" class="primary">本机解锁并导出备份</button>
+          <button id="recoverCancel" type="button">取消</button>
+        </div>
+      </form>
+      <p class="hint" id="recoverNote" role="status"></p>
+    </details>
+  </section>
+  <div id="panel" hidden>
+    <nav aria-label="主菜单">
+      <button data-page="home" aria-current="page"><span>◌</span>陪伴</button>
+      <button data-page="memory"><span>♡</span>记忆</button>
+      <button data-page="tasks"><span>☷</span>任务</button>
+      <button data-page="device"><span>◉</span>设备</button>
+      <button data-page="settings"><span>⚙</span>设置</button>
+    </nav>
+    <div id="alarm" role="alert" hidden></div>
+    <section id="home" class="page">
+      <div id="messages" role="log" aria-label="对话记录"></div>
+      <div class="chips"><button>你好</button><button>现在几点了</button><button>你能做什么</button></div>
+      <div class="dock">
+        <p id="model"></p>
+        <div id="waiting" hidden><span id="progress" role="status"></span><button id="endWait">停止等待</button></div>
+        <div class="routing"><button id="remoteManage" hidden>远端许可</button><button id="automatic" hidden>自动切换</button><span id="routeState" role="status"></span></div>
+        <label id="permission" hidden><input type="checkbox" id="usePc">仅这次用电脑模型 · 只转本题，基础问答仍由网关处理</label>
+        <div id="onlineChoice" hidden>
+          <label>文字模型
+            <select id="onlineMode">
+              <option value="" id="localName">本地模型</option>
+              <option value="once">联网 Gemini · 仅本题</option>
+              <option value="start">联网 Gemini · 连续对话</option>
+              <option value="task" id="taskMode" hidden>按任务选择 · 仅本题</option>
+              <option value="smart-once" hidden>按需选择 · 仅本题</option>
+              <option value="qwen-once" hidden>日常快答 · 仅本题</option>
+              <option value="qwen-start" hidden>日常快答 · 连续对话</option>
+              <option value="ag-once" hidden>Gemini 深思考 · 仅本题</option>
+              <option value="ag-start" hidden>Gemini 深思考 · 连续对话</option>
+            </select>
+          </label>
+          <div id="onlineNote" role="status"></div>
+        </div>
+        <form id="question" class="composer">
+          <button id="more" type="button" aria-label="打开设备">＋</button>
+          <input id="text" required maxlength="180" placeholder="和彼岸说点什么…" aria-label="文字问题" autocomplete="off">
+          <button type="button" id="listen" aria-label="本机听写">听写</button>
+          <button id="ask" class="primary" aria-label="发送">↑</button>
+        </form>
+        <div class="tools"><button id="topicOpen">跨端续聊</button><button id="read">朗读回复</button><button id="mute">停止朗读</button><span id="voiceNote" role="status">只聊天，不执行操作</span></div>
+      </div>
+    </section>
+    <section id="device" class="page sheet" hidden>
+      <h2>设备与连接<button id="refresh">刷新状态</button></h2>
+      <h3 id="headline"></h3><p id="route"></p><p id="note"></p>
+      <div class="pair"><button id="volume">查音量</button><button id="battery">查电量</button></div>
+      <form id="speech">
+        <label for="words">机器人播报</label>
+        <div class="composer"><input id="words" placeholder="输入要朗读的内容" maxlength="180" autocomplete="off" required><button class="primary" id="speak">播报</button></div>
+      </form>
+      <div class="pair"><button id="silence">中止播报</button><button id="stop">■ 请求制动</button></div>
+      <div id="brakeReceipt" role="alert" hidden></div>
+      <div id="receipt" role="status">尚未发送操作</div>
+      <p>停播不会制动。远程回执无法证明静止，紧急时请现场停机。</p>
+      <h3>Windows 协同</h3><p id="pcNote"></p>
+      <details id="transfer"><summary>转到电脑 · 配对、任务与授权</summary>
+        <p>在 Windows 按 Ctrl + Alt + B，进入「设备 → 跨端续聊」，发现后核实设备再确认配对。可在同处解除共享。语音在车上按键开启，半双工收音最长 30 秒。</p>
+        <p>私人记忆在「记忆」，提醒与计划在「任务」，电脑程序和媒体在「设备 → 我的电脑」。只有电脑能查看审批码，网页不发送文件或桌面指令。</p>
+      </details>
+      <details><summary>原车手控与受限功能</summary>
+        <p>行驶、表情、休眠唤醒、OTA 和双云配置仍须在现场核对原受信 /app/ 与车况。新板默认禁动，不能替换原手控。此处不接管旧连接。</p>
+        <p>电脑电源、锁屏、鼠标、滚轮、开关程序和命令仅使用现场电脑或原受信工具。凭据只在对应主机管理。</p>
+      </details>
+    </section>
+    <section id="memory" class="page sheet" hidden>
+      <h2>记忆</h2><h3>便签</h3>
+      <p>默认只在此页，退出即清。可在下方保存便签和待办。不会发给模型。</p>
+      <form id="jot" class="composer"><input id="memo" required maxlength="120" placeholder="写下想记住的事" autocomplete="off" aria-label="便签"><button>记下</button></form>
+      <ul id="notes"></ul>
+      <h3 id="vault">此浏览器的加密保存</h3>
+      <p>只保存便签和待办。开启后更改会自动保存。同一浏览器、同一有效访问码可恢复。换码或过期后无法恢复，清理站点数据会丢失，请勿在共用设备开启。</p>
+      <div class="vaultTools"><button id="saveLocal">开启保存</button><button id="restoreLocal">恢复</button><button id="eraseLocal">删除副本</button></div>
+      <p id="storageStatus" role="status"></p>
+      <section id="fileTools" hidden>
+        <h3>换码前备份</h3>
+        <p>用独立口令加密本页列表。换码前先下载，再打开文件预览核对。新码不能直接恢复旧副本。</p>
+        <div class="vaultTools"><button id="exportBook">导出加密备份</button><button id="importBook">预览与导入</button></div>
+        <p id="fileStatus" role="status"></p>
+      </section>
+      <button id="forget">清空本页对话</button>
+      <h3>电脑私人记忆</h3><p>称呼、偏好和记忆对照留在 Windows。改写偏好需本机审批。</p>
+      <button class="handoff">查看电脑入口</button>
+    </section>
+    <section id="tasks" class="page sheet" hidden>
+      <h2>提醒与任务</h2><h3>本页待办</h3>
+      <p>可添加纯待办或计时提醒。页面关闭时不提醒，后台可能延迟。恢复时显示已到期项，不自动执行。</p>
+      <form id="schedule">
+        <input id="todo" required maxlength="80" placeholder="要提醒的事" autocomplete="off" aria-label="待办">
+        <label>在 <input id="minutes" type="number" min="1" max="99" required value="5"> 分钟后</label>
+        <button>添加提醒</button><button type="button" id="noTimer">仅待办</button>
+      </form>
+      <ul id="queue"></ul>
+      <button id="storageLink">去记忆 · 保存和恢复</button><p id="taskStorage"></p>
+      <h3>电脑任务</h3><p>构建跟踪、定时提醒、应用计划、文件和审批仅限本机。网页不会代为执行或补做。</p>
+      <button class="handoff">查看电脑入口</button>
+    </section>
+    <section id="settings" class="page sheet" hidden>
+      <h2>设置<button id="logout">退出连接</button></h2>
+      <h3>用量与费用</h3><p id="cost"></p>
+      <p>仅当前授权在网关本进程完成的普通请求。按配置单价估算，未知费用不计入，电脑和其他服务另计。</p>
+      <h3>路由与隐私</h3><p>默认只在勾选时把本题交给电脑。开启自动切换后优先由核对过的电脑回答。请先核对确认窗口中的离线回答端、费用和历史范围。基础问答仍用网关规则。</p>
+      <p>自动模式仅使用开启后的普通问答，最多附带最近两轮。请勿输入私密内容。关闭、退出、清空、授权或配对变化、闲置 15 分钟后需重选。结果不明不会重发。</p>
+      <button id="routeHome">返回陪伴 · 选择回答端</button>
+      <p>主人码须由维护者单独签发或撤销。退出只清本页，不撤销访问码或删除加密副本。</p>
+      <button class="handoff">查看配对和权限</button>
+    </section>
+  </div>
+</main>
+<dialog id="bookFile" aria-labelledby="fileTitle">
+  <h2 id="fileTitle"></h2>
+  <p id="fileCurrent"></p>
+  <p id="fileHelp"></p>
+  <div id="fileInputs">
+    <label id="chooseFile">选择本机备份<input id="bookSource" type="file"></label>
+    <label>独立备份口令<input id="bookPassword" type="password" autocomplete="new-password" spellcheck="false" maxlength="128"></label>
+    <label id="repeatPassword">再次输入口令<input id="bookRepeat" type="password" autocomplete="new-password" spellcheck="false" maxlength="128"></label>
+  </div>
+  <p id="fileHint" role="status"></p>
+  <details id="fileDetails" hidden><summary>逐项核对</summary><ol id="fileRows"></ol></details>
+  <div class="vaultTools">
+    <button id="filePrepare" class="primary"></button>
+    <button id="fileCommit" class="primary" hidden>确认追加并加密保存</button>
+    <button id="fileCancel">取消</button>
+  </div>
+</dialog>
+<dialog id="topic" aria-labelledby="topicTitle">
+  <h2 id="topicTitle">让彼岸接着聊</h2>
+  <p>两端分别登录同一份个人软件授权。只接一轮普通问答，不带权限、记忆或任务。请排除隐私。</p>
+  <div id="pairPreview"></div>
+  <p id="topicHint" role="status"></p>
+  <div id="topicSend" hidden>
+    <select id="topicItems" aria-label="选择一轮问答"></select>
+    <button id="topicShare">生成接续码</button>
+  </div>
+  <b id="displayCode"></b>
+  <div id="topicReceive" hidden>
+    <input id="topicCode" aria-label="接续码" placeholder="另一端的 16 位接续码" maxlength="16" autocomplete="off" spellcheck="false">
+    <button id="topicPeek">预览接收</button>
+  </div>
+  <button id="topicTake" class="primary" hidden>确认并新开对话</button>
+  <button id="topicClose">关闭并撤销未接收的码</button>
+</dialog>
+<dialog id="remoteDialog" aria-labelledby="accessTitle">
+  <h2 id="accessTitle">本页远端许可</h2>
+  <p>许可仅限本人专用页面。请通过已核实的私密渠道向管理员提供申请串，勿提供软件码。批准后回到本页检查，再主动选择文字模型。</p>
+  <label>提供方 <select id="accessProvider"><option value="qwen">硅基流动 · 日常快答</option><option value="ag">AG · Gemini 深思考</option></select></label>
+  <p id="accessModel"></p>
+  <textarea id="accessTicket" readonly rows="4" hidden aria-label="本页申请串" spellcheck="false"></textarea>
+  <p id="accessHint" role="status"></p>
+  <p>刷新或退出会丢失本页许可。联网可能计费，已发出的内容无法收回。关闭此窗口不会发出提问。</p>
+  <div class="vaultTools"><button id="accessCheck" class="primary">生成申请串</button><button id="accessDrop" hidden>撤销本页许可</button><button id="accessClose">关闭</button></div>
+</dialog>
+<dialog id="consent">
+  <h2>本次会话优先用电脑</h2>
+  <p>请与 Windows 设置中的电脑标识核对 <b id="pcMark"></b>。仅在确认是自己的电脑时开启。</p>
+  <p id="localConsent">新问题先到网关，优先由这台电脑回答。电脑离线时由网关本地模型接续，重新核实后切回。两端可看到自动模式下最近两轮问答。旧对话、便签、任务和私人记忆不会转交。</p>
+  <p id="remoteConsent" hidden>优先由已核实的电脑回答。电脑或其模型离线时，允许把新问题发给<span id="autoFast"></span>，可能计费。同一电脑恢复后切回。两端各自只用本次模式下自己最近两轮普通问答，不互传历史。网关不运行模型。</p>
+  <p>只发普通问题，请勿输入私密内容。可随时关闭，闲置 15 分钟失效。结果未知不重发。</p>
+  <div class="pair"><button id="decline">取消</button><button id="agree">核对并开启</button></div>
+</dialog>
+<aside id="companion" hidden aria-label="陪伴小窗">
+  <div class="portrait"></div>
+  <div class="grip"><button id="drag" aria-label="拖动小窗">⠿</button><button id="smaller" aria-label="缩小">−</button><button id="larger" aria-label="放大">＋</button><button id="swap">真人</button><button id="fold">收起</button></div>
+  <p id="windowNote"></p>
+</aside>
+</body></html>

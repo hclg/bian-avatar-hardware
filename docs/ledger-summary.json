@@ -1,0 +1,200 @@
+{
+    "control": {
+        "budget": {
+            "checked": true,
+            "conflicts": 0,
+            "ledgers": 2,
+            "logged": 3,
+            "matched": 3,
+            "reserved": 3,
+            "unlinked": 0,
+            "without_record": 0,
+            "without_reservation": 0
+        },
+        "by_role": {
+            "gateway": {
+                "budget_denied": 1,
+                "cloud_attempts": 1,
+                "known_cost": 0,
+                "turns": 19,
+                "unpriced_attempts": 1
+            },
+            "hub": {
+                "budget_denied": 1,
+                "cloud_attempts": 2,
+                "known_cost": 6.6e-05,
+                "turns": 15,
+                "unpriced_attempts": 1
+            }
+        },
+        "by_stage": {
+            "llm.agent": {
+                "cached": 2,
+                "input": 10,
+                "known_cost": 0,
+                "local": 1,
+                "ms": 2,
+                "output": 3
+            },
+            "llm.primary": {
+                "cached": 6,
+                "complete": 3,
+                "input": 30,
+                "known_cost": 6.6e-05,
+                "measured": 3,
+                "ms": 4,
+                "output": 9,
+                "unpriced": 1
+            },
+            "tool.local": {
+                "calls": 21,
+                "known_cost": 0,
+                "local": 21,
+                "ms": 266
+            },
+            "tool.mirror": {
+                "calls": 1,
+                "missing": 1,
+                "ms": 252,
+                "not_sent": 1,
+                "unpriced": 1
+            }
+        },
+        "calls": {
+            "chat": 3,
+            "inherited": 0,
+            "planner": 1
+        },
+        "failures": [],
+        "launches": 1,
+        "metered": 4,
+        "mirror_ms": 252,
+        "mirror_requests": 1,
+        "model_ms": 6,
+        "passed": 31,
+        "reads": 3,
+        "received": {
+            "gateway": 1,
+            "hub": 2,
+            "planner": 1
+        },
+        "recorded_cost": null,
+        "simulated_known_cost": 6.6e-05,
+        "task_passed": 20,
+        "tasks": 20,
+        "total": 31,
+        "turns": 34,
+        "units": {
+            "cached": 8,
+            "calls": 22,
+            "input": 40,
+            "output": 12
+        },
+        "unpriced": 2,
+        "wait_ms": {
+            "n": 34,
+            "p50": 1.36,
+            "p95": 11.28,
+            "worst": 254.43
+        }
+    },
+    "replay": {
+        "budget": {
+            "checked": true,
+            "conflicts": 0,
+            "ledgers": 2,
+            "logged": 3,
+            "matched": 3,
+            "reserved": 3,
+            "unlinked": 0,
+            "without_record": 0,
+            "without_reservation": 0
+        },
+        "by_role": {
+            "gateway": {
+                "budget_denied": 1,
+                "cloud_attempts": 1,
+                "known_cost": 0,
+                "turns": 19,
+                "unpriced_attempts": 1
+            },
+            "hub": {
+                "budget_denied": 1,
+                "cloud_attempts": 2,
+                "known_cost": 6.6e-05,
+                "turns": 15,
+                "unpriced_attempts": 1
+            }
+        },
+        "by_stage": {
+            "llm.agent": {
+                "cached": 2,
+                "input": 10,
+                "known_cost": 0,
+                "local": 1,
+                "ms": 1,
+                "output": 3
+            },
+            "llm.primary": {
+                "cached": 6,
+                "complete": 3,
+                "input": 30,
+                "known_cost": 6.6e-05,
+                "measured": 3,
+                "ms": 3,
+                "output": 9,
+                "unpriced": 1
+            },
+            "tool.local": {
+                "calls": 21,
+                "known_cost": 0,
+                "local": 21,
+                "ms": 260
+            },
+            "tool.mirror": {
+                "calls": 1,
+                "missing": 1,
+                "ms": 252,
+                "not_sent": 1,
+                "unpriced": 1
+            }
+        },
+        "calls": {
+            "chat": 3,
+            "inherited": 0,
+            "planner": 1
+        },
+        "failures": [],
+        "launches": 1,
+        "metered": 4,
+        "mirror_ms": 252,
+        "mirror_requests": 1,
+        "model_ms": 4,
+        "passed": 35,
+        "reads": 3,
+        "received": {
+            "gateway": 1,
+            "hub": 2,
+            "planner": 1
+        },
+        "recorded_cost": null,
+        "simulated_known_cost": 6.6e-05,
+        "task_passed": 20,
+        "tasks": 20,
+        "total": 35,
+        "turns": 34,
+        "units": {
+            "cached": 8,
+            "calls": 22,
+            "input": 40,
+            "output": 12
+        },
+        "unpriced": 2,
+        "wait_ms": {
+            "n": 38,
+            "p50": 0.89,
+            "p95": 8.47,
+            "worst": 252.93
+        }
+    }
+}

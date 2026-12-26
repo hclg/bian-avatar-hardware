@@ -10,6 +10,12 @@ Usage:
   python scripts/ota_upgrade_rover.py --bin C:\\Users\\HCLG\\Projects\\xiaozhi-esp32\\build\\xiaozhi.bin
 """
 
+if __name__ == "__main__":
+    import os
+    if os.environ.get("BIAN_LEGACY_OPT_IN") != "1":
+        raise SystemExit("Legacy entry disabled. Use server/bian_runtime.py and docs/OPERATIONS.md")
+
+
 import argparse
 import json
 import sys

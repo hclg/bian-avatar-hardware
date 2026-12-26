@@ -1,4 +1,16 @@
+> [彼岸 V5 独立发行与切换](docs/V5_RELEASE.md) · [独立验收边界](docs/ACCEPTANCE.md) · [分端构建](docs/OPERATIONS.md)
+>
+> 新版入口为本仓 server/bian_runtime.py 与同版 WPF。旧守护、WSL、相邻小智工程和历史交接手册不参与独立发行。设备接管须另行验收。
+
 # 彼岸 · 赋身实体工程 (Avatar Genesis)
+
+> **无需机器人即可开始** · [PC 和网页首次启动](docs/SOFTWARE.md) · [双端能力、权限与回执](docs/PARITY.md) · [问候复核、首用与截图](docs/GREETINGS.md) · [原样复述与跨端续聊](docs/CONTINUITY.md) · [自动切换与截图](docs/SESSION_EVIDENCE.md) · [首轮证据](docs/PARITY_EVIDENCE.md) · [旧车兼容与 OTA 预检](docs/OTA_READINESS.md)
+
+> [云端伴侣与 Windows 协同](docs/CLOUD.md) 支持电脑关机时使用独立的中文网页。需单独授权，设备交互要求机器人已连接。功能默认关闭。保留现有站点和手控请先看[后端隔离预检](docs/PREVIEW.md)。
+
+> [当前可用范围和验收记录](docs/ACCEPTANCE.md) · [正式板来源与构建](rover/UPSTREAM.md) · [受控任务和本机提醒](docs/LOCAL_TASKS.md) · [传感器与台架](docs/BENCH_GUARDS.md)
+
+> [单仓语音网关与 Windows Hub](docs/BIAN_RUNTIME.md) 提供分端配置、离线回放和切换验收步骤。[分端交付与离线安装](docs/OPERATIONS.md) 是新入口。旧车仅提供直接刹车，不开放自动运动。
 
 > **造物主工程 #001** —— 专为玄冥打造的桌面微型智能数字守护灵与伴侣实体终端。
 
@@ -17,41 +29,11 @@
 
 ---
 
-## 🔄 云端大脑与本地 PC 双端同步目录架构 (Sync Architecture)
+## 正式工程入口
 
-为了实现云端大脑研发与本地 PC 硬件烧录的无缝协作，项目采用**双端同步映射机制**：
-
-### 1. 云端主控中枢 (GCP 日本东京 34.104.166.90)
-- **代码仓库根路径**：`/home/node/.openclaw/workspace/projects/bian-avatar-hardware/`
-- **目录拓扑**：
-  - `firmware/`：核心固件源码 (`main.cpp` / `platformio.ini`)
-  - `models/`：3D 打印参数化源码 (`bian_avatar.scad`)
-  - `docs/`：详细设计文档与接线速查手册
-    - `PRD.md`（产品需求文档与养猫防护架构）
-    - `CLOUD_SERVER_AND_OPENCLAW_ARCHITECTURE.md`（云端主控服务器与 OpenClaw 架构拓扑手册）
-    - `3D_PRINTING_AND_MATERIALS.md`（4大分件与切片参数指南）
-    - `BREADBOARD_PROTOTYPE_GUIDE.md`（纯左侧 J1 面包板接线指南）
-    - `PC_FLASHING_AND_TEST_GUIDE.md`（本地环境配置与烧录手册）
-  - `web-design/`：3D 交互工坊与看板源码（同步挂载至生产运行）
-- **公网演示看板**：[https://demo.hclogo.cn](https://demo.hclogo.cn)
-
-### 2. 玄冥本地开发 PC (Windows HCLG 节点)
-- **本地项目总仓库**：`C:\Users\HCLG\Projects\bian-avatar-hardware\`
-  - `firmware\firmware.ino`：核心融合固件
-  - `tests\`：各模块独立单元测试集 (屏幕、触控、麦克风、功放、耳返、舵机)
-  - `models\bian_avatar.scad`：OpenSCAD 3D 打印模型源文件
-  - `docs\`：工程与架构设计手册
-  - `README.md`：本地同步说明
-- **🎯 实时烧录直通入口 (原生项目工作区)**：
-  - **活动工作路径**：`C:\Users\HCLG\Projects\bian-avatar-hardware\`
-  - **说明**：现已完全切换至项目自身根目录。支持在终端通过 `arduino-cli` 自动化秒级编译与烧录，无需依赖外部路径。
-- **当前烧录环境配置**：
-  - **开发板型号**：`ESP32S3 Dev Module` (或 `ESP32-S3 Dev Board`)
-  - **端口**：`COM15 Serial Port (USB)`
-  - **核心包版本**：`esp32 by Espressif Systems v3.3.12`
-  - **Flash Size**：`16MB (128Mb)`
-  - **PSRAM**：`OPI PSRAM` (8MB 八线加速)
-  - **USB CDC On Boot**：`Enabled`
+- 云端和 Windows 各用独立配置启动同一仓库的 `server/bian_runtime.py`，分别选择 gateway 和 hub。Windows 桌面源码在 `bian-app/native/`。禁止把生产配置、凭据、NVS 或模型塞进源码包。
+- 正式板走 `rover/` 的 ESP-IDF 工程。`firmware/` 和各模块早期示例保留作硬件原型参考。新板、旧车与设计草图对应不同阶段，核对具体引脚请使用正式板配置。
+- 建议先运行 `python scripts/check_bian_runtime.py` 检查独立路径，再按验收说明分别构建。主机实测、上板、OTA、生产切换均需另行安排。以下历史选型与接线仅用于原型参考。
 
 ---
 

@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Diagnostics;
-using System.Reflection;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -27,30 +25,9 @@ public static class DesktopClient
     static readonly HttpClient ChatClient=new(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}){
         BaseAddress=Client.BaseAddress,Timeout=TimeSpan.FromSeconds(38)};
     public static bool ScopedHub=>!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN"));
-    public static bool LocalV4 {
-        get {
-#if BIAN_V4_BRIDGE
-            return Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN")==null &&
-                   Environment.GetEnvironmentVariable("BIAN_HUB_PORT")==null;
-#else
-            return false;
-#endif
-        }
-    }
-    static volatile bool localReady;
-    static async Task CheckLocalHub()
-    {
-        localReady=false;
-        using var response=await Client.GetAsync("/health");
-        response.EnsureSuccessStatusCode();
-        var info=await response.Content.ReadFromJsonAsync<JsonObject>();
-        if(info?["ok"]?.GetValue<bool>()!=true || info["agent"]?.ToString()!="Bian-Hub-V4"
-            || info["port"]?.GetValue<int>()!=8010)
-            throw new InvalidOperationException("本机中枢版本不匹配");
-    }
     static string RobotBase {
         get {
-            var value=Environment.GetEnvironmentVariable("BIAN_ROVER_URL")??(LocalV4?"http://192.168.1.144/":null);
+            var value=Environment.GetEnvironmentVariable("BIAN_ROVER_URL");
             if(!Uri.TryCreate(value,UriKind.Absolute,out var uri) || uri.Scheme is not ("https" or "http")
                 || uri.UserInfo!="" || uri.PathAndQuery!="/" || uri.Fragment!="")
                 throw new InvalidOperationException("请配置小车基地址");
@@ -60,11 +37,7 @@ public static class DesktopClient
     // A scoped desktop credential must never accompany a direct request to the rover.
     static HttpRequestMessage Request(HttpMethod method,string name)
     {
-        if(!ScopedHub && !name.Contains('/')){
-            bool allow=LocalV4 && (method==HttpMethod.Get && name=="state" ||
-                localReady && method==HttpMethod.Post && name is ("update" or "claim" or "stream"));
-            if(!allow)throw new InvalidOperationException("未确认本机中枢");
-        }
+        if(!ScopedHub && !name.Contains('/'))throw new InvalidOperationException("缺少桌面令牌");
         var req=new HttpRequestMessage(method,name);
         var token=Environment.GetEnvironmentVariable("BIAN_DESKTOP_TOKEN");
         if(!string.IsNullOrEmpty(token) && !name.Contains('/') && !name.Contains(':'))
@@ -73,19 +46,10 @@ public static class DesktopClient
     }
     public static async Task<JsonObject?> Get(string name)
     {
-        bool legacy=LocalV4 && name=="state";
-        if(legacy)await CheckLocalHub();
         using var req=Request(HttpMethod.Get,name);
         using var response=await Client.SendAsync(req);
         response.EnsureSuccessStatusCode();
-        var state=await response.Content.ReadFromJsonAsync<JsonObject>();
-        if(legacy){
-            if(state?["local"]?.GetValue<bool>()!=true || state["ok"]?.GetValue<bool>()!=true ||
-               state["prefs"] is not JsonObject || state["pairing"]!=null || state["epoch"]==null)
-                throw new InvalidOperationException("无法确认 V4 本机协议");
-            localReady=true;
-        }
-        return state;
+        return await response.Content.ReadFromJsonAsync<JsonObject>();
     }
     public static async Task<JsonObject?> Rover()=>await Get(RobotBase+"status");
     // Both the Hub and ESP32 read a fixed Content-Length. JsonContent streams
@@ -102,11 +66,6 @@ public static class DesktopClient
     }
     // A legacy settings value (or merely a live bridge) is never proof of pairing.
     public static string PairingStatus(JsonObject? state) {
-        if(LocalV4 && state?["local"]?.GetValue<bool>()==true && state["pairing"]==null){
-            if(!CanUnpair(state))return "V4 尚未保存语音设备";
-            return state["voiceActive"]?.GetValue<bool>()==true?
-                "V4 已保存语音设备，最近 10 秒收到语音桥心跳":"V4 已保存语音设备，等待下次唤醒";
-        }
         var info=state?["pairing"];
         if(info==null || info["status"]?.ToString()=="upgrade_required")
             return "语音桥协议不兼容，请成套升级网关、Hub 和桌面后重新配对";
@@ -124,9 +83,6 @@ public static class DesktopClient
         state["pairing"]?["authorized"]?.GetValue<bool>()==false;
     public static bool CanDiscover(JsonObject? state)=>Pending(state,"unpaired");
     public static string? PairingOffer(JsonObject? state)=>
-        LocalV4 && state?["local"]?.GetValue<bool>()==true && state["pairing"]==null &&
-        state["candidate"]?.ToString() is string id &&
-        System.Text.RegularExpressions.Regex.IsMatch(id,@"\A[a-f0-9]{12}\z") ? id :
         Pending(state,"candidate") && state?["candidate"]?.ToString() is {Length:32} token?token:null;
     public static bool CanUnpair(JsonObject? state)=>
         state?["pairing"]?["stored"]?.ToString() is "saved" or "legacy" ||
@@ -193,7 +149,6 @@ public static class DesktopClient
         Interlocked.Increment(ref revision);
         Interlocked.Exchange(ref ticket,null);
         var brake=DirectBrake();
-        if(LocalV4)return await brake;
         var revoke=NotifyRevoke();
         var answer=await brake;
         var status=await revoke;
@@ -231,13 +186,8 @@ public static class DesktopClient
     }
     public static async Task<string> Chat(string text,bool hub,string alias,string mode,IEnumerable<Turn> history,Action<string> change,CancellationToken ct,Action? markPrivate=null,bool localOnly=false)
     {
-        if(LocalV4){
-            // The current Hub recognizes these exact forms as real drive commands.
-            var cmd=System.Text.RegularExpressions.Regex.Replace(text.Trim(),@"^(?:嘿[，, ]*)?彼岸[，, ]*|[。！!]+$", "").Trim();
-            if(cmd is "前进" or "后退" or "左转" or "右转")return "本次桌面升级未开放行驶。";
-        }
         if(hub){
-            using var req=Request(HttpMethod.Post,localOnly && !LocalV4?"local":"stream");
+            using var req=Request(HttpMethod.Post,localOnly?"local":"stream");
             req.Content=Body(new{message=text,event_id=Guid.NewGuid().ToString("N")});
             using var response=await ChatClient.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
             if(response.StatusCode==HttpStatusCode.Conflict){
@@ -248,24 +198,6 @@ public static class DesktopClient
             using var reader=new StreamReader(await response.Content.ReadAsStreamAsync(ct),Encoding.UTF8);
             return await Read(reader,change,ct,true,markPrivate);
         }
-        if(!LocalV4)return ScopedHub ? "本机中枢离线。" : "未配置桌面令牌。";
-        // Only used after explicit consent before submitting, never after a failed request.
-        var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"Projects","xiaozhi-server");
-        var psi=new ProcessStartInfo(Path.Combine(folder,".venv","Scripts","python.exe")){
-            CreateNoWindow=true,UseShellExecute=false,WorkingDirectory=folder,
-            RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,
-            StandardInputEncoding=new UTF8Encoding(false),StandardOutputEncoding=Encoding.UTF8};
-        using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("Bian.companion")!;
-        psi.ArgumentList.Add("-c");psi.ArgumentList.Add(new StreamReader(resource).ReadToEnd());
-        using var process=Process.Start(psi)!;
-        try{
-            var errors=process.StandardError.ReadToEndAsync(ct);
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new{text,history,prefs=new{alias,mode}}));
-            process.StandardInput.Close();
-            var result=await Read(process.StandardOutput,change,ct,false,markPrivate);
-            await process.WaitForExitAsync(ct);
-            if(process.ExitCode!=0)throw new IOException();
-            return result;
-        }finally{if(!process.HasExited)process.Kill(true);}
+        return ScopedHub ? "本机中枢离线。" : "未配置桌面令牌。";
     }
 }

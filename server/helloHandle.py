@@ -56,7 +56,7 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
         conn.welcome_msg["audio_params"] = audio_params
     features = msg_json.get("features")
     if features:
-        conn.logger.bind(tag=TAG).debug(f"客户端特性: {features}")
+        conn.logger.bind(tag=TAG).debug("收到客户端特性")
         conn.features = features
         if features.get("mcp"):
             conn.logger.bind(tag=TAG).debug("客户端支持MCP")
@@ -127,7 +127,7 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
 
     # 补充对话
     conn.dialogue.put(Message(role="assistant", content=response.get("text")))
-    conn.logger.bind(tag=TAG).info(f"播放唤醒词回复: {response.get('text')}")
+    conn.logger.bind(tag=TAG).info("播放唤醒词回复")
 
     await sendAudioMessage(conn, SentenceType.FIRST, opus_packets, response.get("text"))
     asyncio.create_task(_finish_wakeup_reply(conn))
@@ -146,7 +146,7 @@ async def _finish_wakeup_reply(conn: "ConnectionHandler"):
     except asyncio.CancelledError:
         raise
     except Exception as e:
-        conn.logger.bind(tag=TAG).error(f"唤醒词回复收尾失败: {e}")
+        conn.logger.bind(tag=TAG).error(f"唤醒词回复收尾失败: {type(e).__name__}")
 
 
 async def wakeupWordsResponse(conn: "ConnectionHandler"):
@@ -210,5 +210,5 @@ async def preheat_wakeup_audio_cache():
             await audio_to_data(file_path, use_cache=True)
         except Exception as e:
             _wakeup_logger.bind(tag=TAG).warning(
-                f"预热 voice={voice} 失败: {e}"
+                f"预热 voice={voice} 失败: {type(e).__name__}"
             )

@@ -24,3 +24,5 @@ tmp/
 **/bian_bridge_token.txt
 **/native/bin/
 **/native/obj/
+/tests/desktop_safety/obj/
+/tests/desktop_safety/bin/

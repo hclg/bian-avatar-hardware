@@ -87,18 +87,15 @@ internal sealed class OwnerClient : IDisposable
     // Per-panel proof only. Never export the proof to the administrator or
     // copy the local desktop chat, approval context or history to this client.
     readonly Dictionary<string,string> pages=new();
-    readonly Dictionary<string,string> grants=new();
     readonly HashSet<string> approved=new();
     string? onlineRef,onlineProvider;
-    public bool HasPage(string provider)=>pages.ContainsKey(provider);
-    public string? Grant(string provider)=>grants.GetValueOrDefault(provider);
-    public bool Allowed(string provider)=>Grant(provider)!=null||approved.Contains(provider);
+    public bool Allowed(string provider)=>approved.Contains(provider);
     public static string Suggested(string text)=>text.Trim().Length>60||
         Regex.IsMatch(text,"深入|深度|仔细|推理|推导|证明|分析|比较|对比|权衡|利弊|规划|方案|多角度|分步骤|详细")?"ag":"qwen";
 
     public async Task<JsonObject> Access(JsonObject state,string provider)
     {
-        if(provider is not ("qwen" or "ag")||Grant(provider)!=null||state["remote"]?[provider]?.GetValue<bool>()!=true)
+        if(provider is not ("qwen" or "ag")||state["remote"]?[provider]?.GetValue<bool>()!=true)
             throw new InvalidOperationException();
         if(!pages.TryGetValue(provider,out var proof))
             pages[provider]=proof=Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
@@ -135,10 +132,7 @@ internal sealed class OwnerClient : IDisposable
     {
         if(!Allowed(provider)||state["remote"]?[provider]?.GetValue<bool>()!=true)throw new InvalidOperationException();
         data["provider"]=provider;
-        if(Grant(provider) is string grant){
-            if(state["remote_owner"]?[provider]?.ToString()!=grant)throw new InvalidOperationException();
-            data["owner_grant"]=grant;
-        }else data["proof"]=pages[provider];
+        data["proof"]=pages[provider];
     }
 
     string? topicView, topicCode, previewProof;
@@ -222,26 +216,13 @@ internal sealed class OwnerClient : IDisposable
         await Task.WhenAll(withdrawn,ended,stop);
     }
 
-    int stateRequest;
     public async Task<JsonObject> State()
     {
-        var stamp=++stateRequest;
         var data=new JsonObject {["op"]="state"};
         if(Automatic){data["permit"]=permit;data["thread"]=thread;}
         var state=await Call(data,4);
         if(state["actions"] is not JsonObject || state["view"]?.ToString().Length!=64)
             throw new NotSupportedException();
-        if(stamp!=stateRequest)throw new OperationCanceledException();
-        foreach(string p in new[]{"ag","qwen"}){
-            var grant=state["software"]?.GetValue<bool>()==true&&state["remote"]?[p]?.GetValue<bool>()==true?
-                state["remote_owner"]?[p]?.GetValue<string>():null;
-            if(grant!=null&&!Regex.IsMatch(grant,@"\A[0-9a-f]{32}\z"))throw new FormatException();
-            if(Grant(p)==grant)continue;
-            if(onlineProvider==p)ForgetRemote();
-            pages.Remove(p);approved.Remove(p);
-            if(grant==null)grants.Remove(p);
-            else grants[p]=grant;
-        }
         return state;
     }
 
@@ -274,7 +255,7 @@ internal sealed class OwnerClient : IDisposable
         var scope=thread;
         if(provider!=null){
             if(op!="chat"||Automatic||useComputer||Sensitive(text)||state["software"]?.GetValue<bool>()!=true||
-                state["transition_local"]!=null&&(provider!="ag"||continuous&&Grant("ag")==null))
+                state["transition_local"]!=null&&(provider!="ag"||continuous))
                 throw new InvalidOperationException();
             Attach(state,body,provider);
             var follow=continuous&&provider==onlineProvider&&onlineRef!=null;
@@ -282,18 +263,15 @@ internal sealed class OwnerClient : IDisposable
             if(follow)body["ref"]=onlineRef;
         }
         if(op=="chat")ForgetRemote();
-        var grant=dest==null?null:Grant(dest);
-        bool Current()=>thread==scope&&!cancel.IsCancellationRequested&&(dest==null||Allowed(dest)&&Grant(dest)==grant);
+        bool Current()=>thread==scope&&!cancel.IsCancellationRequested&&(dest==null||Allowed(dest));
         var result=await Call(body,op is "stop" or "silence"?5:70,dest,
             s=>{if(Current())progress?.Invoke(s);},cancel);
         if(op=="chat"&&!Current())throw new OperationCanceledException();
-        bool resumed=body["ref"]!=null&&result["remote_status"]!=null;
-        if(provider!=null&&continuous&&result["remote_status"]?.ToString()!="ended"&&
-           (resumed||result["outcome"]?.ToString()=="replied"&&result["via"]?.ToString()==(provider=="qwen"?"qwen":"gemini"))&&
+        if(provider!=null&&continuous&&result["outcome"]?.ToString()=="replied"&&
+           result["via"]?.ToString()==(provider=="qwen"?"qwen":"gemini")&&
            result["online_ref"]?.ToString() is string reference&&Regex.IsMatch(reference,@"\A[0-9a-f]{32}\z")){
             onlineRef=reference;onlineProvider=provider;
         }
-        if(body["ref"]!=null&&onlineRef==null)result["remote_status"]="ended";
         return result;
     }
     public void Dispose()=>http.Dispose();

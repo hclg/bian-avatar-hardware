@@ -1,0 +1,46 @@
+# Optional test overlay for gateway.example.toml on a disconnected test network.
+# Do not combine with voice_stock, a separate ASR table or legacy addressing.
+require_voice = true
+cloud_calls_per_day = 0
+libopus = "/opt/bian/assets/libopus.so"
+
+[asr]
+engine = "paraformer-small"
+model = "/opt/bian/experimental/para"
+# Optional. Omit both settings for the unrestricted-vocabulary ASR comparison.
+wake_model = "/opt/bian/experimental/kws"
+stop_guard = true
+# Optional supervised native workers (default off). With acoustic_v2 this
+# starts 6 to 11 separate workers. Check memory first. See docs/RECOVERY.md.
+# process_isolation = true
+# Optional experimental stream and echo checks. Requires both settings above.
+# acoustic_v2 = true
+# Optional pinned local eSpeak feature bank for acoustic_v2. Omit both to enroll on startup.
+# guard_bank = "/opt/bian/experimental/guard.features"
+# guard_digest = "<sha256 from scripts/bian_guard_bank.py>"
+# Optional one-shot check while a manual listen is still open. Requires acoustic_v2.
+# manual_pause = true
+# Optional local greeting and paired fresh status only. Requires acoustic_v2.
+# named_queries = true
+# Independent optional complete named stop check. Requires acoustic_v2.
+# named_brake = true
+# Optional 10 ms speech analysis and independent full-vocabulary decoder.
+# Each requires acoustic_v2. Remove open_zh before startup to omit its files.
+# fine_frames = true
+# composed_cues = true  # experimental local only, requires named_queries
+# barge_primary = true  # experimental stop-only endpoint check during playback, requires acoustic_v2
+# timed_stops = true  # experimental streaming stop-only detector, requires acoustic_v2
+# weak_stop = true  # experimental, requires fine_frames; stop-only, never conversation
+# open_zh = "/opt/bian/experimental/open-zh"
+# Optional independent full-utterance brake detector. Requires acoustic_v2.
+# ctc_offline = "/opt/bian/experimental/ctc-offline"
+# Comparison only, streaming architecture evaluated on the completed segment.
+# ctc_stream = "/opt/bian/experimental/ctc-stream"
+
+[tts]
+engine = "espeak-ng"
+binary = "/opt/bian/assets/bin/espeak-ng"
+data = "/opt/bian/assets/share"
+# Optional local acoustic_v2 read replies only. Retain 60 ms of eSpeak digital
+# silence when available. Does not change button-half-v1. See docs/TURNS.md.
+# compact_tail = true

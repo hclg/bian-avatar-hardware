@@ -1,0 +1,42 @@
+{"native_missing": ["本机模型未确认应答。请检查模型是否已启动、端口及密钥配置。没有重试或转交云端。", "我在。"]}
+{"native": ["花园的名字是「5834」。", "花园的名字是「5834」。"], "expected": "5834"}
+{"native_list": ["春天有桃花、樱花、杏花、梨花、海棠花、牡丹花、芍药花、紫荆花、玉兰花、月季花、梅花、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰", "桃花为你盛开，祝你春天愉快！"], "requests": 2, "submitted": [{"role": "system", "content": "中文简短回答。只有对话权限，不能声称已执行任何操作。"}, {"role": "user", "content": "刚才花园叫什么名字？只输出名字。"}, {"role": "assistant", "content": "花园的名字是「5834」。"}, {"role": "user", "content": "春天有哪些花？"}, {"role": "assistant", "content": "春天有桃花、樱花、杏花、梨花、海棠花、牡丹花、芍药花、紫荆花、玉兰花、月季花、梅花、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰、玉兰"}, {"role": "user", "content": "选一种，写一句简短的问候。\n请在问候中原样使用「桃花」。"}], "named": true}
+PASS native local exact 001001 + recall, zero model calls
+PASS PC alone, real C# client, private approval/readback and reminder cancellation
+PASS two cold logins, unavailable model, basic greeting, two forms, inline fallback, logout and re-entry
+{"name": "desktop", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n花园的名字是「3590」。", "expected": "3590"}
+{"name": "mobile", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n花园的名字是「8730」。", "expected": "8730"}
+{"name": "desktop", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n花园的名字是「3590」。", "expected": "3590"}
+{"name": "mobile", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n花园的名字是「8730」。", "expected": "8730"}
+PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub
+PASS original question and exact follow-up in both viewports, no inference
+{"sample": 1639, "requests": 0, "raw_model": null, "delivered": "1639"}
+{"pc_answer": "1+1=2"}
+{"gateway_answer": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate
+{"native_auto": ["花园的名字是「6574」。", "6574"], "expected": "6574", "requests": 2}
+{"viewport": "desktop", "step": "preferred", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「2505」。", "expected": "2505", "requests": 1}
+{"viewport": "mobile", "step": "preferred", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「7156」。", "expected": "7156", "requests": 1}
+{"viewport": "desktop", "step": "continuation", "reply": "云端 · 模型回答，非操作回执\n2505", "expected": "2505", "requests": 1}
+{"viewport": "mobile", "step": "continuation", "reply": "云端 · 模型回答，非操作回执\n7156", "expected": "7156", "requests": 1}
+{"viewport": "desktop", "step": "return", "reply": "电脑 · 模型回答，非操作回执\n2505", "expected": "2505", "requests": 1}
+{"viewport": "mobile", "step": "return", "reply": "电脑 · 模型回答，非操作回执\n7156", "expected": "7156", "requests": 1}
+PASS auto opt-in, isolated two-turn context, stopped Hub, fresh proof, same computer, pause
+PASS local encrypted notes, tamper denied, untimed tasks, overdue on restore, completion and erase
+{"context": ["庭院里有一棵桃树。请只说树名。", "桃树", "刚才庭院里有什么树？请只说树名。"], "first": "桃树", "continued": "桃树", "via": "gateway"}
+PASS native owner to mobile, explicit preview, new thread, no inference on transfer
+{"context": ["池塘里开着荷花。请只说花名。", "荷花", "刚才池塘里开什么花？请只说花名。"], "first": "荷花", "continued": "荷花", "via": "gateway"}
+PASS desktop browser selected 1 of 2 to native owner, no inferred sharing, exactly one follow-up
+PASS mobile withdrew after desktop preview, no import or model request
+{"context": ["刚才庭院里有什么树？请只说树名。", "桃树", "再说一遍刚才的树名。"], "first": "桃树", "continued": "桃树", "via": "gateway"}
+PASS mobile to native owner, only the new selected pair, one inference
+{"desktop_to_phone": "我 · 春天有哪些花？\n彼岸 · 春天有桃花、杏花、樱花、梨花、海棠花等。", "submitted": [{"role": "system", "content": "中文简短回答。只有对话权限，不能声称已执行任何操作。"}, {"role": "user", "content": "春天有哪些花？"}, {"role": "assistant", "content": "春天有桃花、杏花、樱花、梨花、海棠花等。"}, {"role": "user", "content": "选一种，写一句简短的问候。\n请在问候中原样使用「桃花」。"}], "final": "桃花，你好！", "named": true, "requests": 3}
+{"context": ["题目是「风铃草」。请只说题目。", "风铃草", "请用刚才的题目写一句简短的问候。\n请在问候中原样使用「风铃草」。"], "first": "风铃草", "continued": "风铃草，你好！", "via": "gateway"}
+PASS greetings after one-turn selection desktop to mobile and mobile to native, no other context
+{"registered": true, "device": false, "hardware_reply": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+{"viewport": "desktop", "step": "registered", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「5243」。", "expected": "5243", "requests": 1}
+{"viewport": "desktop", "step": "registered-followup", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「5243」。", "expected": "5243", "requests": 1}
+{"viewport": "mobile", "step": "registered", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「6153」。", "expected": "6153", "requests": 1}
+{"viewport": "mobile", "step": "registered-followup", "reply": "电脑 · 模型回答，非操作回执\n6153", "expected": "6153", "requests": 1}
+PASS separate registered hardware grant offline, same software login, isolated context and independent revoke
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate and revoke

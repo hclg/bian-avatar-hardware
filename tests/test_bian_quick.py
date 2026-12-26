@@ -11,6 +11,9 @@ from unittest.mock import AsyncMock, Mock, patch
 SERVER = Path(__file__).resolve().parents[1] / "server"
 
 
+sys.path.insert(0, str(SERVER))
+
+
 def load(name):
     spec = importlib.util.spec_from_file_location(name, SERVER / f"{name}.py")
     obj = importlib.util.module_from_spec(spec)
@@ -29,7 +32,7 @@ class QuickVoice(unittest.TestCase):
             "core.utils.util": NS(audio_to_data=Mock()),
             "core.handle.abortHandle": NS(handleAbortMessage=AsyncMock()),
             "core.handle.intentHandler": NS(handle_user_intent=self.intent, speak_txt=self.speak),
-            "core.utils.rover_fast_cmd": NS(direct_stop=lambda t: t == "停车",
+            "core.utils.rover_fast_cmd": NS(try_handle_rover_fast_command=self.intent, direct_stop=lambda t: t == "停车",
                                              unsafe_reference=lambda t: t == "照做"),
             "core.utils.output_counter": NS(check_device_output_limit=Mock()),
             "core.handle.sendAudioHandle": NS(send_stt_message=AsyncMock(), SentenceType=Mock()),
@@ -39,6 +42,11 @@ class QuickVoice(unittest.TestCase):
             self.voice = load("bian_voice")
             sys.modules["core.utils"] = NS(bian_voice=self.voice)
             self.receiver = load("receiveAudioHandle")
+        def route(conn, text, turn):
+            intent = {"停车": "brake", "照做": "unsafe", "打开Vgam": "app"}.get(text, "chat")
+            address = "YES" if intent == "brake" else self.address.return_value[0]
+            return NS(intent=intent, address=address, allowed=True)
+        self.receiver.on_connection = route
         self.voice._notices = AsyncMock()
         self.voice.request = self.bridge
         self.conn = NS(need_bind=False, max_output_size=0, client_is_speaking=False,
@@ -75,7 +83,8 @@ class QuickVoice(unittest.TestCase):
         self.intent.assert_not_awaited()
         self.speak.assert_called_once_with(self.conn, "我在，你说。")
         self.conn.executor.submit.assert_not_called()
-        self.bridge.assert_called_once_with("test", "context", text="嘿，你好呀")
+        self.bridge.assert_called_with("test", "context", text="嘿，你好呀")
+        self.assertEqual(self.bridge.call_count, 2)
 
     def test_queue_before_bridge_and_record_with_epoch(self):
         order = []
@@ -85,7 +94,7 @@ class QuickVoice(unittest.TestCase):
             return {"paired": True, "epoch": "initial"}
         self.bridge.side_effect = bridge
         self.ask('{"speaker":"user","content":"现在几点了？"}')
-        self.assertEqual(order, ["speech", "context", "record"])
+        self.assertEqual(order, ["speech", "hello", "context", "record"])
         self.conn.dialogue.put.assert_called_once_with(NS(role="user", content="现在几点了？"))
         self.assertEqual(self.bridge.call_args.kwargs["epoch"], "initial")
         self.assertEqual(self.bridge.call_args.kwargs["text"], "现在几点了？")
@@ -102,16 +111,16 @@ class QuickVoice(unittest.TestCase):
         self.address.return_value = ("NO", "other")
         self.ask("现在几点了")
         self.ask("停车")
-        self.intent.assert_awaited_once_with(self.conn, "停车")
+        self.intent.assert_awaited_once_with(self.conn, "停车", self.speak)
         self.speak.assert_not_called()
         self.bridge.assert_not_called()
 
     def test_normal_paths(self):
         self.ask("照做")
-        self.speak.assert_called_once_with(self.conn, "我没执行这个操作。")
+        self.speak.assert_called_once_with(self.conn, "未执行，请在控制台确认。")
         self.intent.return_value = True
         self.ask("打开Vgam")
-        self.intent.assert_awaited_once_with(self.conn, "打开Vgam")
+        self.intent.assert_awaited_once_with(self.conn, "打开Vgam", self.speak)
         self.conn.executor.submit.assert_not_called()
         self.intent.return_value = False
         self.ask("今天的天气怎么样")

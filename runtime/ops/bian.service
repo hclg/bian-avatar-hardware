@@ -1,0 +1,19 @@
+[Unit]
+Description=Bian voice gateway
+After=network-online.target
+[Service]
+Type=simple
+User=bian
+WorkingDirectory=/opt/bian/current
+EnvironmentFile=/etc/bian/gateway.env
+ExecStartPre=/opt/bian/current/.venv/bin/python -B server/bian_runtime.py /etc/bian/gateway.toml --check
+ExecStart=/opt/bian/current/.venv/bin/python -B server/bian_runtime.py /etc/bian/gateway.toml
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bian
+[Install]
+WantedBy=multi-user.target

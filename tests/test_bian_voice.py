@@ -32,6 +32,7 @@ class TestVoice(unittest.TestCase):
         self.fast = module("rover_fast_cmd")
         self.voice = module("bian_voice")
         self.conn = SimpleNamespace(device_id="fake", client_abort=False,
+            bian_authenticated=True, bian_grants={"move", "app"}, client_listen_mode="manual",
             mcp_client=SimpleNamespace(has_tool=lambda name: True),
             websocket=SimpleNamespace(send=AsyncMock()), session_id="test",
             dialogue=SimpleNamespace(dialogue=[]),logger=Mock())
@@ -47,13 +48,15 @@ class TestVoice(unittest.TestCase):
             self.assertEqual(self.fast._match_rover_command(stop)[1]["action"],"brake")
 
     def test_fast_path_ack(self):
-        for outcome in ('{"ok":false}', 'n/a', TimeoutError(), '{"ok":true}'):
+        self.assertFalse(asyncio.run(self.fast.try_handle_rover_fast_command(self.conn,"前进",Mock())))
+        self.fast.call_mcp_tool.assert_not_awaited()
+        for outcome in ('{"ok":false}', 'n/a', TimeoutError(), '{"ok":true,"action":"brake"}'):
             speak = Mock()
             call = self.fast.call_mcp_tool
             call.side_effect = outcome if isinstance(outcome, Exception) else None
             call.return_value = outcome
-            asyncio.run(self.fast.try_handle_rover_fast_command(self.conn, "前进", speak))
-            self.assertEqual("收到指令" in speak.call_args.args[1],outcome=='{"ok":true}')
+            asyncio.run(self.fast.try_handle_rover_fast_command(self.conn, "急停", speak))
+            self.assertEqual("刹车已受理" in speak.call_args.args[1],outcome=='{"ok":true,"action":"brake"}')
 
     def test_app_voice_requests(self):
         for text, target in (("帮我打开QQ音乐。😡", "qqmusic"), ("帮我打开Vgam。", "wegame"),
