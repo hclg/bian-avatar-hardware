@@ -10,6 +10,7 @@ from core.utils.util import audio_to_data
 from core.handle.abortHandle import handleAbortMessage
 from core.handle.intentHandler import handle_user_intent, speak_txt
 from core.utils import bian_voice
+from core.utils.dialogue import Message
 from core.utils.rover_fast_cmd import direct_stop, unsafe_reference
 from core.utils.output_counter import check_device_output_limit
 from core.handle.sendAudioHandle import send_stt_message, SentenceType
@@ -48,6 +49,8 @@ async def startToChat(conn: "ConnectionHandler", text):
     # 检查输入是否是JSON格式（包含说话人信息）
     speaker_name = None
     actual_text = text
+    actual_content = text
+    started = time.monotonic()
 
     try:
         # 尝试解析JSON格式的输入
@@ -68,7 +71,7 @@ async def startToChat(conn: "ConnectionHandler", text):
             elif "content" in data:
                 # FunASR 等返回 {"content","language","emotion"}：只把识别正文交给 LLM，
                 # 否则整段 JSON 会进入对话历史
-                actual_text = data["content"]
+                actual_content = actual_text = data["content"]
     except (json.JSONDecodeError, KeyError):
         # 如果解析失败，继续使用原始文本
         pass
@@ -170,6 +173,26 @@ async def startToChat(conn: "ConnectionHandler", text):
         conn.sentence_id = uuid.uuid4().hex
         speak_txt(conn, "我没执行这个操作。")
         return
+    quick = bian_voice.quick_reply(actual_content)
+    if quick:
+        kind, answer = quick
+        await send_stt_message(conn, actual_text)
+        conn.client_abort = False
+        conn.sentence_id = uuid.uuid4().hex
+        conn._bian_activity = time.monotonic()
+        # speak_txt appends the assistant half of this turn.
+        conn.dialogue.put(Message(role="user", content=actual_content))
+        speak_txt(conn, answer)
+        elapsed = int((time.monotonic() - started) * 1000)
+        conn.logger.bind(tag=TAG).info(f"[bian-fast] kind={kind} queued_ms={elapsed}")
+        # Queue speech before touching the optional bridge. Keep the same pairing
+        # and epoch guard as shared_chat, and omit wake-up filler from history.
+        state = await bian_voice.context(conn, actual_content, speak_txt)
+        if kind != "wake" and state.get("paired") and "epoch" in state and not conn.client_abort:
+            await asyncio.to_thread(bian_voice.request, conn.device_id, "record",
+                                    text=actual_content, reply=answer, epoch=state["epoch"])
+        return
+
     if await handle_user_intent(conn, actual_text):
         return
     state = await bian_voice.context(conn, actual_text, speak_txt)

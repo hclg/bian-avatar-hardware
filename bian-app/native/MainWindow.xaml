@@ -1,5 +1,5 @@
 <Window x:Class="Bian.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Bian"
- Title="彼岸 · Bian Desktop" Width="1180" Height="780" MinWidth="800" MinHeight="600" WindowStartupLocation="CenterScreen" Background="#080F1D" Foreground="{DynamicResource Text}" FontFamily="Microsoft YaHei UI" FontSize="14" WindowStyle="None" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ Title="彼岸 · Bian Desktop" Width="1180" Height="780" MinWidth="800" MinHeight="600" WindowStartupLocation="CenterScreen" Background="#F3F8FF" Foreground="{DynamicResource Text}" FontFamily="Microsoft YaHei UI" FontSize="14" WindowStyle="None" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="54" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="8" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
  <Grid>
   <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/></Grid.RowDefinitions>
@@ -15,12 +15,12 @@
      <TextBlock Text="彼 岸" FontSize="18" FontWeight="Bold" Margin="9,0,12,0"/>
      <TextBlock x:Name="Wordmark" Text="B I A N   O S" FontFamily="Consolas" FontSize="12" Foreground="#849ABB"/>
     </StackPanel>
-    <Border x:Name="ModeBox" Background="#070F1C" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="13" Padding="3" WindowChrome.IsHitTestVisibleInChrome="True">
+    <Border x:Name="ModeBox" Background="#E3EEF9" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="13" Padding="3" WindowChrome.IsHitTestVisibleInChrome="True">
      <StackPanel x:Name="Modes" Orientation="Horizontal"/>
     </Border>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
      <Button Style="{StaticResource Symbol}" x:Name="Audio" Content="&#xE74F;" ToolTip="桌面朗读" Click="ToggleAudio"/>
-     <Button Style="{StaticResource Symbol}" x:Name="Mini" Content="&#xE8A7;" ToolTip="切换置顶小窗" Click="ToggleMini"/>
+     <Button Style="{StaticResource Symbol}" x:Name="Mini" Content="&#xE8A7;" ToolTip="显示或收起悬浮陪伴" Click="ToggleMini"/>
      <Button Style="{StaticResource Symbol}" Content="&#xE921;" ToolTip="最小化" Click="Minimize"/>
      <Button Style="{StaticResource Symbol}" x:Name="MaxButton" Content="&#xE922;" ToolTip="最大化 / 还原" Click="Maximize"/>
      <Button Style="{StaticResource Symbol}" Content="&#xE8BB;" ToolTip="收至托盘" Click="HideWindow"/>
@@ -30,17 +30,24 @@
   <Grid Grid.Row="1">
    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Border x:Name="Rail" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Width="82">
-    <DockPanel Margin="10,18" LastChildFill="False"><StackPanel x:Name="NavBottom" DockPanel.Dock="Bottom"/><StackPanel x:Name="Nav" DockPanel.Dock="Top"/></DockPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="6,10"><StackPanel x:Name="Nav"/><StackPanel x:Name="NavBottom"/></StackPanel></ScrollViewer>
    </Border>
    <Grid Grid.Column="1">
-    <Grid.Background><RadialGradientBrush Center=".5,.32" RadiusX=".65" RadiusY=".68"><GradientStop Color="#121F38"/><GradientStop Color="#080E1B" Offset="1"/></RadialGradientBrush></Grid.Background>
+    <Grid.Background><RadialGradientBrush Center=".5,.32" RadiusX=".65" RadiusY=".68"><GradientStop Color="#FEFDFF"/><GradientStop Color="#C9E1FC" Offset="1"/></RadialGradientBrush></Grid.Background>
     <Grid x:Name="Center" Margin="0,0,0,22">
      <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid x:Name="Hero">
-      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <local:Orbit x:Name="Orb" Margin="2"/>
-      <TextBlock Grid.Row="1" x:Name="Mood" Foreground="{DynamicResource Ice}" HorizontalAlignment="Center" FontSize="13" Text="∿   在 你 身 边"/>
-      <StackPanel Grid.Row="2" Margin="22,12,22,12">
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="45*"/><ColumnDefinition Width="55*"/></Grid.ColumnDefinitions>
+      <local:Orbit x:Name="Orb" Visibility="Collapsed"/>
+      <Image Grid.Column="1" Grid.RowSpan="3" x:Name="Portrait" Margin="0,56,14,4" Stretch="Uniform"/>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,12,12,0">
+       <Button Content="Q 版" x:Name="QForm" Click="ChooseForm"/>
+       <Button Content="真人" x:Name="HumanForm" Click="ChooseForm"/>
+       <Button Content="悬浮桌面" Click="ToggleMini"/>
+      </StackPanel>
+      <TextBlock Grid.Row="0" VerticalAlignment="Bottom" Margin="0,0,0,8" x:Name="Mood" Foreground="{DynamicResource Ice}" HorizontalAlignment="Center" FontSize="13" Text="∿   在 你 身 边"/>
+      <StackPanel Grid.Row="1" Margin="22,12,8,12">
        <TextBlock x:Name="Question" TextAlignment="Center" Foreground="{DynamicResource Dim}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,0,0,6"/>
        <ScrollViewer x:Name="AnswerScroll" MaxHeight="124" VerticalScrollBarVisibility="Auto">
         <TextBlock x:Name="Answer" FontSize="23" TextAlignment="Center" LineHeight="36" Text="玄冥，今天想聊点什么？"/>
@@ -51,18 +58,18 @@
       <StackPanel x:Name="Body" Margin="10,0,15,0"/>
      </ScrollViewer>
      <WrapPanel x:Name="Quick" Grid.Row="1" HorizontalAlignment="Center" Margin="0,14,0,10"/>
-     <Border Grid.Row="2" x:Name="Composer" Background="#101C2E" BorderBrush="#305061" BorderThickness="1" CornerRadius="26" Padding="9,7" Margin="24,0" MaxWidth="670">
+     <Border Grid.Row="2" x:Name="Composer" Background="White" BorderBrush="#D6E4F5" BorderThickness="1" CornerRadius="26" Padding="9,7" Margin="24,0" MaxWidth="670">
       <DockPanel>
        <Button Style="{StaticResource Symbol}" Content="&#xE720;" DockPanel.Dock="Left" ToolTip="Windows 听写" Click="Dictate"/>
-       <Button x:Name="Send" Style="{StaticResource Symbol}" DockPanel.Dock="Right" Background="#75E9DD" Foreground="#081B26" Content="&#xE74A;" ToolTip="发送" Click="Submit"/>
+       <Button x:Name="Send" Style="{StaticResource Symbol}" DockPanel.Dock="Right" Background="#1C2E53" Foreground="White" Content="&#xE74A;" ToolTip="发送" Click="Submit"/>
        <Grid Margin="9,0">
         <TextBlock x:Name="Hint" Text="跟彼岸说点什么…" Foreground="#8096B6" IsHitTestVisible="False"/>
-        <TextBox x:Name="Input" MaxLength="2000" FontSize="15" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" Foreground="White" CaretBrush="#78F6EF" KeyDown="InputKey" TextChanged="InputChanged"/>
+        <TextBox x:Name="Input" MaxLength="2000" FontSize="15" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" Foreground="#142643" CaretBrush="#27548F" KeyDown="InputKey" TextChanged="InputChanged"/>
        </Grid>
       </DockPanel>
      </Border>
     </Grid>
-    <Border x:Name="Notice" Visibility="Collapsed" Padding="16,9" Background="#20354D" Margin="8,8,8,0" CornerRadius="13" VerticalAlignment="Top" HorizontalAlignment="Center"><TextBlock x:Name="Note" FontSize="13"/></Border>
+    <Border x:Name="Notice" Visibility="Collapsed" Padding="16,9" Background="#FFF8EC" Margin="8,8,8,0" CornerRadius="13" VerticalAlignment="Top" HorizontalAlignment="Center"><TextBlock x:Name="Note" FontSize="13"/></Border>
    </Grid>
    <Border x:Name="Aside" Grid.Column="2" Width="268" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Edge}" BorderThickness="1,0,0,0" Padding="22,21">
     <DockPanel LastChildFill="False">
