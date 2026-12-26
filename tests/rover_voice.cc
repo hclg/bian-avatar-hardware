@@ -10,6 +10,16 @@
 #endif
 
 static void transitions() {
+    bian::VoicePath wake;
+    assert(wake.local_only(true, false) && !wake.local_only(true, true));
+    assert(!wake.capture(0, 0, true) && !wake.accept(0, 0));
+    assert(!wake.wake(false, true, true, 0) && !wake.wake(true, false, true, 0));
+    assert(!wake.wake(true, true, false, 0) && !wake.permit(0));
+    assert(wake.wake(true, true, true, 1) && !wake.local_only(true, false));
+    assert(!wake.listen(wake.permit(2), 2, true, false) && !wake.epoch(2));
+    assert(wake.listen(wake.permit(3), 3, true, true) && !wake.accept(0, 3));
+    wake.mute(true);
+    assert(!wake.local_only(true, false) && !wake.wake(true, true, true, 4));
     bian::VoicePath cold;
     cold.opening(false, 0);
     assert(!cold.permit(0) && cold.click(10));

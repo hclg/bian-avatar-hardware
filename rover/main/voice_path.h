@@ -61,6 +61,12 @@ public:
         muted_ = muted;
         revoke(); // Unmuting is never permission to resume.
     }
+    bool local_only(bool detector, bool processing) const {
+        return detector && !processing && !muted_ && !(state_.load() & 3u);
+    }
+    bool wake(bool idle, bool playback_idle, bool matched, uint32_t now) {
+        return idle && playback_idle && matched && click(now);
+    }
     bool click(uint32_t now) {
         auto old = state_.load();
         if (muted_ || (old & 1u)) return false;

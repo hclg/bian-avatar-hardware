@@ -49,7 +49,9 @@ bool WebsocketProtocol::SendText(const std::string& text) {
 }
 
 bool WebsocketProtocol::IsAudioChannelOpened() const {
-    return websocket_ != nullptr && websocket_->IsConnected() && !error_occurred_ && !IsTimeout();
+    // Idle time without application data is normal for a local wake detector.
+    // The transport handles ping/pong and disconnects. Send failures revoke access.
+    return websocket_ != nullptr && websocket_->IsConnected() && !error_occurred_;
 }
 
 void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {

@@ -323,6 +323,20 @@ void AudioService::AudioInputTask() {
             auto& path = bian::voice_path();
             const auto epoch = path.epoch(bian::audio_ms());
             if (!epoch) {
+#if CONFIG_USE_CUSTOM_WAKE_WORD
+                auto local = [&]() {
+                    auto flags = xEventGroupGetBits(event_group_);
+                    return path.local_only(flags & AS_EVENT_WAKE_WORD_RUNNING,
+                                           flags & AS_EVENT_AUDIO_PROCESSOR_RUNNING) &&
+                           audio_engine_->IsWakeWordDetectionEnabled() && IsPlaybackIdle();
+                };
+                if (local()) {
+                    input.bind(0, stop_input);
+                    if (ReadAudioData(data, 16000, samples) && local())
+                        audio_engine_->Feed(std::move(data), 0);
+                    continue;
+                }
+#endif
                 stop_input();
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
