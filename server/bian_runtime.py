@@ -25,8 +25,13 @@ def storage(config):
         if value is None or (key=="database" and value==":memory:"):
             continue
         path = Path(value)
-        if (path.is_symlink() or not os.access(path.parent,os.W_OK)
-                or path.exists() and (not path.is_file() or key!="registry" and not os.access(path,os.W_OK))):
+        # Enrollment is an offline admin operation. The service only opens
+        # the existing registry in mode=ro, including during credential checks.
+        if key == "registry":
+            if path.is_symlink() or not path.is_file() or not os.access(path, os.R_OK):
+                raise ValueError("missing or unusable data path")
+        elif (path.is_symlink() or not os.access(path.parent, os.W_OK)
+              or path.exists() and (not path.is_file() or not os.access(path, os.W_OK))):
             raise ValueError("missing or unusable data path")
         path = path.resolve()
         suffixes = ("",) if key=="journal" else ("","-wal","-shm","-journal")

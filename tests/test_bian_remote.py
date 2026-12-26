@@ -106,6 +106,40 @@ class Remote(unittest.IsolatedAsyncioTestCase):
         self.server=await self.client(self.g.application("voice"))
         self.addAsyncCleanup(self.g.meter.drain)
 
+    async def test_permanent_provider_restart_revoke_and_rotation(self):
+        # Only synthetic credentials and the fixture's fake provider.
+        with self.assertRaises(ValueError):
+            bian_remote.change_owner(self.cfg, "qwen", enable=True, verified=True)
+        file = self.root / "permanent"
+        bian_owner.provision(self.cfg, software=True, permanent=True, output=file)
+        self.headers["Authorization"] = "Bearer " + file.read_text().strip()
+        before = self.owner()
+        self.assertFalse((await self.state())["remote_owner"])
+        with self.assertRaises(ValueError):
+            bian_remote.change_owner(self.cfg, "qwen", enable=True)
+        page, _ = await self.issue()
+        bian_remote.change_owner(self.cfg, "qwen", enable=True, verified=True)
+        grants = (await self.state())["remote_owner"]
+        self.assertEqual(set(grants), {"qwen"})
+        access = dict(provider="qwen", owner_grant=grants["qwen"])
+        await self.restart()
+        self.assertTrue((await self.state())["remote_owner"] == grants)
+        self.assertTrue(self.owner() == before)
+        self.assertEqual((await self.act(await self.question(access)))["via"], "qwen")
+        for stale in (page, dict(access, provider="ag"), dict(access, proof=page["proof"])):
+            self.assertEqual((await self.raw(await self.question(stale))).status, 403)
+        bian_remote.change_owner(self.cfg, "qwen", enable=False)
+        self.assertFalse((await self.state())["remote_owner"])
+        self.assertEqual((await self.raw(await self.question(access))).status, 403)
+        bian_remote.change_owner(self.cfg, "qwen", enable=True, verified=True)
+        self.assertEqual((await self.raw(await self.question(access))).status, 403)
+        self.assertEqual(len(self.calls), 1)
+        self.assertTrue(self.owner() == before)
+        bian_owner.provision(self.cfg, software=True)
+        self.assertEqual((await self.raw(dict(op="state"))).status, 401)
+        self.grant()
+        self.assertFalse((await self.state())["remote_owner"])
+
     async def test_domestic_ids_and_model_bound_pages(self):
         old,_=await self.issue()
         self.cfg["qwen_calls_per_day"]=10

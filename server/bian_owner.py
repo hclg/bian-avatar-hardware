@@ -162,6 +162,8 @@ def provision(cfg, device=None, client=None, output=None, hours=None, *,
                 raise ValueError("permanent software grant already active; revoke first to rotate")
         if software and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='remote_pages'").fetchone():
             db.execute("DELETE FROM remote_pages")
+        if software and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_remote_grants'").fetchone():
+            db.execute("DELETE FROM owner_remote_grants")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='permanent_owner'").fetchone():
             db.execute("DELETE FROM permanent_owner WHERE id=?", (ident,))
         db.execute("DELETE FROM personal_owner WHERE id=?", (ident,))
@@ -324,12 +326,23 @@ class Console:
     def access(self,data,digest):
         provider=data["provider"]
         if (not self.software or provider not in self.g.providers.remote
-                or provider in self.g.providers.unavailable or not bian_remote.HEX.fullmatch(data["proof"])):
+                or provider in self.g.providers.unavailable):
+            raise web.HTTPForbidden()
+        if "owner_grant" in data and data["op"] in ("chat","prefer"):
+            if "proof" in data or not EVENT.fullmatch(data["owner_grant"]):
+                raise web.HTTPForbidden()
+            return bian_remote.OwnerAccess(digest,provider,data["owner_grant"])
+        if not bian_remote.HEX.fullmatch(data["proof"]):
             raise web.HTTPForbidden()
         return digest,provider,identity.digest(data["proof"])
 
     def allowed(self,access):
-        return self.permitted(access[0]) and bian_remote.expires(self.path,self.g.cfg,access)
+        if not self.permitted(access[0]):
+            return False
+        if isinstance(access,bian_remote.OwnerAccess):
+            grants = bian_remote.owner_grants(self.path,self.g.cfg,access.owner)
+            return hmac.compare_digest(grants.get(access.provider,""),access.grant)
+        return bian_remote.expires(self.path,self.g.cfg,access)
 
     def sweep_remote(self):
         if self.cleanup_remote:
@@ -576,7 +589,7 @@ class Console:
         if self.g.providers.model_free:
             if data.get("provider")!="qwen" or not self.allowed(access:=self.access(data,digest)):
                 raise web.HTTPForbidden()
-            fields.update(("provider","proof"))
+            fields.update(("provider","owner_grant" if "owner_grant" in data else "proof"))
         if (set(data)!=fields or not EVENT.fullmatch(data["id"])
                 or not re.fullmatch("[a-f0-9]{64}",data["offer"])):
             raise ValueError()
@@ -639,6 +652,11 @@ class Console:
         state["text_timeout"] = self.g.providers.text_timeout
         if self.g.providers.page_remote:
             state["remote"] = {k:k not in self.g.providers.unavailable for k in self.g.providers.remote}
+            if self.software:
+                grants = bian_remote.owner_grants(self.path,config,digest)
+                state["remote_owner"] = {p:g for p,g in grants.items() if state["remote"].get(p)}
+            if "ag" in state["remote"]:
+                state["deep_model"] = self.g.providers.remote["ag"]["model"]
             if self.g.providers.transition:
                 state["transition_local"]=config["llm"].get("display_name","已有回环模型")
             if "qwen" in state["remote"]:
@@ -754,12 +772,13 @@ class Console:
                             raise ValueError()
                         fields.add("ref")
                 if op=="chat" and "remote" in data:
-                    if self.g.providers.transition and (data.get("provider")!="ag" or data["remote"]!="once"):
+                    if self.g.providers.transition and (data.get("provider")!="ag"
+                            or data["remote"]!="once" and "owner_grant" not in data):
                         raise web.HTTPForbidden()
                     if ("permit" in data or "windows" in data or "ag" in data or not data.get("thread")
                             or data["remote"] not in ("once","start","follow")):
                         raise ValueError()
-                    fields.update(("remote","provider","proof"))
+                    fields.update(("remote","provider","owner_grant" if "owner_grant" in data else "proof"))
                     if not self.allowed(self.access(data,digest)):
                         raise web.HTTPForbidden()
                     if data["remote"]=="follow":
@@ -1027,13 +1046,30 @@ class Console:
         return reply(answer, "replied", "local_task" if use_local else "local_limit")
 
     async def chat(self, data, peer, valid, turn, digest, emit=None):
-        text = data["text"].strip()
         key = (digest,data.get("thread"))
-        previous = self.online_pairs.pop(key,None)
         access=self.access(data,digest) if "remote" in data else None
+        # Keep a valid continuous thread through local rules and failed turns.
+        # Neither kind may contribute text to the next provider request.
+        following = access and data["remote"]=="follow"
+        previous = self.online_pairs.get(key) if following else self.online_pairs.pop(key,None)
         if data.get("remote",data.get("ag"))=="follow" and (not previous or previous[2]!=access
                 or not hmac.compare_digest(previous[0],data["ref"])):
-            return reply("联网对话已结束。未外发，请重新选择。","denied")
+            return dict(reply("联网对话已结束。未外发，请重新选择。","denied"),remote_status="ended")
+        result = await self.answer(data,peer,valid,turn,digest,emit,access,previous)
+        if access:
+            if not self.allowed(access):
+                return dict(reply("远端许可已变化，结果未确认。未重发。","unknown"),remote_status="ended")
+            attempted = any(event.get("external_provider") for event in turn.events.values())
+            result["remote_status"] = "attempted" if attempted else "local"
+            if following and self.online_pairs.get(key) is previous:
+                # Rotate the one-use reference without retaining the rule,
+                # failed prompt or partial answer, or extending idle expiry.
+                result["online_ref"] = secrets.token_hex(16)
+                self.online_pairs[key] = result["online_ref"],previous[1],access
+        return result
+
+    async def answer(self,data,peer,valid,turn,digest,emit,access,previous):
+        text = data["text"].strip()
         plain = text.rstrip("。！!?？")
         if self.software and plain in ("帮助","你能做什么","怎么用"):
             return reply("可以聊天。网页普通模式可说「记一条便签：带伞」「添加待办：买菜」「查看待办」。仅本页，提醒依赖页面打开。没有后台或设备权限。","replied")

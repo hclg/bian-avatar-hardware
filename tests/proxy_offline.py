@@ -20,6 +20,19 @@ sys.path.insert(0, str(ROOT / "server"))
 from bian_identity import enroll
 
 
+class LoopbackResolver(aiohttp.abc.AbstractResolver):
+    """Keep localhost TLS/SNI even in a network namespace with only loopback."""
+
+    async def resolve(self, host, port=0, family=socket.AF_INET):
+        if host != "localhost" or family not in (socket.AF_INET, socket.AF_UNSPEC):
+            raise OSError("only the isolated localhost fixture is allowed")
+        return [dict(hostname=host, host="127.0.0.1", port=port, family=socket.AF_INET,
+                     proto=socket.IPPROTO_TCP, flags=socket.AI_NUMERICHOST)]
+
+    async def close(self):
+        pass
+
+
 async def child(stack, cwd, env, *cmd):
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -79,7 +92,7 @@ async def check(root, args, suite=None):
                          ROOT/"server","gateway.toml")
         front = await child(stack, root, env, args.caddy,"run","--config","test.json")
         http = await stack.enter_async_context(aiohttp.ClientSession(
-            connector=aiohttp.TCPConnector(family=socket.AF_INET,ssl=tls),
+            connector=aiohttp.TCPConnector(family=socket.AF_INET,ssl=tls,resolver=LoopbackResolver()),
             timeout=aiohttp.ClientTimeout(total=4), trust_env=False))
         direct = f"http://127.0.0.1:{voice}"
         public = f"https://{domain}"
