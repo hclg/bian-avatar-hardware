@@ -60,7 +60,7 @@ void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
 }
 
 bool WebsocketProtocol::OpenAudioChannel() {
-    Settings settings("websocket", false);
+    Settings settings("bian_ws", false);
     // Retry on the next explicit session. Never replay buffered audio or commands.
     const bool standby = try_standby_;
     try_standby_ = false;

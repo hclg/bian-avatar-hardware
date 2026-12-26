@@ -78,7 +78,7 @@ std::unique_ptr<Http> Ota::SetupHttp() {
     http->SetHeader("Activation-Version", has_serial_number_ ? "2" : "1");
     http->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
     http->SetHeader("Client-Id", board.GetUuid());
-    Settings auth("websocket", false);
+    Settings auth("bian_ws", false);
     auto secret = auth.GetString("token");
     if (!secret.empty()) http->SetHeader("Authorization", "Bearer " + secret);
     http->SetHeader("User-Agent", user_agent);
@@ -202,7 +202,7 @@ NetworkResult<> Ota::CheckVersion() {
 
     has_mqtt_config_ = false;
     // Routes and credentials are only provisioned offline. Never overwrite from discovery.
-    Settings route("websocket", false);
+    Settings route("bian_ws", false);
     has_websocket_config_ = route.GetString("url").starts_with("wss://");
     has_server_time_ = false;
     cJSON *server_time = cJSON_GetObjectItem(root, "server_time");

@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 20:05 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 20:08 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**20:08 USB 安装准备**。用户已明确接受 V5 暂时仅按键、禁动，先接通云。离线比较实机引导与活动应用均逐字节等同 Ubuntu ~/build_xiaozhi/build 归档，旧 sdkconfig 开启回退，未演练物理回退。已将新固件与登记生成器的身份命名空间分离为 bian_board、bian_ws 与 bian，避免旧版读取 V5 凭据，存量离线 CSV 只变更命名空间映射，不重签。首轮 b612102 不得刷入，改用隔离后的构建。构建在 Ubuntu ~/bian-v5-stock/source 干净检出，从同级 env-v5.sh 载入环境。
 
 **20:05 USB 备份完成**。用户再次确认读写和现场条件。CH343 COM15 实测 ESP32-S3 QFN56 v0.2，16 MiB 整片 16777216 字节，读完自动复位，20:05:32 旧版已重新联网。用 scripts/ota_preflight.py partitions 和 esptool 镜像校验确认新旧布局一致，引导器、ota_0 小智 3.1.0、ota_1 小智 3.2.0 校验通过，两条 OTA 记录为 VALID，当前运行 ota_1。未证明物理回退或正式签名。备份仅在本机 %LOCALAPPDATA%/BianV5/recovery-20261226/full-flash.dpapi，限原 Windows 用户用 ProtectedData.Unprotect 及 CurrentUser、空附加熵在受控内存恢复，已解密逐字节比对，移除临时明文。严禁上传，禁读私人内容。尚未写板。独立 Ubuntu SDK v6.1 全部 24 个子模块一致，28 项锁定组件通过 tests/rover_stock.py。字体组件 78/xiaozhi-fonts 仍在清单中，未沿用小智服务。源码归档缺 Git 记录，双构建改用下述分支的干净独立检出。
 
