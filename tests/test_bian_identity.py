@@ -91,6 +91,8 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (await client.post("/xiaozhi/ota/", headers=headers)).status, 403
             )
+            self.assertEqual((await (await client.get("/health")).json())["rover_events"],
+                             dict(discovery_auth=0, ws_auth=0, hello=0))
             headers["Authorization"] = "Bearer " + token
             reply = await client.post("/xiaozhi/ota/", headers=headers)
             self.assertEqual(reply.status, 200)
@@ -112,5 +114,8 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(ws.closed)
             with self.assertRaises(WSServerHandshakeError):
                 await client.ws_connect("/xiaozhi/v1/", headers=headers)
+            state = await (await client.get("/health")).json()
+            self.assertFalse(state["device"])
+            self.assertEqual(state["rover_events"], dict(discovery_auth=1, ws_auth=1, hello=1))
             enroll(self.db, "revoke", self.args)
             self.assertEqual((await client.get("/ready")).status, 503)

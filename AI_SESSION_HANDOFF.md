@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 17:54 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 18:12 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**机器人优先，2026-12-26 18:12**。codex/bian-rover-preflight 基于 7baccb0。只读参考相邻 bian-update-audit-5ce08fe-ota/docs/OTA_OFFLINE_EVIDENCE.md，12 月 24 日 23:38:31 旧车 3.2.0、ota_1、备用 ota_0、编译时间 22:30:38，仅为历史。候选同版本号，rover/sdkconfig.defaults.esp32s3 默认禁唤醒、底盘只停。当前电脑仅枚举 COM1。禁止通过旧 OTA 脚本跨项目刷入或全量覆盖 NVS。先核对现场与 OTA 占用，按 docs/OTA_READINESS.md 分开验证旧版、唤醒、手控、签名和回退。
+- 在 vultr-main 的 /opt/bian-v5-stage-20261226/auth-check 下用 systemd-run --property=PrivateNetwork=yes --property=ProtectSystem=strict --property=EnvironmentFile=/etc/bian-device/gateway.env 指定同目录为工作目录，用 18c5705 的 .venv/bin/python -I -B scripts/check_rover_enrollment.py /etc/bian-device/gateway.toml /var/lib/bian-enrollment/*.csv https://bian.hclogo.cn/bian/discovery/ wss://bian.hclogo.cn/bian/device/v1/ 。仅限管理员和唯一新登记 CSV。已核对客户端、令牌摘要、注册、无报价与路径一致，设备标识格式正确，未证明实物匹配。合成正常、错路由、有报价、吊销检查通过。
+- server/bian_gateway.py 新增回环 /health 的 rover_events。discovery_auth 为注册鉴权的发现请求，ws_auth 为已认证升级到 WS，hello 为完成有效握手。仅进程内累计，重启归零，无设备 ID 或内容。tests/test_bian_identity.py 三项通过。rover/main/protocols/websocket_protocol.cc 按需打开音频，device=false 只表示此刻无活动设备。不要拿测试身份或主动探测污染计数。现场按键前后比较增量和 Windows 候选，主人明确确认配对后再验收。
 
 **交接仅维护本文件**，方案见 [V5 发行手册](docs/V5_RELEASE.md)。已核对并移除桌面的重复交接文档，保留 V5 启动快捷方式。分支 codex/bian-v5-voice-handoff 基于 238e33c。合并号以 git log --first-parent origin/main 为准。
 
