@@ -1,0 +1,83 @@
+t īng @no-听
+x íng @no-行
+p íng @no-平
+q ǐng @no-请
+t íng d iàn @no-停电
+t íng z i @no-亭子
+t íng ch ē ch ǎng @no-停车场
+t íng zh ǐ b ō b ào @no-停止播报
+t íng l iú @no-停留
+t ǐng @no-挺
+b ù t íng @no-不停
+b ié t íng @no-别停
+t īng ch ē @no-听车
+t īng x iě @no-听写
+t īng x ià @no-听下
+t íng zh ǐ sh uō h uà @no-停止说话
+j ìn zh ǐ @no-禁止
+t íng @stop-停
+j í t íng @stop-急停
+t íng ch ē @stop-停车
+t íng x ià @stop-停下
+t íng zh ù @stop-停住
+t íng zh ǐ @stop-停止
+b ié d òng @stop-别动
+sh ā ch ē @stop-刹车
+k uài t íng @stop-快停
+b ú y ào d òng @stop-不要动
+t íng zh ǐ y í d òng @stop-停止移动
+q ǐng t íng @stop-请停
+q ǐng j í t íng @stop-请急停
+q ǐng t íng ch ē @stop-请停车
+q ǐng t íng x ià @stop-请停下
+q ǐng t íng zh ù @stop-请停住
+q ǐng t íng zh ǐ @stop-请停止
+q ǐng b ié d òng @stop-请别动
+q ǐng sh ā ch ē @stop-请刹车
+q ǐng k uài t íng @stop-请快停
+q ǐng b ú y ào d òng @stop-请不要动
+q ǐng t íng zh ǐ y í d òng @stop-请停止移动
+l ì j í t íng @stop-立即停
+l ì j í j í t íng @stop-立即急停
+l ì j í t íng ch ē @stop-立即停车
+l ì j í t íng x ià @stop-立即停下
+l ì j í t íng zh ù @stop-立即停住
+l ì j í t íng zh ǐ @stop-立即停止
+l ì j í b ié d òng @stop-立即别动
+l ì j í sh ā ch ē @stop-立即刹车
+l ì j í k uài t íng @stop-立即快停
+l ì j í b ú y ào d òng @stop-立即不要动
+l ì j í t íng zh ǐ y í d òng @stop-立即停止移动
+b ǐ àn t íng @stop-彼岸停
+b ǐ àn j í t íng @stop-彼岸急停
+b ǐ àn t íng ch ē @stop-彼岸停车
+b ǐ àn t íng x ià @stop-彼岸停下
+b ǐ àn t íng zh ù @stop-彼岸停住
+b ǐ àn t íng zh ǐ @stop-彼岸停止
+b ǐ àn b ié d òng @stop-彼岸别动
+b ǐ àn sh ā ch ē @stop-彼岸刹车
+b ǐ àn k uài t íng @stop-彼岸快停
+b ǐ àn b ú y ào d òng @stop-彼岸不要动
+b ǐ àn t íng zh ǐ y í d òng @stop-彼岸停止移动
+ā àn t íng @stop-阿岸停
+ā àn j í t íng @stop-阿岸急停
+ā àn t íng ch ē @stop-阿岸停车
+ā àn t íng x ià @stop-阿岸停下
+ā àn t íng zh ù @stop-阿岸停住
+ā àn t íng zh ǐ @stop-阿岸停止
+ā àn b ié d òng @stop-阿岸别动
+ā àn sh ā ch ē @stop-阿岸刹车
+ā àn k uài t íng @stop-阿岸快停
+ā àn b ú y ào d òng @stop-阿岸不要动
+ā àn t íng zh ǐ y í d òng @stop-阿岸停止移动
+x iǎo b ǐ àn t íng @stop-小彼岸停
+x iǎo b ǐ àn j í t íng @stop-小彼岸急停
+x iǎo b ǐ àn t íng ch ē @stop-小彼岸停车
+x iǎo b ǐ àn t íng x ià @stop-小彼岸停下
+x iǎo b ǐ àn t íng zh ù @stop-小彼岸停住
+x iǎo b ǐ àn t íng zh ǐ @stop-小彼岸停止
+x iǎo b ǐ àn b ié d òng @stop-小彼岸别动
+x iǎo b ǐ àn sh ā ch ē @stop-小彼岸刹车
+x iǎo b ǐ àn k uài t íng @stop-小彼岸快停
+x iǎo b ǐ àn b ú y ào d òng @stop-小彼岸不要动
+x iǎo b ǐ àn t íng zh ǐ y í d òng @stop-小彼岸停止移动

@@ -69,8 +69,16 @@ def report(app, result):
             return f"检测到{name}正在运行。"
         return f"已请求打开{name}，还没确认是否启动。"
     return {
+        "unknown": "启动结果未确认，请在电脑核对，不会自动重试。",
         "app_not_found": f"在电脑的常用安装目录里没找到{name}。",
         "launch_failed": f"Windows 没能启动{name}。",
         "unknown_app": f"电脑中枢暂不支持打开{name}。",
         "unauthorized": "电脑中枢未通过身份验证。",
     }.get(result.get("error"), f"还没收到电脑打开{name}的确认。")
+
+
+def probe(app):
+    """Read-only reconciliation of an explicitly approved launch, including after restart."""
+    if app not in NAMES:
+        return False
+    return any(exe.is_file() and _running(exe) for exe in _installed(app))

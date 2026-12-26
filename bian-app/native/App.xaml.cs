@@ -16,8 +16,8 @@ public partial class App : Application
             _ = Bian.MainWindow.Verify(dir);
             return;
         }
-        instance = new Mutex(true, @"Local\BianNativeDesktopV4", out var first);
-        show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\BianNativeOpen");
+        instance = new Mutex(true, @"Local\BianNativeDesktopV5", out var first);
+        show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\BianNativeOpenV5");
         if (!first) { show.Set(); Shutdown(); return; }
         var window = new MainWindow();
         MainWindow = window;

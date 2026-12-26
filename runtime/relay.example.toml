@@ -1,0 +1,33 @@
+# Standalone, disposable software gateway. Disabled by default.
+# Replace every placeholder in a protected copy. No key values belong here.
+role = "gateway"
+software_only = true
+software_owner = true
+owner_origin = "https://companion.example.invalid"
+owner_database = "/protected/test/owners.sqlite"
+move = false
+share_context = false
+timeout = 25
+text_timeout = 25
+# With authorization, set the approved positive UTC daily request ceiling.
+cloud_calls_per_day = 0
+budget_database = "/protected/test/budget.sqlite"
+
+[llm]
+url = "http://127.0.0.1:8080/v1"
+model = "bian-local"
+display_name = "Qwen2.5 0.5B"
+stream = false
+# Copy the existing, separate local model key reference if required.
+# key_env = "BIAN_LOCAL_LLM_KEY"
+
+[ag]
+enabled = false
+cloud = true
+url = "https://relay.example.invalid/v1"
+model = "approved-gemini-model"
+credential = "BIAN_AG_KEY"
+max_tokens = 256
+stream = false
+task_mode = false
+local_on_limit = false

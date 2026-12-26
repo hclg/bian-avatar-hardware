@@ -12,6 +12,12 @@ Serves:
   - POST /api/chat                           : Natural-language Jarvis command & chat endpoint
 """
 
+if __name__ == "__main__":
+    import os
+    if os.environ.get("BIAN_LEGACY_OPT_IN") != "1":
+        raise SystemExit("Legacy entry disabled. Use server/bian_runtime.py and docs/OPERATIONS.md")
+
+
 import base64
 import ctypes
 import glob

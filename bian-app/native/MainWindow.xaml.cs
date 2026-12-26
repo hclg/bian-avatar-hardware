@@ -176,7 +176,7 @@ public partial class MainWindow : Window
         }
         Node("\uE7F4","我的电脑","Windows  ·  原生桌面",true);
         Node("\uE99A","彼岸 Rover",robot,rover!=null);
-        Connection.Text=hub?(LocalV4?"●   V4 已连接 · 对话可能使用在线模型":"●   本机中枢已连接"):"●   独立模式  ·  未连接中枢";
+        Connection.Text=hub?"●   本机中枢已连接":"●   独立模式  ·  未连接中枢";
         Jobs.Text=hub?"暂无构建记录":"中枢离线，任务同步暂停";
         if(state?["tasks"] is JsonArray jobs&&jobs.FirstOrDefault() is JsonNode j)Jobs.Text=JobText(j);
         Recent.Children.Clear();
@@ -196,14 +196,14 @@ public partial class MainWindow : Window
             try{state=await Get("state");hub=state?["local"]?.GetValue<bool>()==true;}catch{state=null;hub=false;}
             try{rover=await device;robot="v"+rover!["version"]+"  ·  "+rover["rssi"]+" dBm";}catch{rover=null;robot="未连接";}
             if(hub&&state!=null){
-                if(ScopedHub || LocalV4){
-                    alias=state["prefs"]?["alias"]?.ToString() is {Length:>0} name?name:(LocalV4?alias:"你");
+                if(ScopedHub){
+                    alias=state["prefs"]?["alias"]?.ToString() is {Length:>0} name?name:"你";
                     var epoch=state["epoch"]?.ToString();
                     if(lastEpoch!=null && epoch!=lastEpoch){
                         turns.Clear();historyId="";Silence();Question.Text="";Answer.Text="";
                     }
                     lastEpoch=epoch;
-                }
+                }else if(!old&&state["prefs"]?["alias"]?.ToString() is {Length:>0} saved)alias=saved;
                 mode=state["prefs"]?["mode"]?.ToString()??mode;
                 if(state["messages"] is JsonArray items && items.LastOrDefault() is JsonNode last && request==null){
                     var id=last["id"]!.ToString();
@@ -241,13 +241,13 @@ public partial class MainWindow : Window
     async void Submit(object sender,RoutedEventArgs e){
         var text=Input.Text.Trim();
         if(IsStop(text)){Input.Clear();Interrupt();Toast(await Brake());return;}
-        if(text=="关闭记忆对照" && hub && ScopedHub){
+        if(text=="关闭记忆对照" && hub){
             Input.Clear();
             try{Toast((await DesktopClient.CloseMirror())["reply"]!.ToString());}
             catch{Toast("未确认关闭，请在本机核对记忆对照结果。");}
             return;
         }
-        if(text=="取消任务" && hub && ScopedHub){
+        if(text=="取消任务" && hub){
             Input.Clear();
             try{Toast((await DesktopClient.CancelTask())["reply"]!.ToString());}
             catch{Toast("未确认取消，请在本机查看任务。");}
@@ -263,18 +263,12 @@ public partial class MainWindow : Window
         request=new CancellationTokenSource(TimeSpan.FromSeconds(40));ShowState();
         try{
             bool sensitive=false;
-            var local=Local(text);
-            if(local==null && LocalV4 && !hub && MessageBox.Show(
-                "中枢离线。使用原有独立对话服务？本句及最近六轮可能发送给已配置的在线模型。",
-                "彼岸",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes){
-                Answer.Text="未发送。";Input.Text=text;return;
-            }
-            var reply=local??await Chat(text,hub,alias,mode,turns.TakeLast(6).ToArray(),x=>{Answer.Text=x;AnswerScroll.ScrollToBottom();},request.Token,()=>sensitive=true,localOnly:true);
+            var reply=Local(text)??await Chat(text,hub,alias,mode,turns.TakeLast(6).ToArray(),x=>{Answer.Text=x;AnswerScroll.ScrollToBottom();},request.Token,()=>sensitive=true,localOnly:true);
             Answer.Text=reply;
             if(sensitive){ Question.Text="\u672c\u673a\u4efb\u52a1";return; }
             turns.Add(new(text,reply));if(turns.Count>24)turns.RemoveAt(0);RenderSide();Read(reply);
         }catch(OperationCanceledException){Answer.Text="已停止等待或超时。结果未知，请核对本机状态，未补发。";}
-        catch{Answer.Text="回复未确认，请核对本机中枢版本和配置。请勿重复提交操作。";if(Input.Text.Length==0)Input.Text=text;}
+        catch{Answer.Text="回复未确认，请核对本机中枢版本和配置。没有转交云端。";if(Input.Text.Length==0)Input.Text=text;}
         finally{request.Dispose();request=null;ShowState();Input.Focus();}
     }
     void Go(int n){
@@ -295,13 +289,12 @@ public partial class MainWindow : Window
             Go(0);Input.Text=text;Input.Focus();Input.CaretIndex=text.Length;
         }
         if(n==1){
-            Line(LocalV4?"本窗口保留最近 24 轮。V4 中枢使用原有对话服务，可能调用在线模型。":"本窗口保留最近 24 轮。本机输入只使用本机规则或本机主模型。");
+            Line("本窗口保留最近 24 轮。本机输入只使用本机规则或本机主模型。");
             Command("云端 · 另开输入选择快答与深思考",()=>Go(6));
             if(turns.Count==0)Heading("暂无对话记录");
             foreach(var t in turns.AsEnumerable().Reverse()){Heading(t.user);Line(t.reply,15);}
         }
         if(n==2){
-            if(!LocalV4){
             Heading("本机提醒与审批");
             Line(state?["agent_enabled"]?.GetValue<bool>()==true?
                 "点选后核对输入，再发送。待审操作需在本机查看任务，用本次六位码确认。":
@@ -311,7 +304,6 @@ public partial class MainWindow : Window
                 foreach(var sample in new[]{"开启本机提醒","5分钟后提醒我喝水","关闭本机提醒","开启构建提醒","关闭构建提醒",
                     "查看任务","确认任务","继续任务","取消任务","安排听歌并核对","规划如果未运行则打开QQ音乐"})
                     commands.Children.Add(Btn(sample,()=>Draft(sample),true));
-            }
             }
             Heading("构建跟踪");Line(Jobs.Text);Line("在项目根目录运行任务命令。只构建，不发布。");
             foreach(var type in new[]{"desktop","firmware"})Command("复制"+(type=="desktop"?"桌面":"固件")+"构建命令",()=>{Clipboard.SetText("python scripts/bian_build.py "+type);Toast("已复制");});
@@ -327,7 +319,7 @@ public partial class MainWindow : Window
                 panel.Children.Add(Btn(a,()=>{try{Toast(Local(a)!);}catch{Toast("Windows 未确认这项操作");}},true));
             Heading("主人服务");
             Command("云端连接、音量、电量、播报与制动",()=>Go(6));
-            Line("本机仅查询车辆状态或请求急停。云端连接需另行授权。");
+            Line("原车行驶、表情、休眠唤醒、OTA 和双云配置仍在原受信 /app/。现场核对版本与权限，禁动新板不能替代手控。");
             Line("电脑电源、锁屏、鼠标、滚轮、开关程序、命令与文件使用现场电脑或原受信工具，不通过主人服务转交。");
             Heading("彼岸 Rover");Line(robot);
             if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"报告运动中":"未确认静止"));
@@ -341,7 +333,7 @@ public partial class MainWindow : Window
                 foreach(var (title,action) in new[]{("前进","forward"),("后退","backward"),("左转","turn_left"),("右转","turn_right")})
                     controls.Children.Add(Btn(title,async()=>Toast(await DesktopClient.Manual(action)),true));
             }
-            Heading("跨端续聊");Line(LocalV4?"说「你好彼岸」唤醒。语音桥可在待机时断开，设备联网与语音连接分别显示。":"车端按键开启语音，半双工收音最长 30 秒。不能远程开麦。");
+            Heading("跨端续聊");Line("车端按键开启语音，半双工收音最长 30 秒。不能远程开麦。");
             Line(VoiceStatus());
             if(hub&&CanDiscover(state))Command("重新发现语音设备",async()=>{
                 try{
@@ -350,7 +342,7 @@ public partial class MainWindow : Window
                     Toast("请核实当前设备，再单独确认配对。");
                 }catch{Toast("未确认当前设备，请检查网关、设备连接和注册状态后刷新。");}
             });
-            var consent=LocalV4?"仅确认刚核实过的设备。配对会清空中枢历史，设备可共享最近六轮对话与称呼。确认配对？":"仅确认刚才已核实归属的在线设备。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，自动运动禁用。确认配对？";
+            const string consent="仅确认刚才已核实归属的在线设备。配对会清空中枢历史。若两端开启共享，最近两轮与称呼可传至网关。已授权的应用可被唤起，自动运动禁用。确认配对？";
             if(hub&&PairingOffer(state) is string offer)Command("确认配对当前语音设备",async()=>{
                 if(MessageBox.Show(consent,"彼岸",MessageBoxButton.YesNo)==MessageBoxResult.Yes)await Update("pair",offer);
             });
@@ -364,7 +356,6 @@ public partial class MainWindow : Window
                 await Update("alias",box.Text.Trim());
             });
             else Command("保存称呼",async()=>{alias=box.Text.Trim();if(alias=="")alias="玄冥";Save();await Update("alias",alias);Toast("已保存本机称呼");});
-            if(!LocalV4){
             Heading("本机私人记忆");
             Line("偏好支持饮品、颜色、称呼和音乐。核对后发送，写入需在任务中确认。记忆对照仅在已配置的本机服务上单独授权。");
             if(state?["agent_enabled"]?.GetValue<bool>()==true){
@@ -374,18 +365,12 @@ public partial class MainWindow : Window
                     commands.Children.Add(Btn(sample,()=>Draft(sample),true));
             }else Line("本机任务未开启或中枢未连接。");
             Heading("对话隐私");Line("独立模式的聊天历史仅保存在内存。清除不影响外部模型服务的记录。");
-            }else Line("V4 续聊保留最近六轮上下文，已配对的机器人可共享。");
             Command("清空近期对话",async()=>{if(MessageBox.Show("确认清空当前桌面和已连接中枢的会话？","彼岸",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;Interrupt();turns.Clear();Question.Text="";Answer.Text=alias+"，今天想聊点什么？";RenderSide();await Update("clear","");});
         }
         if(n==5){
-            Heading("Windows 原生桌面   ·   4.2");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
+            Heading("Windows 原生桌面   ·   5.0");Line("Ctrl + Alt + B   打开主窗     /     Ctrl + Alt + J   置顶小窗");Line("Ctrl + K   输入     /     Esc   中断回复或朗读");
             Command(reading?"关闭系统朗读":"打开系统朗读",()=>{ToggleAudio(this,new());Go(5);});
             Command("显示悬浮陪伴",ShowCompanion);
-            if(LocalV4){
-                Heading("对话服务 · V4");Line(Connection.Text);
-                Line("沿用本机中枢的对话服务，可能调用在线模型。云端面板需手动连接，使用独立会话。");
-                Command("退出桌面程序",Quit);return;
-            }
             Heading("本机对话模型");
             Line(!hub?"请用个人启动入口运行本机中枢。":state?["local_model"]?.GetValue<bool>()==true?
                 "已配置本机模型。请另外启动模型服务，能否回答以实际应答为准。":

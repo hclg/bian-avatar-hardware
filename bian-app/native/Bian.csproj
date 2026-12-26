@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AssemblyName>Bian_Desktop_V4</AssemblyName>
-    <Version>4.2.0</Version>
+    <Version>5.0.0</Version>
     <AssemblyTitle>彼岸桌面</AssemblyTitle>
     <RootNamespace>Bian</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -14,13 +14,10 @@
     <PublishSingleFile>true</PublishSingleFile>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <DebugType>none</DebugType>
-    <!-- Explicitly support this repository's local V4 Hub. Scoped deployments never fall back. -->
-    <DefineConstants>$(DefineConstants);BIAN_V4_BRIDGE</DefineConstants>
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
-    <EmbeddedResource Include="companion.py" LogicalName="Bian.companion" />
-    <Resource Include="Art/star.png" />
-    <Resource Include="Art/pair.png" />
+    <Resource Include="../../runtime/companion/star.png" Link="Art/star.png" />
+    <Resource Include="../../runtime/companion/pair.png" Link="Art/pair.png" />
   </ItemGroup>
 </Project>

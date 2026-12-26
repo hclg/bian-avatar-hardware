@@ -1,0 +1,27 @@
+{"native": ["3296", "3296"], "expected": "3296"}
+PASS PC alone, real C# client, private approval/readback and reminder cancellation
+{"name": "desktop", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n我的卡片编号是「2102」。", "expected": "2102"}
+{"name": "mobile", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n您的卡片编号是「5316」。", "expected": "5316"}
+{"name": "desktop", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n2102", "expected": "2102"}
+{"name": "mobile", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n5316", "expected": "5316"}
+PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub
+{"sample": 1639, "requests": 1, "raw_model": "16391639", "delivered": "16391639"}
+{"pc_answer": "1+1=2"}
+{"gateway_answer": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate
+{"native_auto": ["卡片的编号是「7842」。", "7842"], "expected": "7842", "requests": 2}
+{"viewport": "desktop", "step": "preferred", "reply": "电脑 · 模型回答，非操作回执\n2298", "expected": "2298", "requests": 1}
+{"viewport": "mobile", "step": "preferred", "reply": "电脑 · 模型回答，非操作回执\n我的卡片编号是「6078」。", "expected": "6078", "requests": 1}
+{"viewport": "desktop", "step": "continuation", "reply": "云端 · 模型回答，非操作回执\n2298", "expected": "2298", "requests": 1}
+{"viewport": "mobile", "step": "continuation", "reply": "云端 · 模型回答，非操作回执\n6078", "expected": "6078", "requests": 1}
+{"viewport": "desktop", "step": "return", "reply": "电脑 · 模型回答，非操作回执\n2298", "expected": "2298", "requests": 1}
+{"viewport": "mobile", "step": "return", "reply": "电脑 · 模型回答，非操作回执\n6078", "expected": "6078", "requests": 1}
+PASS auto opt-in, isolated two-turn context, stopped Hub, fresh proof, same computer, pause
+PASS local encrypted notes, tamper denied, untimed tasks, overdue on restore, completion and erase
+{"registered": true, "device": false, "hardware_reply": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+{"viewport": "desktop", "step": "registered", "reply": "电脑 · 模型回答，非操作回执\n卡片的编号是「8538」。", "expected": "8538", "requests": 1}
+{"viewport": "desktop", "step": "registered-followup", "reply": "电脑 · 模型回答，非操作回执\n8538", "expected": "8538", "requests": 1}
+{"viewport": "mobile", "step": "registered", "reply": "电脑 · 模型回答，非操作回执\n您的卡片编号是「7408」。", "expected": "7408", "requests": 1}
+{"viewport": "mobile", "step": "registered-followup", "reply": "电脑 · 模型回答，非操作回执\n7408", "expected": "7408", "requests": 1}
+PASS separate registered hardware grant offline, same software login, isolated context and independent revoke
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate and revoke

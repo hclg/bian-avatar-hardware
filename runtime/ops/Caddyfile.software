@@ -1,0 +1,14 @@
+# Loopback acceptance only. The existing site and device paths remain untouched.
+{
+    admin off
+    auto_https off
+}
+https://{$BIAN_DOMAIN} {
+    bind 127.0.0.1
+    tls {$BIAN_CERT} {$BIAN_CERT_KEY}
+    @software path /companion/ /companion/app.js /companion/app.css /companion/star.png /companion/pair.png /companion/api /bian/hub
+    route {
+        reverse_proxy @software 127.0.0.1:{$BIAN_VOICE_PORT}
+        respond 404
+    }
+}

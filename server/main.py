@@ -4,6 +4,12 @@
 端到端延迟仅 ~1.5秒！0境外代理！全中文高速网络！
 """
 
+if __name__ == "__main__":
+    import os
+    if os.environ.get("BIAN_LEGACY_OPT_IN") != "1":
+        raise SystemExit("Legacy entry disabled. Use server/bian_runtime.py and docs/OPERATIONS.md")
+
+
 import os
 import io
 import time
@@ -125,7 +131,7 @@ def preprocess_audio_for_asr(pcm_bytes: bytes) -> bytes:
             cleaned = clean.astype(np.int16)
         return pcm_to_wav_bytes(cleaned.tobytes(), 16000)
     except Exception as e:
-        logger.error(f"声学前处理异常: {e}")
+        logger.error(f"声学前处理异常: {type(e).__name__}")
         return pcm_to_wav_bytes(pcm_bytes, 16000)
 
 async def transcribe_audio_sf(wav_bytes: bytes) -> str:
@@ -149,12 +155,12 @@ async def transcribe_audio_sf(wav_bytes: bytes) -> str:
                 for orig, target in HOMOPHONE_MAP:
                     cleaned = cleaned.replace(orig, target)
                 
-                logger.info(f"👂 [{model_name} 识别完成]: 原文='{raw_text}' -> 纠偏净化='{cleaned}' (耗时: {(time.time()-t0)*1000:.1f}ms)")
+                logger.info("识别完成")
                 return cleaned
             else:
                 logger.warning(f"{model_name} 响应状态码: {r.status_code}，尝试备用模型...")
         except Exception as e:
-            logger.warning(f"{model_name} 识别异常: {e}，尝试备用模型...")
+            logger.warning(f"{model_name} 识别异常: {type(e).__name__}，尝试备用模型...")
     return ""
 
 async def generate_reply_qwen(user_text: str) -> str:
@@ -177,12 +183,12 @@ async def generate_reply_qwen(user_text: str) -> str:
         r = http_session.post(SF_LLM_URL, headers=headers, json=payload, timeout=8)
         if r.status_code == 200:
             reply = r.json()["choices"][0]["message"]["content"].strip()
-            logger.info(f"✨ [Qwen2.5-7B 思考完成]: '{reply}' (耗时: {(time.time()-t0)*1000:.1f}ms)")
+            logger.info("生成完成")
             return reply
         else:
-            logger.warning(f"Qwen2.5 响应异常: {r.status_code} {r.text[:100]}")
+            logger.warning(f"Qwen2.5 响应异常: {r.status_code}")
     except Exception as e:
-        logger.error(f"Qwen2.5 请求失败: {e}")
+        logger.error(f"Qwen2.5 请求失败: {type(e).__name__}")
     return "玄冥，彼岸一直都在哦。"
 
 async def synthesize_voice_by_mode(text: str, voice_mode: str, volume_scale: float = 0.20) -> bytes:
@@ -219,7 +225,7 @@ async def synthesize_voice_by_mode(text: str, voice_mode: str, volume_scale: flo
                 logger.info(f"👑 [CosyVoice2:{voice_id}] 合成完成: {len(pcm_clean)} 字节 (耗时: {(time.time()-t0)*1000:.1f}ms, 音量: {volume_scale})")
                 return pcm_clean
         except Exception as e:
-            logger.error(f"CosyVoice2 合成异常: {e}")
+            logger.error(f"CosyVoice2 合成异常: {type(e).__name__}")
 
     return b""
 
@@ -342,8 +348,6 @@ async def chat(request: Request):
         pcm_raw = pcm_raw[:-1]
     wav_data = preprocess_audio_for_asr(pcm_raw)
 
-    with open("c:/Users/HCLG/Projects/bian-avatar-hardware/server/debug_mic.wav", "wb") as f:
-        f.write(wav_data)
 
     samples = np.frombuffer(pcm_raw, dtype=np.int16)
     if len(samples) > 0:
@@ -358,13 +362,13 @@ async def chat(request: Request):
     # 2. 智能有效人声过滤：过滤空识别或纯叹词
     cleaned_chars = [c for c in user_text if c not in "，。？！、,.?!~ \t\r\n"]
     if len(cleaned_chars) == 0 or (len(cleaned_chars) == 1 and cleaned_chars[0] in ['嗯', '哦', '呃', '啊']):
-        logger.info(f"💤 [静音过滤] 识别文本 '{user_text}' 为空或纯叹词，保持优雅待命。")
+        logger.info("语音过滤")
         return Response(content=b"", media_type="application/octet-stream", headers={"X-Ignored": "1"})
 
     # 任何有效人声说话，均视为造物主玄冥对彼岸的交流呼唤！
     is_device_awake = True
     last_interaction_time = now
-    logger.info(f"🎉 [自然交互] 玄冥对彼岸说: '{user_text}'！极速思考中...")
+    logger.info("已接受语音")
     user_prompt = f"玄冥对你说话：'{user_text}'。请以桌面微型伴侣实体【彼岸】的知性温柔口吻立即简明回答（严格限制在 15 字以内，口语亲切耐听）！"
 
     # 3. 通义千问 Qwen2.5-7B 极速思考

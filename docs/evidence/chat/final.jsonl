@@ -1,0 +1,91 @@
+{"pc": "local", "calls": [{"context": 2, "stream": false, "ms": 296, "completion_tokens": 9, "prompt_tokens": 43, "total_tokens": 52}], "ms": 11468, "answered": true}
+{"pc": "local_agent", "state": "cancelled", "model": 0}
+{"name": "desktop", "tag": "clock", "ms": 62, "api": [{"http": 200, "via": "gateway", "outcome": "replied"}], "calls": [], "notes": 0, "todos": 0}
+{"name": "desktop", "wait": 10.9, "disabled": true, "draft": true}
+{"name": "desktop", "tag": "slow", "ms": 11177, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 3163, "completion_tokens": 17, "prompt_tokens": 38, "total_tokens": 55}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "follow", "ms": 826, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 4, "stream": false, "ms": 282, "completion_tokens": 12, "prompt_tokens": 76, "total_tokens": 88}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "question", "ms": 802, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 419, "completion_tokens": 24, "prompt_tokens": 103, "total_tokens": 127}], "notes": 0, "todos": 0}
+{"knowledge": true}
+{"name": "desktop", "tag": "note", "ms": 36, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "edit", "ms": 29, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "query", "ms": 32, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "task", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "cancel", "ms": 30, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"book": [true, true, true, true, true]}
+{"name": "desktop", "tag": "denied", "ms": 27, "api": [{"http": 200, "via": "gateway", "outcome": "denied"}], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "offline", "ms": 27, "api": [{"http": 200, "via": "gateway", "outcome": "denied"}], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "fault", "ms": 35, "api": [{"http": 200, "via": "gateway_model", "outcome": "unknown"}], "calls": [{"context": 6, "stream": false}], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "retry", "ms": 810, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 347, "completion_tokens": 13, "prompt_tokens": 106, "total_tokens": 119}], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "free1", "ms": 293, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 198, "completion_tokens": 4, "prompt_tokens": 42, "total_tokens": 46}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "free2", "ms": 289, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 4, "stream": false, "ms": 227, "completion_tokens": 4, "prompt_tokens": 72, "total_tokens": 76}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "free3", "ms": 287, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 209, "completion_tokens": 4, "prompt_tokens": 102, "total_tokens": 106}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "free4", "ms": 286, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 202, "completion_tokens": 3, "prompt_tokens": 101, "total_tokens": 104}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "free5", "ms": 285, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 201, "completion_tokens": 6, "prompt_tokens": 93, "total_tokens": 99}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "free6", "ms": 799, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 495, "completion_tokens": 17, "prompt_tokens": 97, "total_tokens": 114}], "notes": 0, "todos": 0}
+{"free": [true, true, true, true, true, true]}
+{"name": "desktop", "wait": 20, "disabled": true, "draft": true}
+{"name": "desktop", "tag": "delay", "ms": 20101, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 929, "completion_tokens": 55, "prompt_tokens": 37, "total_tokens": 92}], "notes": 0, "todos": 0}
+{"name": "desktop", "tag": "create", "ms": 32, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "clean-create", "ms": 286, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 219, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "correct", "ms": 27, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "follow-note", "ms": 29, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "clean-correct", "ms": 283, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 4, "stream": false, "ms": 195, "completion_tokens": 9, "prompt_tokens": 61, "total_tokens": 70}], "notes": 1, "todos": 0}
+{"name": "desktop", "tag": "first", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "repeat", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "second", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "ambiguous", "ms": 26, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "abort", "ms": 27, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "clean-abort", "ms": 283, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 206, "completion_tokens": 9, "prompt_tokens": 86, "total_tokens": 95}], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "ambiguous-edit", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "select", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "list", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "explicit-cancel", "ms": 27, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "clean-cancel", "ms": 181, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 98, "completion_tokens": 9, "prompt_tokens": 86, "total_tokens": 95}], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "timer", "ms": 42, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "reschedule", "ms": 27, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "desktop", "tag": "cancel-timer", "ms": 28, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "negative", "ms": 37, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "desktop", "tag": "durable", "ms": 26, "api": [], "calls": [], "notes": 2, "todos": 1}
+{"name": "desktop", "tag": "storage-failure", "ms": 28, "api": [], "calls": [], "notes": 2, "todos": 2}
+{"name": "desktop", "tag": "clean-failed-save", "ms": 181, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 101, "completion_tokens": 9, "prompt_tokens": 86, "total_tokens": 95}], "notes": 2, "todos": 2}
+{"name": "desktop", "tag": "clean-restore", "ms": 181, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 132, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 2, "todos": 2}
+{"name": "desktop", "tag": "clean-cancel-wait", "ms": 284, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 115, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 2, "todos": 2}
+{"name": "desktop", "tag": "disconnect", "ms": 53, "api": [], "calls": [], "notes": 2, "todos": 2}
+{"name": "desktop", "tag": "clean-reconnect", "ms": 182, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 101, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 2, "todos": 2}
+{"name": "desktop", "tag": "clean-replacement", "ms": 194, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 109, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 0, "todos": 0}
+{"view": "desktop", "privacy": "pass", "leaks": 0, "storage": "recovered", "late": "isolated"}
+{"name": "mobile", "tag": "clock", "ms": 81, "api": [{"http": 200, "via": "gateway", "outcome": "replied"}], "calls": [], "notes": 0, "todos": 0}
+{"name": "mobile", "wait": 13.3, "disabled": true, "draft": true}
+{"name": "mobile", "tag": "slow", "ms": 13550, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 806, "completion_tokens": 17, "prompt_tokens": 38, "total_tokens": 55}], "notes": 0, "todos": 0}
+{"name": "mobile", "wait": 29, "disabled": true, "draft": true}
+{"name": "mobile", "tag": "delay", "ms": 25365, "api": [{"http": 200, "via": "gateway_model", "outcome": "unknown"}], "calls": [{"context": 2, "stream": false, "ms": 2373, "completion_tokens": 55, "prompt_tokens": 37, "total_tokens": 92}], "notes": 0, "todos": 0}
+{"name": "mobile", "tag": "create", "ms": 34, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "mobile", "tag": "clean-create", "ms": 282, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 185, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 1, "todos": 0}
+{"name": "mobile", "tag": "correct", "ms": 30, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "mobile", "tag": "follow-note", "ms": 31, "api": [], "calls": [], "notes": 1, "todos": 0}
+{"name": "mobile", "tag": "clean-correct", "ms": 792, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 4, "stream": false, "ms": 282, "completion_tokens": 9, "prompt_tokens": 61, "total_tokens": 70}], "notes": 1, "todos": 0}
+{"name": "mobile", "tag": "first", "ms": 31, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "mobile", "tag": "repeat", "ms": 30, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "mobile", "tag": "second", "ms": 29, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "ambiguous", "ms": 29, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "abort", "ms": 29, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "clean-abort", "ms": 805, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 453, "completion_tokens": 9, "prompt_tokens": 86, "total_tokens": 95}], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "ambiguous-edit", "ms": 181, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "select", "ms": 48, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "list", "ms": 79, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "explicit-cancel", "ms": 57, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "mobile", "tag": "clean-cancel", "ms": 895, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 285, "completion_tokens": 9, "prompt_tokens": 86, "total_tokens": 95}], "notes": 1, "todos": 1}
+{"name": "mobile", "tag": "timer", "ms": 34, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "reschedule", "ms": 30, "api": [], "calls": [], "notes": 1, "todos": 2}
+{"name": "mobile", "tag": "cancel-timer", "ms": 35, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "mobile", "tag": "negative", "ms": 48, "api": [], "calls": [], "notes": 1, "todos": 1}
+{"name": "mobile", "tag": "durable", "ms": 60, "api": [], "calls": [], "notes": 2, "todos": 1}
+{"name": "mobile", "tag": "storage-failure", "ms": 41, "api": [], "calls": [], "notes": 2, "todos": 2}
+{"name": "mobile", "tag": "clean-failed-save", "ms": 291, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 6, "stream": false, "ms": 177, "completion_tokens": 9, "prompt_tokens": 86, "total_tokens": 95}], "notes": 2, "todos": 2}
+{"name": "mobile", "tag": "clean-restore", "ms": 183, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 111, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 2, "todos": 2}
+{"name": "mobile", "tag": "clean-cancel-wait", "ms": 291, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 180, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 2, "todos": 2}
+{"name": "mobile", "tag": "disconnect", "ms": 30, "api": [], "calls": [], "notes": 2, "todos": 2}
+{"name": "mobile", "tag": "clean-reconnect", "ms": 183, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 128, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 2, "todos": 2}
+{"name": "mobile", "tag": "clean-replacement", "ms": 179, "api": [{"http": 200, "via": "gateway_model", "outcome": "replied"}], "calls": [{"context": 2, "stream": false, "ms": 110, "completion_tokens": 9, "prompt_tokens": 36, "total_tokens": 45}], "notes": 0, "todos": 0}
+{"view": "mobile", "privacy": "pass", "leaks": 0, "storage": "recovered", "late": "isolated"}
+{"errors": []}

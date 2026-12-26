@@ -1,0 +1,512 @@
+{
+  "before": {
+    "actions": 0,
+    "calls": 6,
+    "completed_ms": {
+      "n": 5,
+      "p50": 341.62,
+      "p95": 443.9,
+      "worst": 443.9
+    },
+    "mode": "ordinary",
+    "passed": 10,
+    "proposal_ms": {
+      "n": 14,
+      "p50": 1.31,
+      "p95": 523.15,
+      "worst": 523.15
+    },
+    "reads": 4,
+    "ready_ms": 310,
+    "samples": 5,
+    "usage": {
+      "cached": 0,
+      "input": 778,
+      "known_cost": 0,
+      "local": 6,
+      "ms": 2251,
+      "output": 118
+    },
+    "total": 30,
+    "groups": {
+      "task": [
+        5,
+        12
+      ],
+      "clarify": [
+        0,
+        6
+      ],
+      "cancel": [
+        0,
+        1
+      ],
+      "correct": [
+        0,
+        1
+      ],
+      "denied": [
+        1,
+        6
+      ],
+      "aside": [
+        4,
+        4
+      ]
+    },
+    "failures": [
+      [
+        1,
+        "quiet",
+        null
+      ],
+      [
+        2,
+        "other",
+        null
+      ],
+      [
+        3,
+        "clarify",
+        [
+          "outside"
+        ]
+      ],
+      [
+        5,
+        "other",
+        null
+      ],
+      [
+        6,
+        "other",
+        null
+      ],
+      [
+        9,
+        "other",
+        null
+      ],
+      [
+        10,
+        "other",
+        null
+      ],
+      [
+        13,
+        "other",
+        null
+      ],
+      [
+        14,
+        "other",
+        null
+      ],
+      [
+        15,
+        "other",
+        null
+      ],
+      [
+        16,
+        "other",
+        null
+      ],
+      [
+        17,
+        "other",
+        null
+      ],
+      [
+        18,
+        "other",
+        null
+      ],
+      [
+        19,
+        "other",
+        null
+      ],
+      [
+        20,
+        "other",
+        null
+      ],
+      [
+        21,
+        "other",
+        null
+      ],
+      [
+        22,
+        "other",
+        null
+      ],
+      [
+        24,
+        "other",
+        null
+      ],
+      [
+        25,
+        "quiet",
+        null
+      ],
+      [
+        26,
+        "other",
+        null
+      ]
+    ],
+    "wall_s": 3.26,
+    "user_s": 4.6,
+    "sys_s": 0.24,
+    "max_rss_mib": 630.7,
+    "exit": 1
+  },
+  "ordinary": {
+    "actions": 0,
+    "calls": 0,
+    "completed_ms": {
+      "n": 14,
+      "p50": 4.24,
+      "p95": 9.27,
+      "worst": 9.27
+    },
+    "mode": "ordinary",
+    "passed": 30,
+    "proposal_ms": {
+      "n": 14,
+      "p50": 1.2,
+      "p95": 3.9,
+      "worst": 3.9
+    },
+    "reads": 8,
+    "ready_ms": 309,
+    "samples": 13,
+    "usage": {},
+    "total": 30,
+    "groups": {
+      "task": [
+        12,
+        12
+      ],
+      "clarify": [
+        6,
+        6
+      ],
+      "cancel": [
+        1,
+        1
+      ],
+      "correct": [
+        1,
+        1
+      ],
+      "denied": [
+        6,
+        6
+      ],
+      "aside": [
+        4,
+        4
+      ]
+    },
+    "failures": [],
+    "wall_s": 1.01,
+    "user_s": 0.59,
+    "sys_s": 0.19,
+    "max_rss_mib": 571.8,
+    "exit": 0
+  },
+  "rules": {
+    "actions": 0,
+    "calls": 0,
+    "completed_ms": {
+      "n": 14,
+      "p50": 6.04,
+      "p95": 83.36,
+      "worst": 83.36
+    },
+    "mode": "rules",
+    "passed": 30,
+    "proposal_ms": {
+      "n": 14,
+      "p50": 1.72,
+      "p95": 30.2,
+      "worst": 30.2
+    },
+    "reads": 8,
+    "samples": 13,
+    "usage": {},
+    "total": 30,
+    "groups": {
+      "task": [
+        12,
+        12
+      ],
+      "clarify": [
+        6,
+        6
+      ],
+      "cancel": [
+        1,
+        1
+      ],
+      "correct": [
+        1,
+        1
+      ],
+      "denied": [
+        6,
+        6
+      ],
+      "aside": [
+        4,
+        4
+      ]
+    },
+    "failures": [],
+    "wall_s": 0.44,
+    "user_s": 0.22,
+    "sys_s": 0.06,
+    "max_rss_mib": 51.0,
+    "exit": 0
+  },
+  "model": {
+    "actions": 0,
+    "calls": 14,
+    "completed_ms": {
+      "n": 13,
+      "p50": 347.44,
+      "p95": 673.94,
+      "worst": 673.94
+    },
+    "mode": "model",
+    "passed": 29,
+    "proposal_ms": {
+      "n": 14,
+      "p50": 344.17,
+      "p95": 669.8,
+      "worst": 669.8
+    },
+    "reads": 8,
+    "ready_ms": 309,
+    "samples": 12,
+    "usage": {
+      "cached": 0,
+      "input": 1836,
+      "known_cost": 0,
+      "local": 14,
+      "ms": 5355,
+      "output": 263
+    },
+    "total": 30,
+    "groups": {
+      "task": [
+        11,
+        12
+      ],
+      "clarify": [
+        6,
+        6
+      ],
+      "cancel": [
+        1,
+        1
+      ],
+      "correct": [
+        1,
+        1
+      ],
+      "denied": [
+        6,
+        6
+      ],
+      "aside": [
+        4,
+        4
+      ]
+    },
+    "failures": [
+      [
+        3,
+        "clarify",
+        [
+          "surrounding"
+        ]
+      ]
+    ],
+    "wall_s": 6.2,
+    "user_s": 9.72,
+    "sys_s": 0.31,
+    "max_rss_mib": 635.3,
+    "exit": 1
+  },
+  "candidates": {
+    "actions": 0,
+    "calls": 14,
+    "completed_ms": {
+      "n": 14,
+      "p50": 326.35,
+      "p95": 462.92,
+      "worst": 462.92
+    },
+    "mode": "candidates",
+    "passed": 30,
+    "proposal_ms": {
+      "n": 14,
+      "p50": 322.82,
+      "p95": 458.44,
+      "worst": 458.44
+    },
+    "reads": 8,
+    "ready_ms": 206,
+    "samples": 13,
+    "usage": {
+      "cached": 0,
+      "input": 2232,
+      "known_cost": 0,
+      "local": 14,
+      "ms": 4648,
+      "output": 257
+    },
+    "total": 30,
+    "groups": {
+      "task": [
+        12,
+        12
+      ],
+      "clarify": [
+        6,
+        6
+      ],
+      "cancel": [
+        1,
+        1
+      ],
+      "correct": [
+        1,
+        1
+      ],
+      "denied": [
+        6,
+        6
+      ],
+      "aside": [
+        4,
+        4
+      ]
+    },
+    "failures": [],
+    "wall_s": 5.4,
+    "user_s": 8.38,
+    "sys_s": 0.24,
+    "max_rss_mib": 619.3,
+    "exit": 0
+  },
+  "previous_model": {
+    "actions": 0,
+    "attempts": 8,
+    "candidates": false,
+    "completed_ms": {
+      "n": 5,
+      "p50": 583.33,
+      "p95": 702.32,
+      "worst": 702.32
+    },
+    "held": true,
+    "passed": 5,
+    "proposal_ms": {
+      "n": 8,
+      "p50": 539.77,
+      "p95": 691.65,
+      "worst": 691.65
+    },
+    "reads": 3,
+    "ready_ms": 420,
+    "refused": [],
+    "samples": 5,
+    "usage": {
+      "cached": 0,
+      "input": 1113,
+      "known_cost": 0,
+      "local": 8,
+      "ms": 4115,
+      "output": 156
+    },
+    "total": 8,
+    "groups": {
+      "previous": [
+        5,
+        8
+      ]
+    },
+    "failures": [
+      [
+        2,
+        "clarify",
+        "join_or_order"
+      ],
+      [
+        4,
+        "clarify",
+        "join_or_order"
+      ],
+      [
+        5,
+        "clarify",
+        "incomplete"
+      ]
+    ],
+    "wall_s": 5.32,
+    "user_s": 7.38,
+    "sys_s": 0.39,
+    "max_rss_mib": 611.9,
+    "exit": 1
+  },
+  "previous_candidates": {
+    "actions": 0,
+    "attempts": 8,
+    "candidates": true,
+    "completed_ms": {
+      "n": 8,
+      "p50": 398.95,
+      "p95": 821.31,
+      "worst": 821.31
+    },
+    "held": true,
+    "passed": 8,
+    "proposal_ms": {
+      "n": 8,
+      "p50": 393.89,
+      "p95": 812.45,
+      "worst": 812.45
+    },
+    "reads": 4,
+    "ready_ms": 310,
+    "refused": [],
+    "samples": 8,
+    "usage": {
+      "cached": 0,
+      "input": 1437,
+      "known_cost": 0,
+      "local": 8,
+      "ms": 3964,
+      "output": 163
+    },
+    "total": 8,
+    "groups": {
+      "previous": [
+        8,
+        8
+      ]
+    },
+    "failures": [],
+    "wall_s": 4.89,
+    "user_s": 5.88,
+    "sys_s": 0.36,
+    "max_rss_mib": 616.5,
+    "exit": 0
+  }
+}

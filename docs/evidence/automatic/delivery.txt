@@ -1,0 +1,31 @@
+Checked standalone runtime source closure: 27 local modules
+Ran 433 tests in 55.527s
+OK
+Checked standalone runtime source closure: 27 local modules
+Ran 3 tests in 0.005s
+OK
+Ran 5 tests in 9.572s
+OK
+Ran 1 test in 2.243s
+OK
+Ran 1 test in 0.284s
+OK
+PASS: no-Hub, installed PC, two reconnects, stale receipts, duplicates and revocation
+Ran 4 tests in 1.923s
+OK
+PASS: offline CPython 3.12 dependency resolution and package integrity linux gateway
+PASS: offline CPython 3.12 dependency resolution and package integrity windows hub
+PASS: offline private backend preview host 139b832ed634468adb74df39578a18fddf1c380d781b5feb6e4864323208c988
+PASS: offline private backend preview linux ccb6407ce3c0a730312ecfc53a96a83727be56490d35c6ac9fb4f9c9ac629a06
+PASS: offline stock configuration gateway
+PASS: packaged Caddy HTTPS discovery, WSS, credentials and private paths
+PENDING: human voice evaluation not run (no materials)
+PASS: text-only paired dialogue controls and repeated delivery
+PASS: two-role credit and request reconciliation under replay
+PASS: offline paired AND/OR, cancellations and ambiguous inputs
+PASS: ordinary paired checks over gateway and Windows stream without inference
+PASS: SQLite profiles and 11 optional mirror controls without SDK or external endpoints
+PASS: isolated gateway process failure checks and 77 multi-decoder scenarios
+PASS: offline stock configuration hub
+PASS: each host kit exports its own counters and reconciles both roles
+PASS: isolated host kits, missing-module recovery, Windows cross-publish, desktop and WS simulations

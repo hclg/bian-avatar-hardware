@@ -1,0 +1,36 @@
+{"native": ["花园的名字是「1351」。", "花园的名字是「1351」。"], "expected": "1351"}
+PASS native local exact 001001 + recall, zero model calls
+PASS PC alone, real C# client, private approval/readback and reminder cancellation
+{"name": "desktop", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n花园的名字是「3939」。", "expected": "3939"}
+{"name": "mobile", "turn": 0, "answer": "云端 · 模型回答，非操作回执\n花园的名字是「6658」。", "expected": "6658"}
+{"name": "desktop", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n花园叫「3939」。", "expected": "3939"}
+{"name": "mobile", "turn": 1, "answer": "云端 · 模型回答，非操作回执\n6658", "expected": "6658"}
+PASS empty-install gateway, two isolated multi-turn browser sessions, no device or Hub
+PASS original question and exact follow-up in both viewports, no inference
+{"sample": 1639, "requests": 0, "raw_model": null, "delivered": "1639"}
+{"pc_answer": "1+1=2"}
+{"gateway_answer": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate
+{"native_auto": ["花园的名字是「2618」。", "2618"], "expected": "2618", "requests": 2}
+{"viewport": "desktop", "step": "preferred", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「3208」。", "expected": "3208", "requests": 1}
+{"viewport": "mobile", "step": "preferred", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「6053」。", "expected": "6053", "requests": 1}
+{"viewport": "desktop", "step": "continuation", "reply": "云端 · 模型回答，非操作回执\n花园叫「3208」。", "expected": "3208", "requests": 1}
+{"viewport": "mobile", "step": "continuation", "reply": "云端 · 模型回答，非操作回执\n6053", "expected": "6053", "requests": 1}
+{"viewport": "desktop", "step": "return", "reply": "电脑 · 模型回答，非操作回执\n花园叫「3208」。", "expected": "3208", "requests": 1}
+{"viewport": "mobile", "step": "return", "reply": "电脑 · 模型回答，非操作回执\n6053", "expected": "6053", "requests": 1}
+PASS auto opt-in, isolated two-turn context, stopped Hub, fresh proof, same computer, pause
+PASS local encrypted notes, tamper denied, untimed tasks, overdue on restore, completion and erase
+{"context": ["庭院里有一棵桃树。请只说树名。", "桃树", "刚才庭院里有什么树？请只说树名。"], "first": "桃树", "continued": "桃树", "via": "gateway"}
+PASS native owner to mobile, explicit preview, new thread, no inference on transfer
+{"context": ["池塘里开着荷花。请只说花名。", "荷花", "刚才池塘里开什么花？请只说花名。"], "first": "荷花", "continued": "荷花", "via": "gateway"}
+PASS desktop browser selected 1 of 2 to native owner, no inferred sharing, exactly one follow-up
+PASS mobile withdrew after desktop preview, no import or model request
+{"context": ["刚才庭院里有什么树？请只说树名。", "桃树", "再说一遍刚才的树名。"], "first": "桃树", "continued": "桃树", "via": "gateway"}
+PASS mobile to native owner, only the new selected pair, one inference
+{"registered": true, "device": false, "hardware_reply": "春天有桃花、杏花、樱花、梨花、海棠花等。"}
+{"viewport": "desktop", "step": "registered", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「9589」。", "expected": "9589", "requests": 1}
+{"viewport": "desktop", "step": "registered-followup", "reply": "电脑 · 模型回答，非操作回执\n9589", "expected": "9589", "requests": 1}
+{"viewport": "mobile", "step": "registered", "reply": "电脑 · 模型回答，非操作回执\n花园的名字是「7550」。", "expected": "7550", "requests": 1}
+{"viewport": "mobile", "step": "registered-followup", "reply": "电脑 · 模型回答，非操作回执\n7550", "expected": "7550", "requests": 1}
+PASS separate registered hardware grant offline, same software login, isolated context and independent revoke
+PASS explicit PC model, loss, new gateway question, reconnect, stale ticket, duplicate and revoke
