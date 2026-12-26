@@ -62,15 +62,18 @@ static bool provision(enrollment_t *e) {
     }
     const esp_partition_t *old = esp_ota_get_boot_partition();
     const esp_partition_t *next = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
-            ESP_PARTITION_SUBTYPE_APP_OTA_0, "ota_0");
+            ESP_PARTITION_SUBTYPE_APP_OTA_1, "ota_1");
     esp_app_desc_t app;
     esp_ota_img_states_t state;
-    if (!old || old->address != 0x410000 || old->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_1 ||
+    if (!old || old->address != 0x20000 || old->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0 ||
         esp_ota_get_state_partition(old, &state) != ESP_OK || state != ESP_OTA_IMG_VALID ||
-        !next || next->address != 0x20000 || next->size != 0x3f0000 ||
+        esp_ota_get_partition_description(old, &app) != ESP_OK ||
+        strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
+        strncmp(app.version, "5.0.0", sizeof(app.version)) ||
+        !next || next->address != 0x410000 || next->size != 0x3f0000 ||
         esp_ota_get_partition_description(next, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
-        strncmp(app.version, "5.0.0", sizeof(app.version))) return false;
+        strncmp(app.version, "5.0.1", sizeof(app.version))) return false;
     reply("STEP-3\n");
     if (nvs_flash_init() != ESP_OK) return false;
     reply("STEP-4\n");
@@ -106,5 +109,6 @@ void app_main(void) {
         && provision(&e);
     explicit_bzero(&e, sizeof(e));
     reply(ok ? "BIAN-FACTORY-NEW\n" : "BIAN-FACTORY-HOLD\n");
-    if (ok) esp_restart();
+    // The host issues exactly one hardware reset after NEW. A software reset
+    // can keep the ROM download strap latched after a RAM-only boot.
 }
