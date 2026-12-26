@@ -48,6 +48,27 @@ class Status(unittest.IsolatedAsyncioTestCase):
         if paired:
             await self.pair()
 
+    async def test_board_stats_numeric_only_and_last_disconnect(self):
+        import asyncio
+        await self.start()
+        fields = dict(detector=1, local_frames=30, wakes=1, starts=1, captured=10,
+                      read_failed=0, encoded=1, sent=1, dropped=0, reconnects=0)
+        await self.sock.send_json(dict(type="voice_stats", extra="ignored", **fields))
+        await self.sock.send_json(dict(type="voice_stats", **{**fields, "wakes": "bad"}))
+        await self.sock.close()
+        async with asyncio.timeout(2):
+            while self.g.active:
+                await asyncio.sleep(.01)
+        path = "/bian/uplink?last=1"
+        self.assertEqual((await self.server.get(path)).status, 401)
+        auth = {"Authorization": "Bearer " + rt.ENV["BIAN_LINK_TOKEN"]}
+        async with self.server.get(path, headers=auth) as response:
+            self.assertEqual(response.headers["Cache-Control"], "no-store")
+            board = (await response.json())["last_disconnect"]["board"]
+            self.assertGreater(board.pop("at"), 0)
+            self.assertEqual(board, fields)
+        self.assertEqual((await self.server.get("/bian/uplink", headers=auth)).status, 503)
+
     async def read(self, text="彼岸系统状态"):
         await self.text(self.sock, text)
         request = await self.sock.receive_json(timeout=2)

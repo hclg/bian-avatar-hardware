@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 00:10 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 00:12 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**00:12 开发**。固件 fe4c1ab 主机 voice_path 验证和 RAM 限槽构建通过，双构建中。网关 /bian/uplink?last=1 仅原受权桥可查最近一次断开时间、关闭码、数字统计，内存仅一条，重启清空。当前 /bian/uplink 仍在离线时 503，board 含 detector/local_frames/wakes/starts/captured/read_failed/encoded/sent/dropped/reconnects 和接收时间，replies 仅首个真实音频包发送后计数。test_bian_names.Status.test_board_stats_numeric_only_and_last_disconnect 通过。Windows 5.0.1 页面与侧栏用 V5 pairing 状态，移除旧 /app/ 提示和轮询，不改急停保护。未部署。
 
 **12月27日 00:10 开发中**。基于 2cff84a 建 codex/bian-v5-reconnect，5.0.3 现场未得到回复。23:58:07 到 23:58:45 网关 ws_auth、hello 从 2 增至 3，随后 device=false，失去会话计数，无法确认当时收音。5.0.4 增加待机自动重连、断网撤权、只报数字的麦克风/唤醒/收音/发送诊断，保留 30 秒授权及禁动。计划 ota_0 写 5.0.4 保留 ota_1 5.0.3。后续网关保留末次断开计数、Windows 改用 Hub 配对在线状态，删除旧直连显示。
 

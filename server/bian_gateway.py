@@ -216,6 +216,7 @@ class Gateway:
         self.meter = Meter(config.get("journal"), config.get("prices"), role="gateway")
         self.active = None
         # Per-process totals only. A rover can close its socket between utterances.
+        self.last_disconnect = None
         self.rover_events = dict(discovery_auth=0, ws_auth=0, hello=0)
         self.software = bian_owner.Console(self, software=True) if software else None
         self.console = (self.software if self.software_only else
@@ -402,6 +403,10 @@ class Gateway:
             detached = self.active is peer
             if detached:
                 self.active = self.link.control = None
+                # One volatile numeric snapshot. Never store media, text or identity.
+                self.last_disconnect = dict(at=int(time.time()), code=ws.close_code or 0,
+                    received=peer.rx_frames, decoded=peer.decoded_frames, segments=peer.segments,
+                    listens=peer.listens, replies=peer.replies, board=peer.board_stats)
             peer.control.invalidate()
             peer.cancel()
             if watcher:
@@ -454,6 +459,9 @@ class Gateway:
         async def uplink(request):
             if not self.link.token or not authenticated(request, self.link.token):
                 raise web.HTTPUnauthorized()
+            if request.query.get("last") == "1":
+                return web.json_response({"last_disconnect": self.last_disconnect},
+                                         headers={"Cache-Control": "no-store"})
             peer = self.active
             if not peer or peer.ws.closed or not peer.valid():
                 raise web.HTTPServiceUnavailable()
@@ -493,6 +501,8 @@ class Voice:
         self.session = uuid.uuid4().hex
         self.trace = Timeline() if gateway.cfg.get("voice_timing") is True else None
         self.uplink = "unknown"
+        self.board_stats = None
+        self.listens = self.replies = 0
         self.rx_frames = self.decoded_frames = self.playback_frames = 0
         self.segments = self.brake_requests = self.brake_acks = self.abort_revocations = 0
         self.control = BoardControl(self)
@@ -640,6 +650,8 @@ class Voice:
                     skipped=self.rx_frames-self.decoded_frames, segments=self.segments,
                     voice_brakes=self.brake_requests, board_acks=self.brake_acks,
                     abort_revocations=self.abort_revocations)
+        if self.board_stats is not None:
+            info.update(board=self.board_stats, listens=self.listens, replies=self.replies)
         if self.trace:
             info["timing"] = self.trace.report()
         return info
@@ -944,6 +956,13 @@ class Voice:
             kind = obj["type"]
             if obj.get("session_id", self.session) != self.session:
                 continue
+            if kind == "voice_stats":
+                fields = ("detector", "local_frames", "wakes", "starts", "captured",
+                          "read_failed", "encoded", "sent", "dropped", "reconnects")
+                if all(type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff for k in fields):
+                    self.board_stats = {k: obj[k] for k in fields}
+                    self.board_stats["at"] = int(time.time())
+                continue
             if kind == "manual_ack":
                 self.control.receive(obj)
             elif kind == "mcp":
@@ -985,6 +1004,7 @@ class Voice:
                     self.retire_keyword()
                     await self.interrupt(defer=True)
                     self.keyword_until = time.monotonic()+6
+                    self.listens += 1
                     self.listening = True
                     self.keyword_start = True
                     self.manual = state == "start" and obj.get("mode") == "manual"
@@ -1440,6 +1460,7 @@ class Voice:
             if self.reference:
                 self.reference.sent(packet)
             if turn.first_audio_ms is None:
+                self.replies += 1
                 turn.first_audio_ms = turn.elapsed()
             if paced:
                 deadline += period
