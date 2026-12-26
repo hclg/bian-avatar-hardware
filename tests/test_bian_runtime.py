@@ -44,6 +44,23 @@ HELLO = dict(
 )
 
 
+class RegistryStorage(unittest.TestCase):
+    def test_offline_registry_does_not_need_writable_parent(self):
+        import sqlite3
+        from bian_runtime import storage
+        with tempfile.TemporaryDirectory() as folder:
+            registry = Path(folder) / "registry.sqlite"
+            with self.assertRaises(ValueError):
+                storage({"registry": registry})
+            db = sqlite3.connect(registry)
+            db.execute("CREATE TABLE rover (id TEXT PRIMARY KEY, fingerprint TEXT)")
+            db.close()
+            with patch("bian_runtime.os.access", side_effect=lambda p, mode: mode == os.R_OK):
+                storage({"registry": registry})
+                with self.assertRaises(ValueError):
+                    storage({"database": registry})
+
+
 class Offline(unittest.IsolatedAsyncioTestCase):
     async def client(self, app):
         c = TestClient(TestServer(app, host="127.0.0.1"))
