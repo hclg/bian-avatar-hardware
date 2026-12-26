@@ -14,6 +14,8 @@ from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import status_peer
 import bian_assets
 import bian_gateway
 import bian_runtime
@@ -113,6 +115,7 @@ async def utterance(ws, gateway, device, text, mode, abort=False):
 
 
 async def exercise(cfg):
+    status_peer.enable(cfg)
     gateway = bian_gateway.Gateway(cfg)
     device = Codec(cfg["libopus"], 60, device=True)
     headers = {"Device-Id": gateway.device, "Client-Id": gateway.client,
@@ -131,16 +134,20 @@ async def exercise(cfg):
     ]
     rows = []
     try:
-        async with TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client:
+        async with (
+            TestClient(TestServer(gateway.application("voice"), host="127.0.0.1")) as client,
+            status_peer.paired(client, gateway),
+        ):
             for index, (text, mode, abort, goal) in enumerate(cases):
                 if index != 1:
                     if index:
                         await ws.close()
                     ws = await client.ws_connect("/xiaozhi/v1/", headers=headers)
-                    await ws.send_json(dict(type="hello", version=1, audio_params=dict(
+                    await ws.send_json(dict(type="hello", version=1, features=dict(mcp=True), audio_params=dict(
                         format="opus", sample_rate=16000, channels=1, frame_duration=60)))
                     if (await ws.receive_json())["audio_params"]["sample_rate"] != 24000:
                         raise RuntimeError("unexpected output rate")
+                    ws = status_peer.Endpoint(ws, index)
                 async with asyncio.timeout(25):
                     row = await utterance(ws, gateway, device, text, mode, abort)
                 heard = row["packets"] > 0
@@ -148,7 +155,8 @@ async def exercise(cfg):
                 row["ok"] = {
                     "interrupt": heard and row["status"] == "cancelled" and "abort_ms" in row,
                     "greeting": heard and row.get("reply") == "我在。" and row["status"] == "replied",
-                    "status": heard and row["status"] == "verified",
+                    "status": (heard and row["status"] == "verified" and ws.device.queries > 0
+                               and ws.device.correct(text, row.get("reply"))),
                     "ignore": not heard and row["status"] == "ignored",
                     "brake": row["intent"] == "brake" and row["status"] != "verified",
                 }[goal]

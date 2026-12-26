@@ -1,6 +1,6 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 17:19 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 17:54 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
@@ -8,21 +8,25 @@
 
 ## 最新进度与下一步（优先于旧快照）
 
+**交接仅维护本文件**，方案见 [V5 发行手册](docs/V5_RELEASE.md)。已核对并移除桌面的重复交接文档，保留 V5 启动快捷方式。分支 codex/bian-v5-voice-handoff 基于 238e33c。合并号以 git log --first-parent origin/main 为准。
+
 用户明确要求全新注册、不迁移旧设备凭据。codex/bian-v5-cloud-auth 从 17c38e8 开始，9b1e28b 收录生产站点四份授权源码和回归，18c5705 修复只读注册库检查，3c5888f 记录生产入口及切换状态。软件站点未换包，软件身份、网页资料、预算和授权库未修改。长期软件授权与设备身份严格隔离。
 
 - 2026-12-26 17:18 北京时间，已在 vultr-main 安装并启用 bian-device.service。代码 /opt/bian/releases/18c5705（9b1e28b 包加只读注册库修复），独立 Python 3.12 和 libopus，专用低权限用户 bian-device，配置和只读注册库在 /etc/bian-device，systemd 单元在 /etc/systemd/system/bian-device.service。配置父目录无需给服务写权限。9b1e28b 不能直接回退运行，它在只读父目录下启动失败。标准源码清单见 scripts/bian_kit.py，设备精简包不含软件 UI。
 - OpenResty 在 /opt/1panel/www/conf.d/bian.hclogo.cn.conf 的 HTTPS 块加入 runtime/ops/openresty-device.inc 中三条精确路径。旧 /app/、/xiaozhi/ 和聊天站点保持原样。受信发现 https://bian.hclogo.cn/bian/discovery/ 转到回环 18403；设备 wss://bian.hclogo.cn/bian/device/v1/ 和电脑 wss://bian.hclogo.cn/bian/hub 转到回环 18400。未开放内部诊断。改前配置在 /opt/bian-v5-stage-20261226/pre-v5-bian.conf，仅用于差异对照。回退只移除这次新增三块，先 docker exec OpenResty nginx -t 后再优雅 reload。不要覆盖他人后续配置。
 - 已用唯一匹配的板级硬件标识和全新 UUID、设备密钥、桥密钥创建独立注册。没有复用旧授权、没有把测试身份上线。vultr-main 的 /var/lib/bian-enrollment 为仅管理员可读的线下交付目录。仅由 OTA 负责人借受控渠道准备新板配置，不得打印、提交、重签、整块覆盖在用 NVS 或向聊天粘贴。设备密钥与桥密钥严禁混用。设备未写入、没有开 OTA 报价。**不要重复注册。**
-- Windows 的桌面「彼岸 V5」已启动 b41e2d0 正式构建。用户专属 DPAPI 保护电脑桥凭据，Start-BianV5.ps1 仅在 Hub 启动时注入，桌面不继承。18110 和云端 18400 两侧均观察到 ready=true、bridge=true、pairing_protocol=compatible。云端 device=false、voice_configured=false、motion=false。电脑桥已通，未配对真车。当前禁用共享、运动、应用外部调用和升级报价。云端软件伴侣仍独立，不共享设备桥。旧 4.2 和 WSL 仍为在役语音。回退本机时退出 V5 托盘，恢复 data/local-only.toml 到 data/hub.toml，再用 Start-BianV5-local.ps1。不要强杀同名旧程序。
+- Windows 的桌面「彼岸 V5」已启动 b41e2d0 正式构建。用户专属 DPAPI 保护电脑桥凭据，Start-BianV5.ps1 仅在 Hub 启动时注入，桌面不继承。18110 和云端 18400 两侧均观察到 ready=true、bridge=true、pairing_protocol=compatible。17:54 云端 device=false、voice_configured=true、motion=false。电脑桥已通，未配对真车。当前禁用共享、运动、应用外部调用和升级报价。云端软件伴侣仍独立，不共享设备桥。旧 4.2 和 WSL 仍为在役语音。回退本机时退出 V5 托盘，恢复 data/local-only.toml 到 data/hub.toml，再用 Start-BianV5-local.ps1。不要强杀同名旧程序。
 - 关键验证已完成。临时身份授权 16 项通过，包括重启、按提供方隔离、撤销、旧页面失效及换码。node --check、只读注册库单测通过。/opt/bian-v5-stage-20261226/auth-check 是隔离测试目录，临时 Caddy 在 tools/usr/bin/caddy。tests/proxy_offline.py 只对测试 localhost 使用回环解析器，保留 TLS 校验，发现、WSS hello、桥接和拒绝路径通过。生产公网匿名访问新路径依次为 403、401、401，旧页面和聊天页均 200。云主机本地通过实际 TLS 入口带新注册身份查询发现返回 200，地址一致且无固件报价。此检查没有用模拟端冒充已连接的实机。生产站点登录、真人模型、设备出声未验。
 - 核对状态可执行 ssh vultr-main 'systemctl is-active bian-device bian-web-e102106'。只读云端回环 http://127.0.0.1:18400/health，只查看 ready、bridge、pairing_protocol、device、voice_configured、motion。不要输出服务环境或私人数据。停用新设备入口时先确认安全停机和回退，按需 systemctl disable --now bian-device，不动软件服务。
-- **下一步** 先与 OTA 工作线协调安全写入新身份和恢复手段，同时按 docs/LOCAL_VOICE.md 和 docs/BIAN_RUNTIME.md 准备独立中文 ASR/TTS、授权模型及额度。当前设备包只含基础依赖。开启 require_voice 前完成离线合成和音频复验，核对成本边界。真车接通后本人重新确认 Windows 候选；实测断开电脑后的语音、打断和恢复，再整合陪伴、显示、独立手控与停机。不要为追求进度恢复旧凭据或降低 TLS 要求。
+- 17:54 在 vultr-main 的 /opt/bian/voice-20261226 安装 Vosk 0.3.45、vosk-model-small-cn-0.22 与源码编译的 eSpeak NG（4870adfa25b1a32b4361592f1be8a40337c58d6c，cmn）。按 docs/LOCAL_VOICE.md 校验，网关服务用户 --check 通过。/etc/bian-device/gateway.toml 已切换 voice-candidate.toml，require_voice=true，cloud_calls_per_day=0，无对话模型。只重启 bian-device，云端状态见上，Windows 18110/ready 再次确认桥已恢复，软件站点服务 active。若需回退，确认无设备、当前配置仍与候选一致后在 /etc/bian-device 内用 cp -p pre-voice-20261226.toml 到临时文件，原子替换 gateway.toml，systemctl restart bian-device，核实两端桥恢复及 voice_configured=false。
+- 隔离目录 auth-check 的 tests/voice_offline.py 原先没配对和只读工具，状态查询被正确拒绝。已接入 status_peer，验证真实回环配对、模拟工具调用和读数，未改生产权限或放松门槛。复验用服务账户、PrivateNetwork、独立库路径和合成 Opus。五项必测通过（中断、同连接问候恢复、状态、两项忽略），首包约 2.2 至 5.4 秒。十项中目标达成 5、准确转写 3，严格质量不合格。自动称呼漏听，急停听成几杯，前进误听仍忽略。不得依赖语音停车，保持禁动。结果仅限隔离环境，未证明生产语音往返或实机质量。
+- **下一步** 与 OTA 工作线核对新身份写入及可恢复方案，不重复发证。并行按 docs/LOCAL_VOICE.md、docs/ACOUSTIC.md 复核识别和时延，先解决称呼与漏停，独立验收硬件停机。对话模型另按 docs/BIAN_RUNTIME.md 核对资源、授权和预算。真车接通后本人重新确认 Windows 候选；实测断开电脑后的语音、打断和恢复，再整合陪伴、显示、独立手控与停机。不要为追求进度恢复旧凭据或降低 TLS 要求。
 
 ## 历史基线（12 月 26 日 17:05 前）
 
 - 主仓 https://github.com/hclg/bian-avatar-hardware 。2026-12-26 17:04 已核对远端 main 包含合并提交 39485996deeba1a0c361d04a278e07d7b3d0f223。集成分支 codex/bian-v5-integration 提交 b41e2d05be542df55768ca695238e446871a197f，父提交 3aeefede 和 2150fd37，含 codex/bian-chat-receipts 的 b1b71d25。后续文档分支 codex/bian-v5-handoff。实时主线用 git ls-remote 核实。
 - 此轮解决 9 处合并冲突。新版桌面 5.0.0，独立单实例标识，启动器校验本次 launch 与 runtime，保留新版认证和云端面板，快捷问候与北京时间逻辑进入独立模块。旧镜像不在独立发行清单。源码仍有历史兼容和未迁移功能。
-- 原工作区 C:\Users\HCLG\Projects\bian-avatar-hardware 的本地 main 停在 4a4e044。保留了 docs/CLOUD_SERVER_AND_OPENCLAW_ARCHITECTURE.md、docs/OPENCLAW_PROJECTS_README.md、docs/PROJECT_STATUS.md、models/v2/bian_rover_v1_exoskeleton.html 四处既有修改。远端也改了 PROJECT_STATUS.md，不要强制重置、清理、覆盖或在此直接 pull。可从 C:\Users\HCLG\Projects\bian-v5-integration 读取最新交接，开发另开 worktree。
+- 项目根目录 C:\Users\HCLG\Projects\bian-avatar-hardware 的 main 已从 4a4e044 快进到 238e33c。四处既有本地改动均保留。新开发先 git status 和 git fetch origin main，再另建 worktree。
 - 并行 OTA 与视频陪伴由其他会话推进。先核对它们交付的分支和提交，勿改其目录或服务。早期 codex/companion-flow 的 c373e39 只是隔离工作记录，不能当作已合入或已上线。
 - 旧固件历史仓 xiaozhi-esp32 的 main 为 912f021。12 月 26 日 16:01 本地发现日志上报 3.2.0，12:13 有真实配对语音会话，12:16 断开。未直接查询运行槽、编译标识、镜像摘要和资源版本。候选 rover/ 也可能标 3.2.0，默认禁动，不能据版本号认定相同或直接刷写。
 - 本次没有刷机、行驶、改现网授权、切机器人路由、停旧服务或清理旧依赖。旧版桌面 4.2、8010 Hub、8000/8003 转发和 WSL app.py 保留。上次核实旧云端两个小智入口均为 502，旧手控网页 200。旧 SSH 隧道持续重试。
