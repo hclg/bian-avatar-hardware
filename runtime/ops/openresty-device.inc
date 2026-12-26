@@ -33,4 +33,3 @@ location = /bian/hub {
     proxy_read_timeout 90s;
     proxy_pass http://127.0.0.1:18400/bian/hub;
 }
-

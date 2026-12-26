@@ -8,7 +8,7 @@
 
 ## 最新进度与下一步（优先于旧快照）
 
-用户明确要求全新注册、不迁移旧设备凭据。codex/bian-v5-cloud-auth 从 17c38e8 开始，9b1e28b 收录生产站点四份授权源码和回归，18c5705 修复只读注册库检查。软件站点未换包，软件身份、网页资料、预算和授权库未修改。长期软件授权与设备身份严格隔离。
+用户明确要求全新注册、不迁移旧设备凭据。codex/bian-v5-cloud-auth 从 17c38e8 开始，9b1e28b 收录生产站点四份授权源码和回归，18c5705 修复只读注册库检查，3c5888f 记录生产入口及切换状态。软件站点未换包，软件身份、网页资料、预算和授权库未修改。长期软件授权与设备身份严格隔离。
 
 - 2026-12-26 17:18 北京时间，已在 vultr-main 安装并启用 bian-device.service。代码 /opt/bian/releases/18c5705（9b1e28b 包加只读注册库修复），独立 Python 3.12 和 libopus，专用低权限用户 bian-device，配置和只读注册库在 /etc/bian-device，systemd 单元在 /etc/systemd/system/bian-device.service。配置父目录无需给服务写权限。9b1e28b 不能直接回退运行，它在只读父目录下启动失败。标准源码清单见 scripts/bian_kit.py，设备精简包不含软件 UI。
 - OpenResty 在 /opt/1panel/www/conf.d/bian.hclogo.cn.conf 的 HTTPS 块加入 runtime/ops/openresty-device.inc 中三条精确路径。旧 /app/、/xiaozhi/ 和聊天站点保持原样。受信发现 https://bian.hclogo.cn/bian/discovery/ 转到回环 18403；设备 wss://bian.hclogo.cn/bian/device/v1/ 和电脑 wss://bian.hclogo.cn/bian/hub 转到回环 18400。未开放内部诊断。改前配置在 /opt/bian-v5-stage-20261226/pre-v5-bian.conf，仅用于差异对照。回退只移除这次新增三块，先 docker exec OpenResty nginx -t 后再优雅 reload。不要覆盖他人后续配置。
