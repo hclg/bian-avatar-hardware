@@ -3,6 +3,9 @@
 #include <ctype.h>
 #include "driver/uart.h"
 #include "esp_mac.h"
+#include "esp_flash.h"
+#include "esp_flash_chips/esp_flash_types.h"
+#include "bootloader_flash_config.h"
 #include "esp_ota_ops.h"
 #include "esp_rom_crc.h"
 #include "nvs_flash.h"
@@ -31,6 +34,7 @@ static bool field(nvs_handle_t n, const char *key, const char *value) {
 }
 
 static bool provision(enrollment_t *e) {
+    reply("STEP-1\n");
     uint8_t mac[6];
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK || memcmp(mac, e->mac, 6) ||
         esp_rom_crc32_le(0, (uint8_t *)e, offsetof(enrollment_t, crc)) != e->crc ||
@@ -40,6 +44,21 @@ static bool provision(enrollment_t *e) {
     for (int i = 0; i < 43; ++i) {
         unsigned char c = e->token[i];
         if (!isalnum(c) && c != '_' && c != '-') return false;
+    }
+    reply("STEP-2\n");
+    uint32_t logical = 0, physical = 0;
+    if (esp_flash_get_physical_size(NULL, &physical) != ESP_OK || physical != 0x1000000 ||
+        esp_flash_get_size(NULL, &logical) != ESP_OK || !logical || logical > physical) {
+        reply("STEP-0\n");
+        return false;
+    }
+    // A RAM boot lacks the flash image header used to size the ROM and IDF
+    // descriptors. Use the detected size only on this verified 16 MiB target.
+    if (logical < physical) {
+        bootloader_flash_update_size(physical);
+        esp_flash_default_chip->size = physical;
+        if (esp_flash_get_size(NULL, &logical) != ESP_OK || logical != physical) return false;
+        reply("STEP-6\n");
     }
     const esp_partition_t *old = esp_ota_get_boot_partition();
     const esp_partition_t *next = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
@@ -52,7 +71,9 @@ static bool provision(enrollment_t *e) {
         esp_ota_get_partition_description(next, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
         strncmp(app.version, "5.0.0", sizeof(app.version))) return false;
+    reply("STEP-3\n");
     if (nvs_flash_init() != ESP_OK) return false;
+    reply("STEP-4\n");
     nvs_handle_t n;
     if (nvs_open("bian_board", NVS_READWRITE, &n) != ESP_OK || !field(n, "uuid", e->uuid)) return false;
     nvs_close(n);
@@ -68,6 +89,7 @@ static bool provision(enrollment_t *e) {
     nvs_close(n);
     if (nvs_open("bian", NVS_READWRITE, &n) != ESP_OK || !field(n, "ota_url", e->ota)) return false;
     nvs_close(n);
+    reply("STEP-5\n");
     return esp_ota_set_boot_partition(next) == ESP_OK;
 }
 
