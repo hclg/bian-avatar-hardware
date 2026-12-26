@@ -1,12 +1,51 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 23:49 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 00:29 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**00:29 当前有效状态**。硬复位后 00:28:57 网关 d5581c0 的 discovery_auth=3、ws_auth=2、hello=2、device/bridge=true，motion=false。5.0.5 detector=1、local_frames 增长，待机上行 0。截至此时没有 5.0.5 新的现场命中，未验真人对话。下一步只测一次“你好彼岸”停一秒说“你好”，检查 cues（本机 PCM 提交次数）、outputs（其它播放块）、stages 与断开快照，禁止把数字当真人听感。固件 a31c16e、网关 d5581c0、Windows 2f22a44 均在 codex/bian-v5-reconnect，合并核对 git fetch origin main 后 git merge-base --is-ancestor d5581c0 origin/main。第三方仍未开启。
+
+**00:28:40 双槽确认**。COM15 核实 bian 5.0.5 ota_1 序列 10 VALID，5.0.4 ota_0 序列 9 VALID，两签署镜像读回匹配；RTS 复位见正常 SPI 启动。若误唤醒或回归，核实动力隔离、身份与两签署镜像后反向限定 RAM 工具从 5.0.5 切回 5.0.4，禁止擦全片或直接修改 otadata。交接里 12月26日更早的试启动和候选状态已过时。
+
+**00:26:55 实机试启动**。00:25:15 收到工位 NEW 和 SPI 启动，00:25:45 已恢复握手及桥；00:26:11 Windows 已配对在线，设备页旧未连接项消失，保留急停。00:26:55 本地读取 8302 次，唤醒、播放和上行 0 次，尚未确认 5.0.5 听感。设备/Hub 匿名 401、发现403、旧 app 410、软件站点 200。00:28:16 以后待机再查双槽。
+
+**00:24:40 现场**。网关 d5581c0 两文件及旧版哈希核对、配置检查通过，旧连接释放后 00:24:25 上线，桥恢复，回退为 pre-d5581c0.service。5.0.5 两次构建一致，验签及载荷比对通过，ota_1 写入并读回一致，ota_0 5.0.4、引导记录 9/8 未变。
+
+**00:22 网关修复候选**。现场记录无法确认 1006 的具体原因。单独验证当前 Vosk 半双工无 guard 模式的单段 15 秒上限触发会导致连接退出。改为丢弃本次及余下输入直到新 listen，不执行残句，不影响停机与认证。新增 stages 各阶段数字计数与 cues、outputs 白名单，前述诊断脚本打印字段可追加 stages。test_bian_names.Status 的 overlong 和 numeric 两个测试通过。云上以固定合成词验证 eSpeak NG 和 Opus 产生 16 包（不代表实机回复）。固件 a31c16e 构建中。
+
+**00:20:38 实机反馈无提示和回复**。12月27日 00:16:53 断开快照 1006，received=decoded=272、segments=1、listens=1、replies=0。板端累计 wakes=starts=1，sent=283，随后自动重连。出现识别或路由无回复，未确认根因。00:19:42 USB 核实 ota_0 5.0.4 序列9 VALID、ota_1 5.0.3 序列8 VALID 读回匹配。下一版 5.0.5 用本机 SAPI Huihui 固定“我在”合成资源（不是录音，24k mono s16le，约 543ms 含前后静音），960 样点分块输出并累计 cues 和 outputs，唤醒阈值 20 调到 16，监测误唤醒，保持 30 秒硬限。写 ota_1，保留 5.0.4。
+
+**00:16:34 断线恢复实测通过**。00:16:26 确认 detector=1 且 listens/received/wakes 均为 0 后重启 bian-device。8 秒内恢复 bridge=true、device=true，新进程 ws_auth=hello=1，板端 reconnects=1、local_frames=7710、read_failed=sent=0。未人为唤醒，未重启机器人，未恢复收音权限。未验证真人响应。
+
+后续只读诊断，在终端 ssh vultr-main 后执行以下整段。凭据由 systemd 注入，不要打开 env 文件。仅看技术计数，禁止记录原始内容。at 为 UTC Unix 秒。板端统计约 5 秒上报，按本次开机累计，网关 received 等按连接累计。最近断开记录只在该服务进程内存中。若已离线，当前接口 503，查第二条。
+```bash
+systemd-run --quiet --wait --pipe --collect --property=EnvironmentFile=/etc/bian-device/gateway.env python3 -I -B - <<'PY'
+import os, urllib.request as u, json
+for suffix in ("", "?last=1"):
+    try:
+        req=u.Request("http://127.0.0.1:18400/bian/uplink"+suffix,headers={"Authorization":"Bearer "+os.environ["BIAN_LINK_TOKEN"]})
+        with u.urlopen(req,timeout=2) as f:
+            s=json.load(f)
+        info=(s.get("last_disconnect") or {}) if suffix else s
+        print("last" if suffix else "live", {k:info[k] for k in ("at","code","board","listens","received","decoded","segments","replies") if k in info})
+    except Exception as e:
+        print(type(e).__name__,getattr(e,"code",None))
+PY
+```
+判读顺序：local_frames 待机每秒约增 100 只代表读到数据，不能证明声音有效。呼叫后 wakes 不变应查模型命中、有效输入和唤醒词；wakes 增长而 starts 无变化查播放排空与授权；starts 增长后按 captured、encoded、sent、received、decoded、segments、replies 顺序定位。replies 代表发出首包，不证明实机喇叭出声。
+
+**00:15:30 5.0.4 试启动中**。00:14:58 工位 RAM 收到 NEW、SPI 正常，00:15:16 网关在线，00:15:26 设备页可见彼岸机器人、已配对在线、急停入口，旧 Rover 标题不再显示。00:15:14 至 00:15:29 板端 local_frames 从 348 增至 1848，detector=1，read_failed=0，sent=0，待机仅本地处理。公开匿名发现 403、设备/Hub 401、旧 app 410、companion 200。00:17:59 前不复位。待真实语音、断线自动恢复、重启双槽验证。
+
+**00:14:16 现场**。网关 2f22a44 于 00:12:47 上线，回退文件 /opt/bian-v5-stage-20261226/pre-2f22a44.service。WPF 5.0.1+2f22a44 发布并 --verify 渲染通过，旧版正常退出。安装版 runtime/ops/windows.ps1 指向 dist/2f22a44，手动执行 $env:LOCALAPPDATA\BianV5\Start-BianV5.ps1 已启动。回退退出桌面并恢复 BianV5\verify\wpf-2f22a44\before.ps1 到安装版 runtime/ops/windows.ps1，重启同一入口。5.0.4 双构建一致、验签通过，ota_0 读回一致，原槽及引导记录 7/8 未变。
+
+**00:12 开发**。固件 fe4c1ab 主机 voice_path 验证和 RAM 限槽构建通过，双构建中。网关 /bian/uplink?last=1 仅原受权桥可查最近一次断开时间、关闭码、数字统计，内存仅一条，重启清空。当前 /bian/uplink 仍在离线时 503，board 含 detector/local_frames/wakes/starts/captured/read_failed/encoded/sent/dropped/reconnects 和接收时间，replies 仅首个真实音频包发送后计数。test_bian_names.Status.test_board_stats_numeric_only_and_last_disconnect 通过。Windows 5.0.1 页面与侧栏用 V5 pairing 状态，移除旧 /app/ 提示和轮询，不改急停保护。未部署。
+
+**12月27日 00:10 开发中**。基于 2cff84a 建 codex/bian-v5-reconnect，5.0.3 现场未得到回复。23:58:07 到 23:58:45 网关 ws_auth、hello 从 2 增至 3，随后 device=false，失去会话计数，无法确认当时收音。5.0.4 增加待机自动重连、断网撤权、只报数字的麦克风/唤醒/收音/发送诊断，保留 30 秒授权及禁动。计划 ota_0 写 5.0.4 保留 ota_1 5.0.3。后续网关保留末次断开计数、Windows 改用 Hub 配对在线状态，删除旧直连显示。
 
 **23:49:31 当前实机**。5.0.3 硬复位后 23:49:27 已自行接入网关 2e99cc7，discovery_auth=3、ws_auth=2、hello=2，桥在线、禁动，Windows 刷新已配对在线。待机 0 帧。下一步只需现场说“你好彼岸”，等短音和聆听后说“你好”，同步看 /bian/uplink 数量。等确认模型服务商与费用，不得默认批准。任务分支 codex/bian-v5-smooth-speech，合入状态用 git fetch origin main 和 git merge-base --is-ancestor 2e99cc7 origin/main 核对。
 

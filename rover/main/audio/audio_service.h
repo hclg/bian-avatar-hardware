@@ -100,6 +100,7 @@ struct AudioTask {
     std::vector<int16_t> pcm;
     uint32_t timestamp = 0;
     uint32_t uplink_epoch = 0;
+    bool wake_cue = false;
     uint32_t playback_id = 0;
     uint32_t media_position_ms = 0;
 };

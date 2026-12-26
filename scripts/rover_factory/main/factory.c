@@ -64,11 +64,11 @@ static bool provision(enrollment_t *e) {
         esp_ota_get_state_partition(old, &state) != ESP_OK || state != ESP_OTA_IMG_VALID ||
         esp_ota_get_partition_description(old, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
-        strncmp(app.version, "5.0.2", sizeof(app.version)) ||
+        strncmp(app.version, "5.0.4", sizeof(app.version)) ||
         !next || next->address != 0x410000 || next->size != 0x3f0000 ||
         esp_ota_get_partition_description(next, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
-        strncmp(app.version, "5.0.3", sizeof(app.version))) return false;
+        strncmp(app.version, "5.0.5", sizeof(app.version))) return false;
     reply("STEP-3\n");
     if (nvs_flash_init() != ESP_OK) return false;
     reply("STEP-4\n");

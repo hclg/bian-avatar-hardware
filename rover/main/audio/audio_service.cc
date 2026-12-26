@@ -2,7 +2,7 @@
 #include "voice_path.h"
 #include <esp_log.h>
 #include <cstring>
-#include <cmath>
+#include <algorithm>
 
 #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)                                        \
     (esp_ae_rate_cvt_cfg_t) {                                                                \
@@ -333,8 +333,13 @@ void AudioService::AudioInputTask() {
                 };
                 if (local()) {
                     input.bind(0, stop_input);
-                    if (ReadAudioData(data, 16000, samples) && local())
+                    if (!ReadAudioData(data, 16000, samples)) {
+                        ++path.read_failed;
+                        vTaskDelay(pdMS_TO_TICKS(10));
+                    } else if (local()) {
+                        ++path.local_frames;
                         audio_engine_->Feed(std::move(data), 0);
+                    }
                     continue;
                 }
 #endif
@@ -384,7 +389,20 @@ void AudioService::AudioOutputTask() {
             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
         }
 
-        codec_->OutputData(task.pcm);
+        if (task.wake_cue) {
+            // Keep 32-bit I2S conversion scratch bounded on the small board.
+            std::vector<int16_t> block;
+            block.reserve(960);
+            for (size_t pos = 0; pos < task.pcm.size(); pos += 960) {
+                const auto n = std::min<size_t>(960, task.pcm.size() - pos);
+                block.assign(task.pcm.data() + pos, task.pcm.data() + pos + n);
+                codec_->OutputData(block);
+            }
+            ++bian::voice_path().cues;
+        } else {
+            codec_->OutputData(task.pcm);
+            ++bian::voice_path().outputs;
+        }
 
         /* Update the last output time */
         last_output_time_ = std::chrono::steady_clock::now();
@@ -828,19 +846,15 @@ void AudioService::EnableDeviceAec(bool enable) {
 void AudioService::SetCallbacks(AudioServiceCallbacks& callbacks) { callbacks_ = callbacks; }
 
 void AudioService::PlayWakeCue() {
-    // One contiguous PCM buffer. No demux, Opus decoder or network dependency.
-    // Leave one I2S DMA ring of silence before the drain event opens the mic.
-    const int rate = codec_->output_sample_rate();
-    const int count = rate * 150 / 1000;
+    // Fixed synthetic Mandarin acknowledgement, mono 24 kHz s16le, with
+    // amplifier startup padding and a trailing ring of silence before capture.
+    extern const unsigned char start[] asm("_binary_bian_ready_s16le_start");
+    extern const unsigned char end[] asm("_binary_bian_ready_s16le_end");
     AudioTask cue{};
     cue.type = kAudioTaskTypeDecodeToPlaybackQueue;
-    cue.pcm.resize(count + AUDIO_CODEC_DMA_DESC_NUM * AUDIO_CODEC_DMA_FRAME_NUM);
-    for (int i = 0; i < count; ++i) {
-        const float t = float(i) / rate;
-        const float envelope = sinf(3.14159265f * i / (count - 1));
-        cue.pcm[i] = static_cast<int16_t>(11000.f * envelope * envelope *
-            sinf(6.28318531f * t * (540.f + 800.f * t)));
-    }
+    cue.wake_cue = true;
+    cue.pcm.resize((end - start) / sizeof(int16_t));
+    std::memcpy(cue.pcm.data(), start, cue.pcm.size() * sizeof(int16_t));
     std::lock_guard<std::mutex> lock(audio_queue_mutex_);
     if (service_stopped_.load() || !IsPlaybackDrainedLocked()) return;
     playback_drained_notified_ = false;

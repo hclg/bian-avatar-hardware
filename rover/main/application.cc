@@ -308,6 +308,34 @@ void Application::Run() {
 
         if (bits & MAIN_EVENT_CLOCK_TICK) {
             if (bian::voice_path().expired(bian::audio_ms())) StopVoiceLocally();
+            // Restore only an authenticated idle link. No listen grant, audio
+            // replay or manual session survives a disconnect.
+            if (startup_completed_ && network_ready_ && protocol_) {
+                if (protocol_->IsAudioChannelOpened()) {
+                    retry_ticks_ = 0;
+                    retry_delay_ = 2;
+                    if (++stats_ticks_ >= 5) {
+                        stats_ticks_ = 0;
+                        if (!protocol_->SendVoiceStats(audio_service_.IsWakeWordRunning()))
+                            StopVoiceLocally();
+                    }
+                } else if (GetDeviceState() == kDeviceStateIdle &&
+                           !bian::voice_path().permit(bian::audio_ms()) &&
+                           !pending_listening_start_) {
+                    if (retry_ticks_) {
+                        --retry_ticks_;
+                    } else {
+                        ++bian::voice_path().reconnects;
+                        retry_ticks_ = retry_delay_;
+                        retry_delay_ = retry_delay_ < 16 ? retry_delay_ * 2 : 30;
+                        protocol_->CloseAudioChannel();
+                        if (protocol_->OpenAudioChannel()) {
+                            DismissAlert();
+                            stats_ticks_ = 4;
+                        }
+                    }
+                }
+            }
             clock_ticks_++;
             auto display = Board::GetInstance().GetDisplay();
             display->UpdateStatusBar();
@@ -327,6 +355,7 @@ void Application::Run() {
 }
 
 void Application::HandleNetworkConnectedEvent() {
+    network_ready_ = true;
     ESP_LOGI(TAG, "Network connected");
     auto state = GetDeviceState();
 
@@ -354,15 +383,18 @@ void Application::HandleNetworkConnectedEvent() {
 }
 
 void Application::HandleNetworkDisconnectedEvent() {
+    network_ready_ = false;
     // Close current conversation when network disconnected
     auto state = GetDeviceState();
     if (state == kDeviceStateNotifying) {
         StopNotification();
     }
-    if (state == kDeviceStateConnecting || state == kDeviceStateListening ||
-        state == kDeviceStateSpeaking) {
+    if (startup_completed_ && protocol_ && (state == kDeviceStateIdle ||
+        state == kDeviceStateConnecting || state == kDeviceStateListening ||
+        state == kDeviceStateSpeaking)) {
         ESP_LOGI(TAG, "Closing audio channel due to network disconnection");
         protocol_->CloseAudioChannel();
+        if (state != kDeviceStateIdle) SetDeviceState(kDeviceStateIdle);
     }
 
     // Update the status bar immediately to show the network state
@@ -878,6 +910,7 @@ void Application::HandleWakeWordDetectedEvent() {
         return;
     }
     audio_service_.EnableWakeWordDetection(false);
+    ++bian::voice_path().wakes;
     local_wake_pending_ = true;
     audio_service_.PlayWakeCue();
 #endif
@@ -1130,6 +1163,7 @@ void Application::StartListeningAudio() {
         StopVoiceLocally();
         return;
     }
+    ++path.starts;
     audio_service_.EnableVoiceProcessing(true);
     if (!audio_service_.IsAudioProcessorRunning()) {
         StopVoiceLocally();

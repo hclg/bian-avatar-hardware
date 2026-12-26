@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     string? lastEpoch;
     bool human,hub,reading,checking,exit;
     int page;
-    JsonObject? state,rover;
+    JsonObject? state;
     IntPtr handle;
     readonly OwnerPanel owner=new();
     CompanionWindow? floating;
@@ -175,7 +175,7 @@ public partial class MainWindow : Window
             var stack=new StackPanel();stack.Children.Add(T(name));stack.Children.Add(T(detail,12,"Dim"));line.Children.Add(stack);Nodes.Children.Add(line);
         }
         Node("\uE7F4","我的电脑","Windows  ·  原生桌面",true);
-        Node("\uE99A","彼岸 Rover",robot,rover!=null);
+        Node("\uE99A","彼岸机器人",robot,hub && Paired(state));
         Connection.Text=hub?"●   本机中枢已连接":"●   独立模式  ·  未连接中枢";
         Jobs.Text=hub?"暂无构建记录":"中枢离线，任务同步暂停";
         if(state?["tasks"] is JsonArray jobs&&jobs.FirstOrDefault() is JsonNode j)Jobs.Text=JobText(j);
@@ -192,9 +192,8 @@ public partial class MainWindow : Window
         _=owner.Refresh();
         try{
             var old=hub;var was=robot;var previousVoice=VoiceStatus();var previousDevice=state?["candidate"]?.ToString();
-            var device=Rover();
             try{state=await Get("state");hub=state?["local"]?.GetValue<bool>()==true;}catch{state=null;hub=false;}
-            try{rover=await device;robot="v"+rover!["version"]+"  ·  "+rover["rssi"]+" dBm";}catch{rover=null;robot="未连接";}
+            robot=VoiceStatus();
             if(hub&&state!=null){
                 if(ScopedHub){
                     alias=state["prefs"]?["alias"]?.ToString() is {Length:>0} name?name:"你";
@@ -319,13 +318,10 @@ public partial class MainWindow : Window
                 panel.Children.Add(Btn(a,()=>{try{Toast(Local(a)!);}catch{Toast("Windows 未确认这项操作");}},true));
             Heading("主人服务");
             Command("云端连接、音量、电量、播报与制动",()=>Go(6));
-            Line("原车行驶、表情、休眠唤醒、OTA 和双云配置仍在原受信 /app/。现场核对版本与权限，禁动新板不能替代手控。");
-            Line("电脑电源、锁屏、鼠标、滚轮、开关程序、命令与文件使用现场电脑或原受信工具，不通过主人服务转交。");
-            Heading("彼岸 Rover");Line(robot);
-            if(rover!=null)Line("运行分区 "+rover["running_partition"]+"  ·  "+(rover["chassis"]?["moving"]?.ToString()=="true"?"报告运动中":"未确认静止"));
-            if(hub||rover!=null||!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BIAN_ROVER_URL")))
+            Heading("彼岸机器人");Line(robot);
+            Line("语音连接由 V5 中枢确认。当前实机禁动，紧急时请现场停机。");
+            if(hub && ScopedHub)
                 Command("请求急停并核验回执",async()=>Toast(await Brake()));
-            else Line("没有直达地址或中枢，急停不可用。紧急时请现场停机。");
             if(hub && ScopedHub && Paired(state)){
                 Heading("新板手控 · 仅仿真");
                 Command("准备单次点动",async()=>Toast(await DesktopClient.Manual("prepare")));

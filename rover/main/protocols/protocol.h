@@ -69,6 +69,7 @@ public:
     virtual void ProcessPending() {}
     virtual void SendWakeWordDetected(const std::string& wake_word);
     virtual bool SendStartListening(ListeningMode mode, bool detected = false);
+    bool SendVoiceStats(bool detector);
     virtual void SendStopListening();
     virtual void SendAbortSpeaking(AbortReason reason);
     virtual void SendMcpMessage(const std::string& message);
