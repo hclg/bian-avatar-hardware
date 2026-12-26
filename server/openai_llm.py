@@ -1,3 +1,5 @@
+import time
+
 import httpx
 import openai
 from openai.types import CompletionUsage
@@ -198,6 +200,69 @@ class LLMProvider(LLMProviderBase):
         finally:
             responses.close()
 
+    @staticmethod
+    def _daily_client(client, seconds):
+        """Bound stalls for this request only. Preserve stricter configured limits."""
+        timeout = httpx.Timeout(client.timeout)
+        for field, cap in (("connect", 3), ("read", seconds), ("write", 5), ("pool", 2)):
+            current = getattr(timeout, field)
+            if current is None or current > cap:
+                setattr(timeout, field, cap)
+        return client.with_options(timeout=timeout, max_retries=0)
+
+    def _voice_stream(self, client, params, use_agent):
+        # Only a new daily question with an existing fallback opts into short
+        # timeouts. No new endpoint, no hedging and no replay after output.
+        backup = self.client if use_agent else self.fallback_client
+        model = self.model_name if use_agent else self.fallback_model_name
+        daily = (not use_agent and backup is not None and bool(model)
+                 and bool(params["messages"]) and params["messages"][-1].get("role") == "user")
+        started = time.monotonic()
+        for attempt in range(2):
+            stream = None
+            committed = False
+            try:
+                target = self._daily_client(client, 10 if attempt else 6) if daily else client
+                stream = target.chat.completions.create(**params)
+                for chunk in stream:
+                    if getattr(chunk, "choices", None):
+                        choice = chunk.choices[0]
+                        delta = choice.delta
+                        content = getattr(delta, "content", "")
+                        calls = getattr(delta, "tool_calls", None)
+                        if not committed and (content or calls or getattr(delta, "refusal", None)
+                                              or getattr(choice, "finish_reason", None)):
+                            committed = True
+                            elapsed = int((time.monotonic() - started) * 1000)
+                            logger.bind(tag=TAG).info(f"[bian-llm] attempt={attempt} first_ms={elapsed}")
+                        yield content, calls
+                    elif isinstance(getattr(chunk, "usage", None), CompletionUsage):
+                        usage = chunk.usage
+                        logger.bind(tag=TAG).info(
+                            f"Token 消耗：输入 {getattr(usage, 'prompt_tokens', '未知')}，"
+                            f"输出 {getattr(usage, 'completion_tokens', '未知')}，"
+                            f"共计 {getattr(usage, 'total_tokens', '未知')}")
+                return
+            except Exception as error:
+                stalled = isinstance(error, (httpx.TimeoutException, openai.APITimeoutError))
+                if committed or (stream is not None and not (daily and stalled)):
+                    raise
+                if attempt or backup is None or not model:
+                    if daily and stalled:
+                        logger.bind(tag=TAG).warning("[bian-llm] both routes unavailable")
+                        yield "这次连接有点慢，我还没收到回答。", None
+                        return
+                    raise
+                elapsed = int((time.monotonic() - started) * 1000)
+                logger.bind(tag=TAG).warning(
+                    f"[bian-llm] fallback_ms={elapsed} error={type(error).__name__}")
+                client = backup
+                params = dict(params, model=model)
+                params.pop("extra_body", None)
+            finally:
+                if stream is not None:
+                    stream.close()
+
     def response_with_functions(self, session_id, dialogue, functions=None, **kwargs):
         dialogue = self.normalize_dialogue(dialogue)
 
@@ -228,7 +293,7 @@ class LLMProvider(LLMProviderBase):
             last_msg = dialogue[-1]
             last_role = last_msg.get("role", "")
             last_text = str(last_msg.get("content", ""))
-            agent_hints = ("帮我", "查一下", "搜索", "天气", "新闻", "电脑", "打开", "关闭", "文件", "更新", "为什么", "怎么", "分析", "规划")
+            agent_hints = ("帮我", "查一下", "搜索", "天气", "新闻", "电脑", "打开", "关闭", "文件", "更新", "为什么", "怎么", "分析", "规划", "屏幕", "鼠标", "键盘", "音量", "状态", "汇报", "截图", "锁屏", "休眠", "关机", "最小化", "切换")
             if last_role == "tool" or len(last_text) > 28 or any(h in last_text for h in agent_hints):
                 use_agent = True
 
@@ -239,33 +304,4 @@ class LLMProvider(LLMProviderBase):
         else:
             logger.bind(tag=TAG).info(f"[双模型路由] 极速日常对话 -> {self.model_name}")
 
-        try:
-            stream = active_client.chat.completions.create(**request_params)
-        except Exception as e:
-            fb_client = self.client if use_agent else self.fallback_client
-            fb_model = self.model_name if use_agent else self.fallback_model_name
-            if fb_client and fb_model:
-                logger.bind(tag=TAG).warning(f"模型 {request_params['model']} 工具调用异常 ({e})，自动切换兜底模型 {fb_model}")
-                fb_params = dict(request_params)
-                fb_params["model"] = fb_model
-                fb_params.pop("extra_body", None)
-                stream = fb_client.chat.completions.create(**fb_params)
-            else:
-                raise
-
-        try:
-            for chunk in stream:
-                if getattr(chunk, "choices", None):
-                    delta = chunk.choices[0].delta
-                    content = getattr(delta, "content", "")
-                    tool_calls = getattr(delta, "tool_calls", None)
-                    yield content, tool_calls
-                elif isinstance(getattr(chunk, "usage", None), CompletionUsage):
-                    usage_info = getattr(chunk, "usage", None)
-                    logger.bind(tag=TAG).info(
-                        f"Token 消耗：输入 {getattr(usage_info, 'prompt_tokens', '未知')}，"
-                        f"输出 {getattr(usage_info, 'completion_tokens', '未知')}，"
-                        f"共计 {getattr(usage_info, 'total_tokens', '未知')}"
-                    )
-        finally:
-            stream.close()
+        yield from self._voice_stream(active_client, request_params, use_agent)
