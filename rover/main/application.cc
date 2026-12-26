@@ -673,6 +673,9 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->Start();
+    // Restore the authenticated Hub session after normal boots as well as
+    // trials. No listen event or microphone permission is granted here.
+    protocol_->OpenAudioChannel();
 }
 
 void Application::ShowActivationCode(const std::string& code, const std::string& message) {

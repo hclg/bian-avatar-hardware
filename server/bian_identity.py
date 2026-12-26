@@ -102,9 +102,9 @@ def enroll(database, operation, identity, output=None, previous=None):
             token = secrets.token_urlsafe(32)
             rows = [
                 ("key", "type", "encoding", "value"),
-                ("board", "namespace", "", ""),
+                ("bian_board", "namespace", "", ""),
                 ("uuid", "data", "string", identity["client"]),
-                ("websocket", "namespace", "", ""),
+                ("bian_ws", "namespace", "", ""),
                 ("token", "data", "string", token),
                 ("url", "data", "string", route(identity["ws"], "wss")),
                 ("version", "data", "i32", "1"),

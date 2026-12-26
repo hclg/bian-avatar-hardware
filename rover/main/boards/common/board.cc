@@ -12,7 +12,7 @@
 #define TAG "Board"
 
 Board::Board() {
-    Settings settings("board", true);
+    Settings settings("bian_board", true);
     uuid_ = settings.GetString("uuid");
     if (uuid_.empty()) {
         uuid_ = GenerateUuid();

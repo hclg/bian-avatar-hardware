@@ -32,9 +32,9 @@ def check(config, private_csv, discovery, websocket):
     token = rows[4][3]
     if rows != [
         ["key", "type", "encoding", "value"],
-        ["board", "namespace", "", ""],
+        ["bian_board", "namespace", "", ""],
         ["uuid", "data", "string", client],
-        ["websocket", "namespace", "", ""],
+        ["bian_ws", "namespace", "", ""],
         ["token", "data", "string", token],
         ["url", "data", "string", websocket],
         ["version", "data", "i32", "1"],

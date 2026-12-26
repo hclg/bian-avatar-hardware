@@ -1,10 +1,4 @@
-menu "Xiaozhi Assistant"
-
-config OTA_URL
-    string "Default OTA URL"
-    default ""
-    help
-        The application will access this URL to check for new firmwares and server address.
+menu "Bian Rover"
 
 choice
     prompt "Flash Assets"
@@ -687,7 +681,7 @@ config RESPEAKER_I2S_EXTERNAL_CLOCK_48K
     default n
     help
         Configure the ESP32-S3 as an I2S slave at 48 kHz when the XMOS supplies
-        BCLK and WS. Xiaozhi resamples the captured audio to 16 kHz.
+        BCLK and WS. Bian resamples the captured audio to 16 kHz.
         Leave disabled for XMOS I2S slave firmware requiring a 16 kHz host master.
         Select according to the XMOS firmware, not just the microphone shape.
 
@@ -705,7 +699,7 @@ config RESPEAKER_I2S_CLOCK_PROBE_ONLY
     default n
     help
         Leave BCLK and WS as inputs and report observed external clock activity.
-        This diagnostic does not initialize I2S or start the Xiaozhi application.
+        This diagnostic does not initialize I2S or start the Bian application.
         Disable it and rebuild to restore normal operation.
 
 choice XIAOZHI_NETWORK_TYPE
@@ -948,7 +942,7 @@ choice DISPLAY_STYLE
     prompt "Select display style"
     default USE_DEFAULT_MESSAGE_STYLE
     help
-        Select display style for Xiaozhi device
+        Select display style for Bian device
 
     config USE_DEFAULT_MESSAGE_STYLE
         bool "Enable default message style"

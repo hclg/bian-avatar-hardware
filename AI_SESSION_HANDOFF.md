@@ -1,12 +1,42 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 18:20 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 23:15 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**最新有效状态 23:14:58**。USB 复查双槽记录 ota_0 序列 5 VALID（bian 5.0.0，f50bf01）、ota_1 序列 6 VALID（bian 5.0.1，f37941f）；两份签署镜像读回匹配。23:14:41 正常硬复位后 23:14:49 云端认证发现累计 4，23:14:56 认证 WS 3、hello 3、device=true、motion=false。Windows V5 刷新后仍显示已配对在线。正常启动这次约 20 秒含观测间隔。实机云端链路与配对已验，接下来优先验证真人短按 BOOT 后能否聆听、出声及打断，再安排启动时延、中文质量、免按唤醒和持续稳定性。模型未启用、禁动、未开放 OTA。无须接回旧服务。旧工作区和加密备份保留，不是运行依赖；源码仍含旧历史资料、开源字体组件和服务内部协议路径。未做整库删除或全盘清理。以下时间快照如与本段冲突以本段为准。
+
+**23:14 已观察 5.0.1 首次握手**。23:13:15 网关有效发现累计 3、认证 WS 2、hello 2，device=true，motion=false，23:13:17 Windows 刷新后显示已配对并在线，无需重新授权。启动至握手约 120 秒，偏慢待查。23:14:04 只读 /bian/uplink 统计显示状态工具已声明，解码帧 0、分段 0，尚不能认定语音可用。仅查询技术计数，永不输出认证信息或语音内容。
+
+**23:12 双 V5 槽**。23:10:26 写入 5.0.1 后再次核对签署镜像读回、ota_0 5.0.0 和 otadata 未变，板上无旧 3.2 应用槽。23:11:15 安装器返回 NEW，主机触发一次 RTS 硬复位，见 SPI_FAST_FLASH_BOOT。23:12:34 未新增 hello，等 180 秒后核对 ota_1 真实状态。正常启动必须增加有效发现、WS 和 hello 并再核对 Windows 在线。旧 3.2.0 只在加密备份，严禁恢复旧运行链。生产 CSV 保留签发时的原字段标签，RAM 安装器按值映射至 bian_board、bian_ws、bian。不能将历史 CSV 直接覆盖到实物。
+
+**23:09 清理和升级**。23:07 已移除当前用户 Run 的 BianRoverServer，改用 Startup 中的 V5 快捷方式。旧守护用专属停止标志退出，Windows 和 WSL 未再监听 8000/8003/8010，18110 新桥保持。旧版桌面进程按 PID 与路径退出，五个桌面旧入口移到 %LOCALAPPDATA%/BianV5/retired-launchers-20261226 并加 .disabled，不要恢复运行。未清理共用 WSL、私人资料或其他工程。23:08 vultr-main 对 bian.hclogo.cn 的旧 /app/、/xiaozhi/ota/、/xiaozhi/v1/ 取消旧映射并返回 410，OpenResty 验证并优雅重载，公网域名本机 TLS 检查三者 410、V5 403/401/401、独立软件站点 200。原配置仅作差异恢复在 /opt/bian-v5-stage-20261226/before-retire-legacy.conf。功能回退以 V5 为限，不恢复旧协议。V5 5.0.1 对应 f37941f，Ubuntu ~/bian-v5-stock/source-501 和 f37941f，双构建一致，当前用户密钥签署 bian-501-f37941f.signed.bin，独立验签及载荷核对通过。23:09:26 开始写入 ota_1，RAM 工具已限定有效 5.0.0 至 5.0.1。
+
+**23:06** 用户明确所有运行链路用新逻辑，不加旧兼容。移除固件的编译时 OTA 默认地址回退、配网页改旧 OTA 入口和显示层旧域名特例，配网名改 Bian。只有经登记的 bian/ota_url 与 bian_ws 用于连接。按新要求清理专用旧服务与启动项，隔离保留加密恢复资料和无关工程。a9d4e54 是中间版本，不刷入。
+
+**23:05 V5 5.0.0 确认有效，继续 5.0.1**。23:03:44 USB 读回 ota_0 序列 5 VALID，镜像匹配 bian 5.0.0，ota_1 序列 4 VALID。正常重启后 discovery_auth=2，ws_auth=hello=1，Windows 先前已配对。用户按 BOOT 未进入聆听，未观察到新握手。检查发现正常启动只发现，按键新建连接还撤销刚发出的授权。5.0.1 改为启动协商一次 WSS 不开麦，保留新按键首次连接期限和断线撤销，tests/rover_voice.cc 加冷启动检查。用户同意让 5.0.0 作机内回退、3.2.0 留电脑加密备份，5.0.1 写 ota_1。等待验证，未写入修复版。
+
+**23:02 实机和 Windows 已接通**。22:56:50 NEW 后等待 180 秒，23:00 串口查到记录仍为 (5, NEW) 和 (4, VALID)，说明安装器发出重启请求未完成正常启动。USB 硬复位观察到 SPI_FAST_FLASH_BOOT，23:00:31 首次认证发现，23:00:41 云端 device=true，rover_events 为 1/1/1，motion=false。未用模拟设备。主人批准配对，打开 Windows V5 设备状态确认窗口后，23:02:05 刷新复核已配对、当前设备在线，未打开共享。当前实机应用 bian 5.0.0 对应 f50bf01，RAM 安装器 1dede98，仅 USB。下一步核验试启动窗口结束后的 ota_0 VALID、重启、按键真实语音和 72 小时观察。不要重复注册、重刷、重置或再次配对。
+
+**22:58 试启动待查**。安装器已确认只有 RAM 应用的逻辑容量小于物理值。现在先读 ESP32-S3 的物理容量核准 16 MiB，再在 RAM 中同步 IDF/ROM 容量，保留验证器。22:56:50 收到 BIAN-FACTORY-NEW，专属新键写入和读回一致、板端镜像验证通过并申请切到 ota_0。用户报告显示动画，云端截至 22:58:46 发现认证、WS 认证、hello 仍 0。待试启动 180 秒后核实记录，切勿将 NEW 视为已接通。
+
+**22:50:56 实机已写入未切槽**。f50bf01 双份构建在 ~/bian-v5-stock/f50bf01，载荷一致，使用同一受保护签名密钥签名，IDF 6.1 和 Windows 4.8.1 验签通过，成品同备份目录 bian-500-f50bf01.signed.bin。仅写入 ota_0 0x20000，读回匹配，确认 ota_1 与 otadata 未变，旧 3.1.0 槽已被替换，3.2.0 仍有效。下一步见 scripts/rover_factory/README.md。
+
+**22:47**。scripts/rover_factory 改为 UART0 43/44 默认控制台，单独编译 IDF APP_BUILD_TYPE_RAM（~/bian-v5-stock/factory-uart/build/bian_factory.bin）。只读试载返回 BIAN-FACTORY-READY，已复位，未下发身份或写闪存。新版本在试启动状态下主动协商一次 WSS，不触发 listen，仍由原有效会话和音频参数检查决定是否标记 VALID。避免 180 秒内必须手动触发语音。须重新构建、签署，22366e9 仅作旧候选。
+
+**22:45**。Ubuntu ~/bian-v5-stock/source 对应 22366e9。isolated-500 下两套固件一致，临时签名/篡改拒绝/合成 NVS 验证通过。实用签名由原 Windows 账户新建专用密钥，%LOCALAPPDATA%/BianV5/recovery-20261226 中 rover-owner-v1.dpapi 仅用 CurrentUser 恢复，严禁输出或提交。rover-owner-v1.pub.pem 配合 IDF 6.1 的 scripts/build_rover.py --verify 已验过 bian-500-22366e9.signed.bin（2625536 字节，载荷一致）。备份同目录。断开后重新枚举 COM15，22:42 仍在旧 ota_1。ROM 只读核实板地址登记匹配，未开硬件 Secure Boot 或 Flash 加密。新增 scripts/rover_factory 仅供一次性 RAM 载入，不得刷入。首次内存握手无响应，未发送登记或写入。切换前先核对串口握手、槽位和签名。
+
+**20:08 USB 安装准备**。用户已明确接受 V5 暂时仅按键、禁动，先接通云。离线比较实机引导与活动应用均逐字节等同 Ubuntu ~/build_xiaozhi/build 归档，旧 sdkconfig 开启回退，未演练物理回退。已将新固件与登记生成器的身份命名空间分离为 bian_board、bian_ws 与 bian，避免旧版读取 V5 凭据，存量离线 CSV 只变更命名空间映射，不重签。首轮 b612102 不得刷入，改用隔离后的构建。构建在 Ubuntu ~/bian-v5-stock/source 干净检出，从同级 env-v5.sh 载入环境。
+
+**20:05 USB 备份完成**。用户再次确认读写和现场条件。CH343 COM15 实测 ESP32-S3 QFN56 v0.2，16 MiB 整片 16777216 字节，读完自动复位，20:05:32 旧版已重新联网。用 scripts/ota_preflight.py partitions 和 esptool 镜像校验确认新旧布局一致，引导器、ota_0 小智 3.1.0、ota_1 小智 3.2.0 校验通过，两条 OTA 记录为 VALID，当前运行 ota_1。未证明物理回退或正式签名。备份仅在本机 %LOCALAPPDATA%/BianV5/recovery-20261226/full-flash.dpapi，限原 Windows 用户用 ProtectedData.Unprotect 及 CurrentUser、空附加熵在受控内存恢复，已解密逐字节比对，移除临时明文。严禁上传，禁读私人内容。尚未写板。独立 Ubuntu SDK v6.1 全部 24 个子模块一致，28 项锁定组件通过 tests/rover_stock.py。字体组件 78/xiaozhi-fonts 仍在清单中，未沿用小智服务。源码归档缺 Git 记录，双构建改用下述分支的干净独立检出。
+
+**20:01 进行中**。主人确认允许读写，仍需先完成可恢复备份和独立新固件验收。19:58:45 在 COM15 发起 esptool 只读整片备份，未做写入。Windows 本人专属 ACL 目录 %LOCALAPPDATA%/BianV5/recovery-20261226，未验完前请勿重复占用端口。rover/CMakeLists.txt 改为 bian 5.0.0 区分旧车，历史验收不沿用。WSL Ubuntu 的 ~/bian-v5-stock 下 SDK fff9895c 已取回，子模块和组件正在准备，Python 3.12.16 已装全锁定依赖、IDF 检查通过，约束文件摘要符合。cd ~/bian-v5-stock && source env-v5.sh，源码 src-500 由 git archive 原始 LF 导出，工具只读复用匹配的 Xtensa、ULP 和 ROM。未发行或安装候选。
+
+**2026-12-26 19:57 新固件替换优先**。codex/bian-v5-board-replacement 基于 9f63e43。用户已明确用本仓 rover/ 直接替换旧工程，禁止开发旧固件兼容层，旧镜像只用于恢复。新功能在 V5 实现。Windows 在接线前仅 COM1，接线后新增 CH343 COM15，驱动正常，尚未打开串口或确认芯片。串口操作前确认 OTA 空闲、动力隔离和重启备份许可。Windows 只读工具为用户目录 .espressif/python_env/idf5.3_py3.11_env/Scripts/python.exe -I -B -m esptool（4.8.1）。不要打印标识、内存或 NVS，不上传备份。WSL Ubuntu 独立备料目录 ~/bian-v5-stock，开始获取 rover/UPSTREAM.md 锁定 SDK 和 Python 环境，不改 /opt/esp 或旧项目。没有写板、修改云端或停止运行服务。
 
 **实机现场进度 18:19–18:21**。分支 codex/bian-live-rover-baseline 基于 8548860。主人已确认在场联网。18:19:34 对既有目标只读 GET /api/status 成功，3.2.0、编译 22:30:38、运行 ota_1、下一写入槽 ota_0，吻合旧版接口与历史记录。下一写入槽是否可启动未知。18:20 邻居表硬件地址与云端登记一致，不能代替身份认证。Windows 桥正常，18:13:11 起至首次现场查询，云端三项有效事件均为零。旧工程 912f021 发现请求缺新认证头，不可只换 URL。未查明实际旧语音后端。
 - 详见 [现场核对和首次迁移条件](docs/OTA_READINESS.md)。优先协调 OTA 会话归属和可恢复的维护通道，电脑只枚举 COM1，未确认 ESP32 串口。暂不写身份、改路由或刷机。此批只有文档与只读核对，无服务或设备改动，无运行回退需求。

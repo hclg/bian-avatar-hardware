@@ -60,7 +60,7 @@ void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
 }
 
 bool WebsocketProtocol::OpenAudioChannel() {
-    Settings settings("websocket", false);
+    Settings settings("bian_ws", false);
     // Retry on the next explicit session. Never replay buffered audio or commands.
     const bool standby = try_standby_;
     try_standby_ = false;
@@ -72,7 +72,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
         version_ = version;
     }
 
-    bian::voice_path().revoke();
+    bian::voice_path().opening(websocket_ != nullptr, bian::audio_ms());
     RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
     xEventGroupClearBits(event_group_handle_, WEBSOCKET_PROTOCOL_SERVER_HELLO_EVENT);
