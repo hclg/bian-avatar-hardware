@@ -218,11 +218,25 @@ class LLMProvider(LLMProviderBase):
         daily = (not use_agent and backup is not None and bool(model)
                  and bool(params["messages"]) and params["messages"][-1].get("role") == "user")
         started = time.monotonic()
+        # After two confirmed stalls, give the primary route a short rest.
+        # The next ordinary turn probes it again when the window expires.
+        prefer_backup = daily and started < getattr(self, "_daily_pause_until", 0)
+        original = client, params
+        primary_stalled = False
+        if prefer_backup:
+            logger.bind(tag=TAG).info("[bian-llm] starting with healthy fallback")
         for attempt in range(2):
+            on_backup = bool(attempt) != prefer_backup
+            if on_backup:
+                client = backup
+                params = dict(original[1], model=model)
+                params.pop("extra_body", None)
+            else:
+                client, params = original
             stream = None
             committed = False
             try:
-                target = self._daily_client(client, 10 if attempt else 6) if daily else client
+                target = self._daily_client(client, 10 if on_backup else 6) if daily else client
                 stream = target.chat.completions.create(**params)
                 for chunk in stream:
                     if getattr(chunk, "choices", None):
@@ -233,6 +247,13 @@ class LLMProvider(LLMProviderBase):
                         if not committed and (content or calls or getattr(delta, "refusal", None)
                                               or getattr(choice, "finish_reason", None)):
                             committed = True
+                            if daily and not on_backup:
+                                self._daily_stalls = 0
+                                self._daily_pause_until = 0
+                            elif primary_stalled and (content or calls):
+                                self._daily_stalls = getattr(self, "_daily_stalls", 0) + 1
+                                if self._daily_stalls >= 2:
+                                    self._daily_pause_until = time.monotonic() + 90
                             elapsed = int((time.monotonic() - started) * 1000)
                             logger.bind(tag=TAG).info(f"[bian-llm] attempt={attempt} first_ms={elapsed}")
                         yield content, calls
@@ -256,9 +277,11 @@ class LLMProvider(LLMProviderBase):
                 elapsed = int((time.monotonic() - started) * 1000)
                 logger.bind(tag=TAG).warning(
                     f"[bian-llm] fallback_ms={elapsed} error={type(error).__name__}")
-                client = backup
-                params = dict(params, model=model)
-                params.pop("extra_body", None)
+                if prefer_backup:
+                    self._daily_pause_until = 0
+                    self._daily_stalls = 0
+                elif daily and stalled:
+                    primary_stalled = True
             finally:
                 if stream is not None:
                     stream.close()

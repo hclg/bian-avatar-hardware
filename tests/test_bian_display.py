@@ -54,6 +54,27 @@ class MotionTests(unittest.IsolatedAsyncioTestCase):
             self.conn.stop_event.is_set = lambda: True
             await self.conn._bian_display.task
 
+    async def test_only_read_paired_speaker_volume(self):
+        self.conn.mcp_client = NS(is_ready=AsyncMock(return_value=True), has_tool=lambda _: True,
+                                  name_mapping={"vol": "self.audio_speaker.set_volume",
+                                                "status": "self.get_device_status"})
+        tool = AsyncMock(return_value='{"audio_speaker":{"volume":37}}')
+        with patch.dict(sys.modules, {"core.providers.tools.device_mcp.mcp_handler": NS(call_mcp_tool=tool)}):
+            self.assertIsNone(await display.speaker_level(self.conn))
+            tool.assert_not_awaited()
+            self.conn._bian_display = display.Display(self.conn)
+            self.assertEqual(await display.speaker_level(self.conn), 37)
+            tool.assert_awaited_once_with(self.conn, self.conn.mcp_client, "status", {}, timeout=2)
+            for value in (True, "20", -1, 101, None):
+                tool.return_value = {"audio_speaker": {"volume": value}}
+                self.assertIsNone(await display.speaker_level(self.conn))
+            tool.side_effect = TimeoutError()
+            self.assertIsNone(await display.speaker_level(self.conn))
+            del self.conn.mcp_client.name_mapping["status"]
+            tool.reset_mock()
+            self.assertIsNone(await display.speaker_level(self.conn))
+            tool.assert_not_awaited()
+
     def test_timing_and_rest_threshold(self):
         meter = display.Envelope()
         def pcm(level):

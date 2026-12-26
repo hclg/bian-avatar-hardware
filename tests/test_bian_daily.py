@@ -65,6 +65,34 @@ class DailyStream(unittest.TestCase):
         self.assertEqual(self.params["model"], "primary")
         self.assertNotIn("extra_body", self.backup.chat.completions.create.call_args.kwargs)
 
+    def test_temporary_backup_preference_and_recovery(self):
+        self.primary.chat.completions.create.side_effect = httpx.ReadTimeout("offline")
+        for _ in range(3):
+            self.backup.chat.completions.create.return_value = self.events("ok")
+            self.assertEqual(self.read(), [("ok", None)])
+        self.assertEqual(self.primary.chat.completions.create.call_count, 2)
+        self.assertEqual(self.backup.chat.completions.create.call_count, 3)
+        self.llm._daily_pause_until = 0
+        self.primary.chat.completions.create.side_effect = None
+        self.primary.chat.completions.create.return_value = self.events("primary")
+        self.assertEqual(self.read(), [("primary", None)])
+        self.assertEqual(self.llm._daily_stalls, 0)
+
+    def test_backup_first_can_return_to_primary_without_losing_params(self):
+        self.llm._daily_pause_until = float("inf")
+        self.backup.chat.completions.create.side_effect = httpx.ReadTimeout("offline")
+        self.primary.chat.completions.create.return_value = self.events("ok")
+        self.assertEqual(self.read(), [("ok", None)])
+        self.assertEqual(self.primary.chat.completions.create.call_args.kwargs, self.params)
+        self.assertEqual(self.llm._daily_pause_until, 0)
+
+    def test_tool_mode_never_skips_primary(self):
+        self.llm._daily_pause_until = float("inf")
+        self.params["messages"][-1]["role"] = "tool"
+        self.primary.chat.completions.create.return_value = self.events("answer")
+        self.assertEqual(self.read(), [("answer", None)])
+        self.backup.chat.completions.create.assert_not_called()
+
     def test_no_replay(self):
         for part in ("first", ["tool call"]):
             self.primary.chat.completions.create.return_value = self.events(part, httpx.ReadTimeout("test"))

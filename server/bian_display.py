@@ -34,6 +34,36 @@ def enabled(device_id, marker=MARKER):
         return False
 
 
+async def speaker_level(conn):
+    """Read one scalar from the paired device, without setting volume or delaying TTS."""
+    client = getattr(conn, "mcp_client", None)
+    if not client or not getattr(conn, "_bian_display", None) or conn.need_bind:
+        return None
+    try:
+        for _ in range(40):
+            if conn.stop_event.is_set() or not conn.websocket:
+                return None
+            if await client.is_ready():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            return None
+        # Only the device's actual status tool is permitted. Never match by description.
+        name = next((key for key, raw in client.name_mapping.items()
+                     if raw == "self.get_device_status"), None)
+        if not name or not client.has_tool(name):
+            return None
+        from core.providers.tools.device_mcp.mcp_handler import call_mcp_tool
+        response = await call_mcp_tool(conn, client, name, {}, timeout=2)
+        status = json.loads(response) if isinstance(response, str) else response
+        level = status["audio_speaker"]["volume"]
+        if type(level) is int and 0 <= level <= 100:
+            return level
+    except Exception:
+        pass
+    return None
+
+
 async def discover(conn, request):
     state = await asyncio.to_thread(request, conn.device_id, "hello")
     if (not state.get("paired") or conn.need_bind or getattr(conn, "conn_from_mqtt_gateway", False)
@@ -43,6 +73,9 @@ async def discover(conn, request):
         conn._bian_display = Display(conn)
         conn._bian_display.start("greeting")
         conn.logger.bind(tag=__name__).info("[bian-display] paired profile ready")
+        volume = await speaker_level(conn)
+        if volume is not None:
+            conn.logger.bind(tag=__name__).info(f"[bian-audio] speaker_volume={volume}")
 
 
 class Envelope:
