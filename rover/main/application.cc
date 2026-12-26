@@ -26,8 +26,6 @@
 #if CONFIG_SEND_WAKE_WORD_DATA
 #error "Bian never uploads wake word audio"
 #endif
-extern const char bian_ack_start[] asm("_binary_bian_ack_ogg_start");
-extern const char bian_ack_end[] asm("_binary_bian_ack_ogg_end");
 
 Application::Application() : notify_player_(audio_service_) {
     event_group_ = xEventGroupCreate();
@@ -881,7 +879,7 @@ void Application::HandleWakeWordDetectedEvent() {
     }
     audio_service_.EnableWakeWordDetection(false);
     local_wake_pending_ = true;
-    audio_service_.PlaySound(std::string_view(bian_ack_start, bian_ack_end - bian_ack_start));
+    audio_service_.PlayWakeCue();
 #endif
 
     if (state == kDeviceStateIdle) {
@@ -965,9 +963,8 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     protocol_->SendWakeWordDetected(wake_word);
     SetListeningMode(GetDefaultListeningMode());
 #else
-    // Set flag to play popup sound after state changes to listening
-    // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
-    play_popup_on_listening_ = true;
+    // Never inject a second cue into the newly opened microphone.
+    play_popup_on_listening_ = !local_wake_pending_;
     SetListeningMode(GetDefaultListeningMode());
 #endif
 }

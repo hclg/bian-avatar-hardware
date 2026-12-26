@@ -281,7 +281,6 @@ idf_component_register(SRCS ${SOURCES}
 # Keep project-owned C++ on GNU C++23. ESP-IDF 6 may default to a newer
 # dialect; pin the baseline so main/ does not depend on it.
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    target_add_binary_data(${COMPONENT_LIB} "bian_ack.ogg" BINARY)
     target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>)
     # Bound individual frames in project-owned code; task call chains still need runtime checks.
     target_compile_options(${COMPONENT_LIB} PRIVATE
