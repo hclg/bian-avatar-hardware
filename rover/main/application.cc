@@ -23,6 +23,11 @@
 #include <limits>
 
 #define TAG "Application"
+#if CONFIG_SEND_WAKE_WORD_DATA
+#error "Bian never uploads wake word audio"
+#endif
+extern const char bian_ack_start[] asm("_binary_bian_ack_ogg_start");
+extern const char bian_ack_end[] asm("_binary_bian_ack_ogg_end");
 
 Application::Application() : notify_player_(audio_service_) {
     event_group_ = xEventGroupCreate();
@@ -65,6 +70,7 @@ Application::~Application() {
 
 bool Application::SetDeviceState(DeviceState state) {
     if (!state_machine_.TransitionTo(state)) return false;
+    if (state != kDeviceStateConnecting && state != kDeviceStateListening) local_wake_pending_ = false;
     if (state == kDeviceStateSpeaking || state == kDeviceStateNotifying) bian::voice_path().pause();
     else if (state != kDeviceStateListening && state != kDeviceStateConnecting) bian::voice_path().revoke();
     return true;
@@ -867,7 +873,16 @@ void Application::HandleWakeWordDetectedEvent() {
 
     auto state = GetDeviceState();
     auto wake_word = audio_service_.GetLastWakeWord();
-    ESP_LOGI(TAG, "Wake word detected: %s (state: %d)", wake_word.c_str(), (int)state);
+#if CONFIG_USE_CUSTOM_WAKE_WORD
+    if (!bian::voice_path().wake(state == kDeviceStateIdle, audio_service_.IsPlaybackIdle(),
+                                 wake_word == CONFIG_CUSTOM_WAKE_WORD_DISPLAY, bian::audio_ms())) {
+        if (state == kDeviceStateIdle) audio_service_.EnableWakeWordDetection(true);
+        return;
+    }
+    audio_service_.EnableWakeWordDetection(false);
+    local_wake_pending_ = true;
+    audio_service_.PlaySound(std::string_view(bian_ack_start, bian_ack_end - bian_ack_start));
+#endif
 
     if (state == kDeviceStateIdle) {
         BeginWakeWordInvoke(wake_word);
@@ -899,7 +914,6 @@ void Application::HandleWakeWordDetectedEvent() {
 
 void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     // Must run in the main task with the device in idle state
-    audio_service_.EncodeWakeWord();
 
     // Always pass through the connecting state, even if the audio channel is
     // already opened. ContinueWakeWordInvoke() rejects any other state, so
@@ -1000,7 +1014,8 @@ void Application::HandleStateChangedEvent() {
                 // voice processing. This prevents audio truncation when STOP arrives
                 // late due to network jitter. Instead of blocking the main loop here,
                 // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
-                if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
+                if ((local_wake_pending_ || listening_mode_ == kListeningModeAutoStop) &&
+                    !audio_service_.IsPlaybackIdle()) {
                     pending_listening_start_ = true;
                 } else {
                     StartListeningAudio();
@@ -1020,7 +1035,7 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateNotifying:
             display->SetStatus(Lang::Strings::SPEAKING);
             audio_service_.EnableVoiceProcessing(false);
-            audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
+            audio_service_.EnableWakeWordDetection(false);
             break;
         case kDeviceStateWifiConfiguring:
             audio_service_.EnableVoiceProcessing(false);
@@ -1109,8 +1124,11 @@ void Application::StartListeningAudio() {
 
     auto& path = bian::voice_path();
     const auto permit = path.permit(bian::audio_ms());
+    const bool detected = local_wake_pending_;
+    local_wake_pending_ = false;
+    audio_service_.EnableWakeWordDetection(false);
     if (!permit || !protocol_ || !protocol_->IsAudioChannelOpened() ||
-        !protocol_->SendStartListening(listening_mode_) ||
+        !protocol_->SendStartListening(listening_mode_, detected) ||
         !path.listen(permit, bian::audio_ms(), true, audio_service_.IsPlaybackIdle())) {
         StopVoiceLocally();
         return;

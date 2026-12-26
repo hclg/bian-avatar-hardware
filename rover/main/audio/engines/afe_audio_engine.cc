@@ -267,8 +267,11 @@ void AfeAudioEngine::Feed(std::vector<int16_t>&& data, uint32_t epoch) {
     }
 
     std::lock_guard<std::mutex> lock(input_buffer_mutex_);
-    if (!bian::voice_path().accept(epoch, bian::audio_ms()) ||
-        (xEventGroupGetBits(event_group_) & kAfeActive) == 0) {
+    bits = xEventGroupGetBits(event_group_);
+    auto& path = bian::voice_path();
+    const bool local = epoch == 0 && wake_detector_ == WakeDetector::kMultiNet &&
+        path.local_only(bits & kWakeWordEnabled, bits & kVoiceProcessingEnabled);
+    if ((!local && !path.accept(epoch, bian::audio_ms())) || !(bits & kAfeActive)) {
         return;
     }
     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());

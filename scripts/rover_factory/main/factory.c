@@ -25,11 +25,6 @@ static bool field(nvs_handle_t n, const char *key, const char *value) {
     char buf[128];
     size_t size = sizeof(buf);
     esp_err_t rc = nvs_get_str(n, key, buf, &size);
-    if (rc == ESP_ERR_NVS_NOT_FOUND) {
-        if (nvs_set_str(n, key, value) != ESP_OK || nvs_commit(n) != ESP_OK) return false;
-        size = sizeof(buf);
-        rc = nvs_get_str(n, key, buf, &size);
-    }
     return rc == ESP_OK && !strcmp(buf, value);
 }
 
@@ -62,35 +57,31 @@ static bool provision(enrollment_t *e) {
     }
     const esp_partition_t *old = esp_ota_get_boot_partition();
     const esp_partition_t *next = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
-            ESP_PARTITION_SUBTYPE_APP_OTA_1, "ota_1");
+            ESP_PARTITION_SUBTYPE_APP_OTA_0, "ota_0");
     esp_app_desc_t app;
     esp_ota_img_states_t state;
-    if (!old || old->address != 0x20000 || old->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0 ||
+    if (!old || old->address != 0x410000 || old->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_1 ||
         esp_ota_get_state_partition(old, &state) != ESP_OK || state != ESP_OTA_IMG_VALID ||
         esp_ota_get_partition_description(old, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
-        strncmp(app.version, "5.0.0", sizeof(app.version)) ||
-        !next || next->address != 0x410000 || next->size != 0x3f0000 ||
+        strncmp(app.version, "5.0.1", sizeof(app.version)) ||
+        !next || next->address != 0x20000 || next->size != 0x3f0000 ||
         esp_ota_get_partition_description(next, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
-        strncmp(app.version, "5.0.1", sizeof(app.version))) return false;
+        strncmp(app.version, "5.0.2", sizeof(app.version))) return false;
     reply("STEP-3\n");
     if (nvs_flash_init() != ESP_OK) return false;
     reply("STEP-4\n");
     nvs_handle_t n;
-    if (nvs_open("bian_board", NVS_READWRITE, &n) != ESP_OK || !field(n, "uuid", e->uuid)) return false;
+    if (nvs_open("bian_board", NVS_READONLY, &n) != ESP_OK || !field(n, "uuid", e->uuid)) return false;
     nvs_close(n);
-    if (nvs_open("bian_ws", NVS_READWRITE, &n) != ESP_OK ||
+    if (nvs_open("bian_ws", NVS_READONLY, &n) != ESP_OK ||
         !field(n, "url", e->ws) || !field(n, "token", e->token)) return false;
     int32_t version = 0;
     esp_err_t rc = nvs_get_i32(n, "version", &version);
-    if (rc == ESP_ERR_NVS_NOT_FOUND) {
-        if (nvs_set_i32(n, "version", 1) != ESP_OK || nvs_commit(n) != ESP_OK) return false;
-        rc = nvs_get_i32(n, "version", &version);
-    }
     if (rc != ESP_OK || version != 1) return false;
     nvs_close(n);
-    if (nvs_open("bian", NVS_READWRITE, &n) != ESP_OK || !field(n, "ota_url", e->ota)) return false;
+    if (nvs_open("bian", NVS_READONLY, &n) != ESP_OK || !field(n, "ota_url", e->ota)) return false;
     nvs_close(n);
     reply("STEP-5\n");
     return esp_ota_set_boot_partition(next) == ESP_OK;
