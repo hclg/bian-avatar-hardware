@@ -333,8 +333,13 @@ void AudioService::AudioInputTask() {
                 };
                 if (local()) {
                     input.bind(0, stop_input);
-                    if (ReadAudioData(data, 16000, samples) && local())
+                    if (!ReadAudioData(data, 16000, samples)) {
+                        ++path.read_failed;
+                        vTaskDelay(pdMS_TO_TICKS(10));
+                    } else if (local()) {
+                        ++path.local_frames;
                         audio_engine_->Feed(std::move(data), 0);
+                    }
                     continue;
                 }
 #endif

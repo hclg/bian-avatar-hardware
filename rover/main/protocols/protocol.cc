@@ -1,4 +1,6 @@
 #include "protocol.h"
+#include "voice_path.h"
+#include <cstdio>
 #include "assets.h"
 
 #include <esp_log.h>
@@ -103,6 +105,18 @@ bool Protocol::SendStartListening(ListeningMode mode, bool detected) {
     }
     message += "}";
     return SendText(message);
+}
+
+bool Protocol::SendVoiceStats(bool detector) {
+    const auto& p = bian::voice_path();
+    char report[320];
+    const int size = snprintf(report, sizeof(report),
+        R"({"type":"voice_stats","detector":%u,"local_frames":%u,"wakes":%u,"starts":%u,"captured":%u,"read_failed":%u,"encoded":%u,"sent":%u,"dropped":%u,"reconnects":%u})",
+        unsigned(detector), unsigned(p.local_frames.load()), unsigned(p.wakes.load()),
+        unsigned(p.starts.load()), unsigned(p.captured.load()), unsigned(p.read_failed.load()),
+        unsigned(p.encoded.load()), unsigned(p.sent.load()), unsigned(p.dropped.load()),
+        unsigned(p.reconnects.load()));
+    return size > 0 && size < int(sizeof(report)) && SendText(report);
 }
 
 void Protocol::SendStopListening() {
