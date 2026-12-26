@@ -1,3 +1,5 @@
+> **接手开发先读 [当前进度、登录与下一步](AI_SESSION_HANDOFF.md)。每次修改同步更新。**
+
 > [彼岸 V5 独立发行与切换](docs/V5_RELEASE.md) · [独立验收边界](docs/ACCEPTANCE.md) · [分端构建](docs/OPERATIONS.md)
 >
 > 新版入口为本仓 server/bian_runtime.py 与同版 WPF。旧守护、WSL、相邻小智工程和历史交接手册不参与独立发行。设备接管须另行验收。

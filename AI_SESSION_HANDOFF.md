@@ -1,141 +1,82 @@
-# 彼岸机器人（Bian OS V3.0）跨会话 AI 接管与研发交接手册
+# 彼岸 V5 · AI 接手文件
 
-> **V4 桌面迁移**　新版入口、回退、构建提醒、配对、权限和运行目录以 [V4 桌面手册](docs/BIAN_V4_DESKTOP.md) 为准。下方 V3 的界面、电脑控制权限和启动说明仅作旧版参考。先核对 `/health` 版本和各进程状态，不要假设已经完成服务切换。严禁使用旧版停止脚本批量终止 WSL Python 进程。
+更新于 2026-12-26 17:05 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
-> **用途**：当你开启一个新的 AI 开发会话时，只需将本文件（以及 [AGENTS.md](./AGENTS.md)、[DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md)）交给新的 AI，它即可 100% 接管全部本地代码、固件编译、无线 OTA、桌面 App 打包、云端部署与 GitHub 分支合入流程。
->
-> **安全红线**：本文件与 Git 仓库中**严禁写入任何明文 API Key、Bearer Token 或 SSH 私钥**；所有凭据均仅通过本地路径索引读取。
+## 当前结论与接手第一步
 
----
+目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
-## 1. 给新 AI 会话的「一键启动 Prompt」（直接复制粘贴）
+**下一步先解决云端生产授权差异，再接设备。** 先核对远端最新提交和两个并行会话状态。以临时软件身份在隔离副本比较生产与仓库的长期授权、撤销、刷新、原码恢复，保留原站点与最新账本。不要拿 main 直接覆盖现网。之后用受信设备注册和独立网关验证发现、WSS、配对、语音。电脑关机后的真实出声未通过前，不能关闭旧语音。
 
-```text
-请先阅读项目根目录下的以下 3 个文件，全面接管「彼岸机器人（Bian OS V3.0）」的研发与运维上下文：
-1. C:\Users\HCLG\Projects\bian-avatar-hardware\AGENTS.md
-2. C:\Users\HCLG\Projects\bian-avatar-hardware\DEVELOPMENT_WORKFLOW.md
-3. C:\Users\HCLG\Projects\bian-avatar-hardware\AI_SESSION_HANDOFF.md
+## 版本与现场快照
 
-规则强调：
-- 严格执行分支开发流程：从最新 origin/main 拉出 codex/<任务名> 分支 -> 修改验证 -> 推送分支 -> 通过 PR 或 --no-ff 合入 main，禁止直接在 main 开发或强推。
-- 修改 xiaozhi-server 或 bian-app 实际运行代码后，务必同步更新 bian-avatar-hardware 中的对应副本并按分支流程合入 GitHub main。
-- 严禁提交任何凭据、私有配置（如 data/.config.yaml、pc_agent_token.txt）或临时产物。
-- 每次交付分开汇报：代码合入状态 / 服务部署状态 / 机器人 OTA 状态。
+- 主仓 https://github.com/hclg/bian-avatar-hardware 。2026-12-26 17:04 已核对远端 main 包含合并提交 39485996deeba1a0c361d04a278e07d7b3d0f223。集成分支 codex/bian-v5-integration 提交 b41e2d05be542df55768ca695238e446871a197f，父提交 3aeefede 和 2150fd37，含 codex/bian-chat-receipts 的 b1b71d25。后续文档分支 codex/bian-v5-handoff。实时主线用 git ls-remote 核实。
+- 此轮解决 9 处合并冲突。新版桌面 5.0.0，独立单实例标识，启动器校验本次 launch 与 runtime，保留新版认证和云端面板，快捷问候与北京时间逻辑进入独立模块。旧镜像不在独立发行清单。源码仍有历史兼容和未迁移功能。
+- 原工作区 C:\Users\HCLG\Projects\bian-avatar-hardware 的本地 main 停在 4a4e044。保留了 docs/CLOUD_SERVER_AND_OPENCLAW_ARCHITECTURE.md、docs/OPENCLAW_PROJECTS_README.md、docs/PROJECT_STATUS.md、models/v2/bian_rover_v1_exoskeleton.html 四处既有修改。远端也改了 PROJECT_STATUS.md，不要强制重置、清理、覆盖或在此直接 pull。可从 C:\Users\HCLG\Projects\bian-v5-integration 读取最新交接，开发另开 worktree。
+- 并行 OTA 与视频陪伴由其他会话推进。先核对它们交付的分支和提交，勿改其目录或服务。早期 codex/companion-flow 的 c373e39 只是隔离工作记录，不能当作已合入或已上线。
+- 旧固件历史仓 xiaozhi-esp32 的 main 为 912f021。12 月 26 日 16:01 本地发现日志上报 3.2.0，12:13 有真实配对语音会话，12:16 断开。未直接查询运行槽、编译标识、镜像摘要和资源版本。候选 rover/ 也可能标 3.2.0，默认禁动，不能据版本号认定相同或直接刷写。
+- 本次没有刷机、行驶、改现网授权、切机器人路由、停旧服务或清理旧依赖。旧版桌面 4.2、8010 Hub、8000/8003 转发和 WSL app.py 保留。上次核实旧云端两个小智入口均为 502，旧手控网页 200。旧 SSH 隧道持续重试。
 
-阅读完成后先确认已就绪，然后帮我完成以下任务：<在这里写你的新需求>
-```
+## 本机独立运行
 
----
+桌面快捷方式「彼岸 V5.lnk」。Windows PowerShell 可按以下方式复核。不要读取会话正文或打印环境变量。
 
-## 2. 多工程目录与仓库归属全景
-
-| 工程 / 节点 | 本地或远端路径 | Git 仓库 | 职责说明 |
-| :--- | :--- | :--- | :--- |
-| **硬件/文档/总控仓库** | `C:\Users\HCLG\Projects\bian-avatar-hardware` | `git@github.com:hclg/bian-avatar-hardware.git` (`main`) | 硬件原型、接线与架构文档、服务端与 App 源码副本（`server/`、`app/` 等） |
-| **正式固件仓库** | `C:\Users\HCLG\Projects\xiaozhi-esp32` | `git@github.com:hclg/xiaozhi-esp32.git` (`main`) | ESP32-S3-N16R8 正式固件（ESP-IDF v6.1，当前线上运行 `v3.2.0`） |
-| **本地服务端（运行态）** | `C:\Users\HCLG\Projects\xiaozhi-server` | 无独立远程（同步副本到 `bian-avatar-hardware/server/`） | WSL Ubuntu 运行 `app.py`（小智大脑）；Windows `.venv` 运行 `pc_control_agent.py`（Bian Hub V3.0）、`tcp_forwarder.py`、`bian_server_daemon.py` |
-| **桌面/网页控制台（运行态）** | `C:\Users\HCLG\Projects\bian-app` | 无独立远程（同步副本到 `bian-avatar-hardware/`） | 中文贾维斯 HUD（`index.html`、`manifest.json`）及打包入口 `bian_jarvis_launcher.py` ➔ `C:\Users\HCLG\Desktop\Bian_Jarvis_App.exe` |
-| **云端东京主控节点** | SSH 别名 `gcp-tokyo`（`/opt/1panel/apps/openclaw/OpenClaw/data/workspace/projects/bian-avatar-hardware/`） | 云端同步目录 | OpenResty + 1Panel + `bian-xiaozhi-server.service`，公网域名 `https://bian.hclogo.cn`（双云容灾 + `/app/` 反向隧道入口） |
-
----
-
-## 3. 硬件与网络拓扑速查
-
-### 3.1 机器人本体（Bian Rover V1.5）
-- **主控**：ESP32-S3-N16R8（16MB Flash / 8MB OPI PSRAM）
-- **外设**：1.69" ST7789V 屏幕、INMP441 I2S 麦克风、MAX98357A I2S 功放、PCA9685（I2C `GPIO1/2`）+ V318 双路 N20 电机驱动（NVS 已持久化 `left_invert: true`）
-- **局域网地址**：`http://192.168.1.144`
-  - 状态查询：`GET http://192.168.1.144/api/status`（返回版本、运行分区 `ota_0`/`ota_1`、下一 OTA 分区、编译时间、RSSI、PCA9685 状态）
-  - 无线 OTA 刷写：`POST http://192.168.1.144/api/ota`（直接 POST `xiaozhi.bin` 原始二进制流，写入备用分区并自动重启；内置双分区防变砖回滚）
-  - URL 拉取 OTA：`POST http://192.168.1.144/api/ota_url`（`{"url":"http://.../xiaozhi.bin"}`）
-  - 资源包 OTA：`POST http://192.168.1.144/api/ota_assets_url`（`{"url":"http://.../custom_assets.bin"}`）
-  - 服务端版本检查：`POST http://192.168.1.144/api/ota_check`
-  - 底盘/动作/电源控制：`POST /api/move`、`POST /api/power`、`POST /api/calibrate`、`POST /api/probe`、`POST /api/reboot`
-- **双云容灾**：固件 `v3.2.0` 优先 3 秒超时连接本地 `192.168.1.6:8003`，失败自动切换至云端 `https://bian.hclogo.cn/xiaozhi/ota/` ➔ `wss://bian.hclogo.cn/xiaozhi/v1/`。
-- **远程开机（WoL）**：固件内置 `self.system.wake_pc` MCP 工具，向宿主机广播魔术包。
-
-### 3.2 宿主机 PC 与服务端口分配
-- **宿主机**：Windows 11，华硕 Z690 主板（Intel I225-V，局域网 IP `192.168.1.6`，MAC `A0:36:BC:B9:23:62`，已开启 WoL）
-- **端口规划**：
-  - `0.0.0.0:8000`（WebSocket 语音流）与 `0.0.0.0:8003`（HTTP OTA）：由 Windows `tcp_forwarder.py` 监听并转发到 WSL Ubuntu 中的 `xiaozhi-server`
-  - `0.0.0.0:8010`：**Bian Hub V3.0**（`pc_control_agent.py`）统一同源网关：
-    - `GET /`：托管中文贾维斯 HUD（`bian-app/index.html`），彻底消除 CORS
-    - `GET /api/overview`：聚合电脑 CPU/内存/磁盘/窗口 + 小车状态 + 本地/云端服务健康度
-    - `GET/POST /api/rover/*`：同源反向代理到 `http://192.168.1.144/api/*`，含 `POST /api/rover/wake_pc`
-    - `GET /api/screen.jpg`：实时桌面 JPEG 回传（锁屏时自动返回优雅提示图）
-    - `POST /api/pc`：键鼠、中文输入、软件启停、音量/媒体、电源、带安全护栏的 PowerShell、多模态看屏
-    - `POST /api/chat`：自然语言指令与状态查询入口
-  - `gcp-tokyo:18010`：由 `bian_server_daemon.py` 自动维护 `ssh -N -R 18010:127.0.0.1:8010 gcp-tokyo`，供公网 `https://bian.hclogo.cn/app/` 访问。
-
----
-
-## 4. AI 大脑核心模块（`xiaozhi-server`）
-
-- **双模型智能路由**（`core/providers/llm/openai/openai.py`）：
-  - 日常闲聊主模型：国内低延迟 `Qwen/Qwen2.5-7B-Instruct`
-  - 智能体工具 / 视觉看屏 / 深度思考模型：`gemini-4-hydrogen-low`（AG 接口），两者互为自动兜底
-- **6 大原生电脑/视觉/自我感知工具**（`plugins_func/functions/bian_pc_agent_tools.py`，已在 `data/.config.yaml` 的 `Intent.function_call.functions` 启用）：
-  - `pc_see_screen`、`pc_control_mouse_keyboard`、`pc_manage_app`、`pc_run_shell`、`pc_power_control`、`bian_self_awareness`
-- **极速听觉与指向性过滤**：
-  - `core/utils/addressee_detector.py`：0ms 快速放行 + 防误触发
-  - `data/.config.yaml`：`min_silence_duration_ms: 260`，提升打断与响应流畅度
-
----
-
-## 5. 常用开发、编译、打包与运维命令
-
-### 5.1 本地全套服务守护（推荐）
-- 入口：`C:\Users\HCLG\Projects\xiaozhi-server\.venv\Scripts\python.exe C:\Users\HCLG\Projects\xiaozhi-server\bian_server_daemon.py`
-- 说明：一条命令自动拉起 `tcp_forwarder.py`、`pc_control_agent.py`（Bian Hub `:8010`）、`ssh -R 18010` 隧道和 WSL `xiaozhi-server`（`app.py`）。
-- 日志目录：`C:\Users\HCLG\Projects\xiaozhi-server\tmp\`（`bian_daemon.log`、`pc_agent.log`、`xiaozhi_server.log`、`tcp_forwarder.log`、`cloud_tunnel.log`）。
-
-### 5.2 固件开发、编译与一键无线 OTA 完整流程（无需插 USB）
-
-1. **在固件仓拉分支并提升版本号**：
-   - 进入 `C:\Users\HCLG\Projects\xiaozhi-esp32`，按分支规范从 `origin/main` 创建 `codex/<任务名>`。
-   - 核对并递增 `C:\Users\HCLG\Projects\xiaozhi-esp32\CMakeLists.txt` 第 12 行的 `set(PROJECT_VER "3.x.x")`（当前线上为 `3.2.0`）。
-   - 板级核心代码位于 `main/boards/bread-compact-wifi-lcd/`（含 `rover_ota_server.cc`、`rover_chassis.cc`、`compact_wifi_board_lcd.cc` 等）。
-2. **在 WSL Ubuntu 中使用 ESP-IDF v6.1 编译固件**：
-   ```powershell
-   wsl -d Ubuntu bash -c "source /opt/esp/esp-idf/export.sh && cd /mnt/c/Users/HCLG/Projects/xiaozhi-esp32 && idf.py build"
-   ```
-   - 编译产物路径：`C:\Users\HCLG\Projects\xiaozhi-esp32\build\xiaozhi.bin`
-3. **升级前检查机器人在线状态（只读）**：
-   ```powershell
-   C:\Users\HCLG\Projects\xiaozhi-server\.venv\Scripts\python.exe C:\Users\HCLG\Projects\bian-avatar-hardware\scripts\ota_upgrade_rover.py --check-only
-   ```
-4. **一键无线 OTA 刷写并自动校验分区切换（A/B 双分区防变砖）**：
-   ```powershell
-   C:\Users\HCLG\Projects\xiaozhi-server\.venv\Scripts\python.exe C:\Users\HCLG\Projects\bian-avatar-hardware\scripts\ota_upgrade_rover.py --bin C:\Users\HCLG\Projects\xiaozhi-esp32\build\xiaozhi.bin --ip 192.168.1.144
-   ```
-   - 脚本会自动绕过本机系统代理（防止 Mihomo 劫持局域网请求）、校验 ESP32 固件头 `0xE9`、上传 `.bin` 到 `POST http://192.168.1.144/api/ota`、等待小车重启并验证 `running_partition` 已在 `ota_0` ↔ `ota_1` 间成功翻转、`version` 已更新、`pca9685_online: true`。
-   - **备用方式**：也可直接在浏览器打开 `http://192.168.1.144/` 或桌面贾维斯 HUD `http://127.0.0.1:8010/` 上传 `xiaozhi.bin`。
-   - **极少数离线救砖兜底（USB 线刷）**：仅当设备无法连 Wi-Fi 时接 USB 串口，在 WSL/本机用 `idf.py -p <COM口> flash` 烧录。
-5. **OTA 验收通过后再合入固件仓 `main`**：
-   - 将 `xiaozhi-esp32` 任务分支推送并合入 `origin/main`，汇报中分开写明「固件代码合入 SHA」与「实机 OTA 版本/分区验证结果」。
-
-### 5.3 重新打包桌面 `.exe`（贾维斯控制台）
 ```powershell
-cd C:\Users\HCLG\Projects\bian-app
-pyinstaller --onefile --noconsole --name Bian_Jarvis_App bian_jarvis_launcher.py
-Copy-Item dist\Bian_Jarvis_App.exe C:\Users\HCLG\Desktop\Bian_Jarvis_App.exe -Force
+$b = "$env:LOCALAPPDATA\BianV5"
+$v = "$b\releases\integration-01"
+$py = "$v\.venv\Scripts\python.exe"
+$env:DOTNET_ROOT = "$b\sdk-pinned"
+$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
+Get-Process Bian_Desktop_V4 -ErrorAction SilentlyContinue | Select-Object Id,Path,Responding
+Invoke-RestMethod http://127.0.0.1:18110/ready -NoProxy | Select-Object runtime,ready,bridge,pairing_protocol
+# 未运行时从桌面快捷方式启动，或在交互式 pwsh 中运行
+# & "$b\Start-BianV5.ps1"
 ```
 
----
+- 17:02 核实 localhost:18110 为 standalone，ready=true、bridge=false、pairing_protocol=offline。仅本机独立模式，无本机通用模型、机器人配对或云端桥，云端面板须本人授权。未开启远程应用、运动或共享。旧 8010 仍供实机使用。两版并存时热键可能由旧版占用。
+- 入口 Start-BianV5.ps1 设置受信来源 https://bian-chat.hclogo.cn 和独立 .NET，调用 runtime/ops/windows.ps1 -Personal。启动时生成临时桌面令牌，不落盘。安装目录自有 data/hub.toml、data/hub.sqlite、checksums.json。首启进程为提交前同源构建，元数据标 3aeefede。已重编 5.0.0+b41e2d0 并验证渲染，因旧进程锁定目录，安装版启动脚本指向 dist/b41e2d0 下的同名 EXE，下一次从托盘完整退出后启动生效。仓内脚本仍使用标准 dist/desktop。不要强杀同名旧进程。
+- Python 3.12.14，依赖按 runtime/requirements.lock 校验，aiohttp 3.14.5、psutil 7.2.2。独立 SDK 8.0.428，Desktop Runtime 8.0.34。系统 8.0.400 不符合 global.json。软件包可从本机 wheels 目录离线准备。新发行用 scripts/bian_kit.py 和 docs/OPERATIONS.md，不将安装目录、二进制、私有配置提交。
 
-## 6. 本地敏感凭据位置索引（严禁提交到 Git）
+## SSH 登录和云端
 
-新会话如需读取认证信息，直接从以下本地文件读取，**切勿硬编码或提交进仓库**：
-- `C:\Users\HCLG\Projects\xiaozhi-server\data\.config.yaml`：LLM（Qwen / AG）、ASR、TTS 及插件配置
-- `C:\Users\HCLG\Projects\xiaozhi-server\data\pc_agent_token.txt`：Bian Hub `:8010` 的局域网/公网 Bearer Token（`127.0.0.1` 本机回环免鉴权）
-- `C:\Users\HCLG\.ssh\config`：`gcp-tokyo` 云服务器连接配置与私钥路径
+在有授权的原 Windows 用户环境中使用 OpenSSH，别名由用户目录 .ssh/config 管理，依赖已有代理或私钥。禁止打印或复制私钥、软件码、令牌、数据库内容和完整配置。换机需先让管理员配置本人 SSH 权限并核实主机指纹。禁止忽略主机密钥校验。
 
----
+```powershell
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes vultr-main 'date -Is; systemctl is-active bian-web-e102106; systemctl show bian-web-e102106 -p WorkingDirectory -p ActiveEnterTimestamp'
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes vultr-biz 'date -Is; docker ps --format "{{.Names}}" | grep bian'
+```
 
-## 7. 环境已知坑点与避坑清单
+- 当前主机是 vultr-main，业务机 vultr-biz。旧 gcp-tokyo 文档已过时。业务机 bian-control-hub 容器不能当作新版设备网关。主机系统时间 UTC，换算北京时间加 8 小时。
+- https://bian-chat.hclogo.cn/companion/ 是生产软件站点。OpenResty 配置在 /opt/1panel/www/conf.d/bian-chat.hclogo.cn.conf。反代至回环 18371。生产服务 bian-web-e102106.service，目录 /opt/bian-web-e102106/app，入口 server/bian_runtime.py，启动逻辑在上级 ops/live_launch.py。私有状态根目录 /var/lib/bian-web-e102106/private。旧手控 https://bian.hclogo.cn/app/ 与 OpenClaw 共域，不能整站覆盖。
+- 12 月 25 日 14:37 生产服务启动。12 月 26 日复核软件模式开启，gateway_inference=off，bridge、move、share_context 关闭，Qwen、AG 分别有配置，未验证本人登录、实际回复或计费。服务名 e102106 不等于发行提交。生产 bian_owner.py、bian_remote.py、runtime/companion/app.js 和 index.html 与 b1b71d25 不同。生产有 owner_target、change_owner、owner_grants 等长期授权逻辑。V5 又调整了 bian_dialogue.py、bian_gateway.py。先保留并验证生产差异，不能删除长期授权、重签码、清站点数据、修改过期时间或用旧备份覆盖最新撤权及额度账本。
+- 隔离测试在 vultr-main 的 /opt/bian-v5-stage-20261226，candidate 是筛选后的测试源码，不是完整发行包。独立 .venv、opus/usr/lib/x86_64-linux-gnu/libopus.so.0、final.log。用 systemd 临时非特权进程、PrivateNetwork 和 PrivateTmp 运行，没有常驻设备服务、没有公开新端口。测试身份不允许上线。
 
-1. **Shell 语法**：Windows 默认终端为 **PowerShell 5.1**，不支持 `&&` / `||`，命令串联请用 `;`。
-2. **后台进程保活**：在自动化终端中启动 `bian_server_daemon.py` 时必须作为独立后台守护进程启动，否则命令退出会连带清理子进程。
-3. **锁屏截屏**：Windows 锁屏时 GDI 截屏会受系统保护，Bian Hub 已处理为返回锁屏提示图（HTTP 200），解锁桌面即恢复实时画面。
-4. **GCP 东京资源限制**：`gcp-tokyo` 内存约 3.8 GiB、磁盘空间偏紧（此前剩余 ~5.1 GB），云端部署务必使用轻量依赖（如 CPU 版 PyTorch），并定期清理临时文件与日志。
-5. **分支与多仓同步**：所有变更严格按 [AGENTS.md](./AGENTS.md) 与 [DEVELOPMENT_WORKFLOW.md](./DEVELOPMENT_WORKFLOW.md) 走 `codex/<任务名>` 分支合入 `main`。
+## 开发、验收与回退
+
+```powershell
+git status -sb
+git worktree list
+git fetch origin main
+# 替换下面的任务名和新目录名，避免覆盖已有分支
+git worktree add --no-track -b codex/任务名 ../bian-新目录 origin/main
+# 进入新目录后按需运行
+& $py -B scripts/check_bian_runtime.py
+& $py -I -B -X utf8 tests/test_bian_release_isolation.py
+# 仅涉及桌面时，输出到新目录
+# dotnet publish bian-app/native/Bian.csproj -c Release -o <新发行目录>
+git diff --check
+git diff --cached --check
+```
+
+每次只暂存任务文件并更新本文，提交、推送任务分支，合入前再次 fetch，按 AGENTS.md 用 PR 或 --no-ff 合并，禁止强推。合入后核对远端 main 包含变更。项目根目录留有私人配置、临时产物和历史录音风险，不要 git add 全目录。代码、云端、本机、实机四层分别报告。
+
+已测记录：独立导入闭包 30 模块，空目录 Hub 启动、未授权拒绝、合成问候、独立时钟不调用模型。Windows WPF 编译和 --verify 渲染通过，核心回归 64 项中 63 通过、1 跳过。Windows 早期整套 477 项有 27 失败、42 错误、25 跳过，涉及 Linux 权限、编译器、工作进程、语音依赖及当时的旧快答测试，后者已修复。未宣称 Windows 整套通过。Linux 最终隔离回归 526 项，518 通过、8 跳过。模拟与合成测试均不代替真实设备。默认不要重复全量测试。
+
+剩余顺序与验收：
+1. 云端生产差异归并和临时授权迁移验证。旧软件站点同源可登录、原授权与撤权保持、预算不重置。失败保留现网原包。
+2. 同仓分端打包，独立设备网关、新实例私有状态、单车注册、受信 HTTPS/WSS、Windows 主动桥和 bian-pair-v2。软件专用模式不能直接开启设备服务。两实例不可共写数据库、抢同一桥、复用令牌或隐式共享身份。先测试代理与撤销，再本人确认新候选。
+3. 迁移独立 ASR、TTS、唤醒、打断、显示和模型降级。实测电脑断开时真人语音、真实播放、下一次恢复和不重复执行。Windows 电脑能力由独立 Hub 授权，模型无直接执行权。
+4. 与 OTA 及陪伴工作线合流。先核对签名、分区、恢复介质、手控等价、独立停机和资源兼容。现场凭据与升级许可缺失则 HOLD。联调跨端临时口令、任务回执、表情与视频场景。
+5. 各端留可恢复版本，先分端切换。失败时仅停本次新版、恢复匹配路由与配置，授权和预算不倒退。完成真实接管、重启、断网、退回演练及 72 小时稳定性后，再关闭旧守护、转发、隧道和旧 OTA 入口，复验后归档。禁止删除共享 WSL、Python、用户资料或并行会话目录。
+
+参考 docs/V5_RELEASE.md、docs/OPERATIONS.md、docs/BIAN_RUNTIME.md、docs/MODEL_FREE.md、docs/OTA_READINESS.md、docs/ACCEPTANCE.md。旧版手册仅作历史对照，可 git show 4a4e044:AI_SESSION_HANDOFF.md。
