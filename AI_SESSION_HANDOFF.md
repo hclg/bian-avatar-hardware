@@ -1,12 +1,33 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 00:15 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 00:20 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**00:20:38 实机反馈无提示和回复**。12月27日 00:16:53 断开快照 1006，received=decoded=272、segments=1、listens=1、replies=0。板端累计 wakes=starts=1，sent=283，随后自动重连。出现识别或路由无回复，未确认根因。00:19:42 USB 核实 ota_0 5.0.4 序列9 VALID、ota_1 5.0.3 序列8 VALID 读回匹配。下一版 5.0.5 用本机 SAPI Huihui 固定“我在”合成资源（不是录音，24k mono s16le，约 543ms 含前后静音），960 样点分块输出并累计 cues 和 outputs，唤醒阈值 20 调到 16，监测误唤醒，保持 30 秒硬限。写 ota_1，保留 5.0.4。
+
+**00:16:34 断线恢复实测通过**。00:16:26 确认 detector=1 且 listens/received/wakes 均为 0 后重启 bian-device。8 秒内恢复 bridge=true、device=true，新进程 ws_auth=hello=1，板端 reconnects=1、local_frames=7710、read_failed=sent=0。未人为唤醒，未重启机器人，未恢复收音权限。未验证真人响应。
+
+后续只读诊断，在终端 ssh vultr-main 后执行以下整段。凭据由 systemd 注入，不要打开 env 文件。仅看技术计数，禁止记录原始内容。at 为 UTC Unix 秒。板端统计约 5 秒上报，按本次开机累计，网关 received 等按连接累计。最近断开记录只在该服务进程内存中。若已离线，当前接口 503，查第二条。
+```bash
+systemd-run --quiet --wait --pipe --collect --property=EnvironmentFile=/etc/bian-device/gateway.env python3 -I -B - <<'PY'
+import os, urllib.request as u, json
+for suffix in ("", "?last=1"):
+    try:
+        req=u.Request("http://127.0.0.1:18400/bian/uplink"+suffix,headers={"Authorization":"Bearer "+os.environ["BIAN_LINK_TOKEN"]})
+        with u.urlopen(req,timeout=2) as f:
+            s=json.load(f)
+        info=(s.get("last_disconnect") or {}) if suffix else s
+        print("last" if suffix else "live", {k:info[k] for k in ("at","code","board","listens","received","decoded","segments","replies") if k in info})
+    except Exception as e:
+        print(type(e).__name__,getattr(e,"code",None))
+PY
+```
+判读顺序：local_frames 待机每秒约增 100 只代表读到数据，不能证明声音有效。呼叫后 wakes 不变应查模型命中、有效输入和唤醒词；wakes 增长而 starts 无变化查播放排空与授权；starts 增长后按 captured、encoded、sent、received、decoded、segments、replies 顺序定位。replies 代表发出首包，不证明实机喇叭出声。
 
 **00:15:30 5.0.4 试启动中**。00:14:58 工位 RAM 收到 NEW、SPI 正常，00:15:16 网关在线，00:15:26 设备页可见彼岸机器人、已配对在线、急停入口，旧 Rover 标题不再显示。00:15:14 至 00:15:29 板端 local_frames 从 348 增至 1848，detector=1，read_failed=0，sent=0，待机仅本地处理。公开匿名发现 403、设备/Hub 401、旧 app 410、companion 200。00:17:59 前不复位。待真实语音、断线自动恢复、重启双槽验证。
 
