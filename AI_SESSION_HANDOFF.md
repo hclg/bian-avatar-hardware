@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 00:12 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 00:15 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**00:15:30 5.0.4 试启动中**。00:14:58 工位 RAM 收到 NEW、SPI 正常，00:15:16 网关在线，00:15:26 设备页可见彼岸机器人、已配对在线、急停入口，旧 Rover 标题不再显示。00:15:14 至 00:15:29 板端 local_frames 从 348 增至 1848，detector=1，read_failed=0，sent=0，待机仅本地处理。公开匿名发现 403、设备/Hub 401、旧 app 410、companion 200。00:17:59 前不复位。待真实语音、断线自动恢复、重启双槽验证。
+
+**00:14:16 现场**。网关 2f22a44 于 00:12:47 上线，回退文件 /opt/bian-v5-stage-20261226/pre-2f22a44.service。WPF 5.0.1+2f22a44 发布并 --verify 渲染通过，旧版正常退出。安装版 runtime/ops/windows.ps1 指向 dist/2f22a44，手动执行 $env:LOCALAPPDATA\BianV5\Start-BianV5.ps1 已启动。回退退出桌面并恢复 BianV5\verify\wpf-2f22a44\before.ps1 到安装版 runtime/ops/windows.ps1，重启同一入口。5.0.4 双构建一致、验签通过，ota_0 读回一致，原槽及引导记录 7/8 未变。
 
 **00:12 开发**。固件 fe4c1ab 主机 voice_path 验证和 RAM 限槽构建通过，双构建中。网关 /bian/uplink?last=1 仅原受权桥可查最近一次断开时间、关闭码、数字统计，内存仅一条，重启清空。当前 /bian/uplink 仍在离线时 503，board 含 detector/local_frames/wakes/starts/captured/read_failed/encoded/sent/dropped/reconnects 和接收时间，replies 仅首个真实音频包发送后计数。test_bian_names.Status.test_board_stats_numeric_only_and_last_disconnect 通过。Windows 5.0.1 页面与侧栏用 V5 pairing 状态，移除旧 /app/ 提示和轮询，不改急停保护。未部署。
 
