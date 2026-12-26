@@ -116,6 +116,10 @@ class Codec:
             yield out.raw[:n]
 
 
+class UtteranceTooLong(ValueError):
+    pass
+
+
 class Segment:
     """Energy endpointing only. No speaker recognition or acoustic echo cancellation."""
 
@@ -171,7 +175,7 @@ class Segment:
             self.audio = self.audio[-6400:]
         if len(self.audio) > 16000 * 2 * 15:
             self.clear()
-            raise ValueError("utterance too long")
+            raise UtteranceTooLong("utterance too long")
         return self.voice_ms and self.silent_ms >= 420
 
     def flush(self):

@@ -24,7 +24,7 @@ import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
 from aiohttp import ClientError, WSMsgType, web
 from bian_link import PAIRING_PROTOCOL, Broker, authenticated, record, secret
-from bian_media import Codec, Segment, frame, unframe
+from bian_media import Codec, Segment, UtteranceTooLong, frame, unframe
 from bian_meter import Meter
 from bian_limits import Deliveries
 from bian_speech import PendingSpeech
@@ -406,7 +406,8 @@ class Gateway:
                 # One volatile numeric snapshot. Never store media, text or identity.
                 self.last_disconnect = dict(at=int(time.time()), code=ws.close_code or 0,
                     received=peer.rx_frames, decoded=peer.decoded_frames, segments=peer.segments,
-                    listens=peer.listens, replies=peer.replies, board=peer.board_stats)
+                    listens=peer.listens, replies=peer.replies, board=peer.board_stats,
+                    stages=dict(peer.stages))
             peer.control.invalidate()
             peer.cancel()
             if watcher:
@@ -501,6 +502,8 @@ class Voice:
         self.session = uuid.uuid4().hex
         self.trace = Timeline() if gateway.cfg.get("voice_timing") is True else None
         self.uplink = "unknown"
+        self.stages = dict(overlong=0, empty=0, recognized=0, ignored=0, failed=0, synthesis_failed=0)
+        self.discard_capture = False
         self.board_stats = None
         self.listens = self.replies = 0
         self.rx_frames = self.decoded_frames = self.playback_frames = 0
@@ -651,7 +654,8 @@ class Voice:
                     voice_brakes=self.brake_requests, board_acks=self.brake_acks,
                     abort_revocations=self.abort_revocations)
         if self.board_stats is not None:
-            info.update(board=self.board_stats, listens=self.listens, replies=self.replies)
+            info.update(board=self.board_stats, listens=self.listens, replies=self.replies,
+                        stages=dict(self.stages))
         if self.trace:
             info["timing"] = self.trace.report()
         return info
@@ -938,8 +942,22 @@ class Voice:
                     _, done = self.receive_audio(msg.data, self.barge, self.task)
                     if done:
                         self.finish_playback_input()
-                elif self.listening and not self.playing:
-                    pcm, done = self.receive_audio(msg.data, self.segment)
+                elif self.listening and not self.playing and not self.discard_capture:
+                    try:
+                        pcm, done = self.receive_audio(msg.data, self.segment)
+                    except UtteranceTooLong:
+                        if (self.uplink != "button-half-v1"
+                                or self.g.providers.guard or self.g.cfg.get("asr", {}).get("engine") != "vosk"):
+                            raise
+                        # Never interpret the suffix of an overlong command. Keep
+                        # transport and stop controls alive until a fresh listen.
+                        self.stages["overlong"] += 1
+                        self.discard_capture = True
+                        self.wake_until = self.manual_until = 0
+                        self.forget_read()
+                        self.retire_keyword()
+                        await self.interrupt(defer=True)
+                        continue
                     model = self.g.providers.recognizer
                     if model and self.segment.voice_ms:
                         if self.recognition is None:
@@ -961,6 +979,9 @@ class Voice:
                           "read_failed", "encoded", "sent", "dropped", "reconnects")
                 if all(type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff for k in fields):
                     self.board_stats = {k: obj[k] for k in fields}
+                    for k in ("cues", "outputs"):
+                        if type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff:
+                            self.board_stats[k] = obj[k]
                     self.board_stats["at"] = int(time.time())
                 continue
             if kind == "manual_ack":
@@ -1004,6 +1025,7 @@ class Voice:
                     self.retire_keyword()
                     await self.interrupt(defer=True)
                     self.keyword_until = time.monotonic()+6
+                    self.discard_capture = False
                     self.listens += 1
                     self.listening = True
                     self.keyword_start = True
@@ -1108,6 +1130,8 @@ class Voice:
                 await asyncio.shield(brake)
                 status = "ignored"
                 return
+            if audio:
+                self.stages["recognized" if text.strip() else "empty"] += 1
             speaker = evidence.pop("speaker", None)
             if speaker and self.speaker and speaker != self.speaker:
                 self.history.clear()
@@ -1279,6 +1303,7 @@ class Voice:
                 ValueError,
                 KeyError,
             ):
+                self.stages["synthesis_failed"] += 1
                 # A synthesis fault must not repeat an action or hide its actual result.
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
@@ -1302,6 +1327,8 @@ class Voice:
                 await self.send("tts", state="stop")
                 self.playing = False
         finally:
+            if audio and status in ("ignored", "unavailable", "failed"):
+                self.stages["ignored" if status == "ignored" else "failed"] += 1
             turn.defer(status)
 
     def voice_status(self):

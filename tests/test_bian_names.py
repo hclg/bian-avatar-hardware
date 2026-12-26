@@ -48,6 +48,34 @@ class Status(unittest.IsolatedAsyncioTestCase):
         if paired:
             await self.pair()
 
+    async def test_overlong_rover_discards_suffix_until_new_listen(self):
+        import asyncio
+        from bian_media import Codec, frame
+        await self.start()
+        peer = self.g.active
+        peer.uplink = "button-half-v1"
+        self.g.cfg["asr"] = {"engine":"vosk"}
+        dev = Codec(self.g.cfg.get("libopus"), peer.codec.duration, device=True)
+        self.addCleanup(dev.close)
+        packet = frame(peer.version, next(iter(dev.encode(bytes(1920)))))
+        async def wait_until(done):
+            async with asyncio.timeout(2):
+                while not done():
+                    await asyncio.sleep(.01)
+        await self.sock.send_json(dict(type="listen",state="detect"))
+        await wait_until(lambda:peer.listens == 1)
+        peer.segment.audio.extend(bytes(480000))
+        peer.segment.voice_ms = peer.segment.strong_ms = 120
+        await self.sock.send_bytes(packet)
+        await self.sock.send_bytes(packet)
+        await wait_until(lambda:peer.rx_frames == 2)
+        self.assertEqual((peer.stages["overlong"],peer.decoded_frames,peer.segments),(1,1,0))
+        self.assertFalse(peer.wake_until)
+        await self.sock.send_json(dict(type="listen",state="detect"))
+        await self.sock.send_bytes(packet)
+        await wait_until(lambda:peer.decoded_frames == 2)
+        self.assertFalse(peer.discard_capture)
+
     async def test_board_stats_numeric_only_and_last_disconnect(self):
         import asyncio
         await self.start()
