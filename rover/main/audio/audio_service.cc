@@ -2,6 +2,7 @@
 #include "voice_path.h"
 #include <esp_log.h>
 #include <cstring>
+#include <cmath>
 
 #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)                                        \
     (esp_ae_rate_cvt_cfg_t) {                                                                \
@@ -825,6 +826,27 @@ void AudioService::EnableDeviceAec(bool enable) {
 }
 
 void AudioService::SetCallbacks(AudioServiceCallbacks& callbacks) { callbacks_ = callbacks; }
+
+void AudioService::PlayWakeCue() {
+    // One contiguous PCM buffer. No demux, Opus decoder or network dependency.
+    // Leave one I2S DMA ring of silence before the drain event opens the mic.
+    const int rate = codec_->output_sample_rate();
+    const int count = rate * 150 / 1000;
+    AudioTask cue{};
+    cue.type = kAudioTaskTypeDecodeToPlaybackQueue;
+    cue.pcm.resize(count + AUDIO_CODEC_DMA_DESC_NUM * AUDIO_CODEC_DMA_FRAME_NUM);
+    for (int i = 0; i < count; ++i) {
+        const float t = float(i) / rate;
+        const float envelope = sinf(3.14159265f * i / (count - 1));
+        cue.pcm[i] = static_cast<int16_t>(11000.f * envelope * envelope *
+            sinf(6.28318531f * t * (540.f + 800.f * t)));
+    }
+    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
+    if (service_stopped_.load() || !IsPlaybackDrainedLocked()) return;
+    playback_drained_notified_ = false;
+    audio_playback_queue_.push_back(std::move(cue));
+    audio_queue_cv_.notify_all();
+}
 
 void AudioService::PlaySound(const std::string_view& ogg) {
     if (!codec_->output_enabled()) {

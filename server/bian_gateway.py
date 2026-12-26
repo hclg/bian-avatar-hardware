@@ -1420,7 +1420,18 @@ class Voice:
         if continuous and not continuous():
             raise asyncio.CancelledError()
         await self.send("tts", state="sentence_start", text=reply)
+        # Rover resets its decoder asynchronously on tts.start. Give the UI
+        # one frame to switch, then stay one frame ahead of playout.
+        paced = bool(pcm) and self.uplink == "button-half-v1" and not stream
+        if paced:
+            period = self.codec.duration / 1000
+            await asyncio.sleep(period)
+            deadline = time.monotonic()
         for packet in self.codec.encode(pcm):
+            if paced:
+                now = time.monotonic()
+                deadline = max(deadline, now)  # bound catch-up after a stall
+                await asyncio.sleep(max(0, deadline - period - now))
             if continuous and not continuous():
                 raise asyncio.CancelledError()
             if not self.valid():
@@ -1430,7 +1441,12 @@ class Voice:
                 self.reference.sent(packet)
             if turn.first_audio_ms is None:
                 turn.first_audio_ms = turn.elapsed()
-            await asyncio.sleep(self.codec.duration / 1000)
+            if paced:
+                deadline += period
+            else:
+                await asyncio.sleep(self.codec.duration / 1000)
+        if paced:
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
         if stream:
             return
         await self.send("tts", state="stop")
