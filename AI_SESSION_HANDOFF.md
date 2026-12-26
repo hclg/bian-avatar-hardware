@@ -1,19 +1,24 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 17:13 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 17:19 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
-**采用全新注册，禁止旧令牌迁移。** 17:16 在 vultr-main 预装独立设备包 9b1e28b、Python 3.12 和私有 libopus。只用唯一匹配的硬件标识，重新生成 UUID、独立设备和桥接凭据。设备注册库在 /etc/bian-device，受限线下交付目录 /var/lib/bian-enrollment 仅限 OTA 负责人使用。禁止展示、提交、重复签发或整块覆盖 NVS。尚未写车。首次启动因注册库父目录不可写失败，改为仅要求既有注册库可读，保留完整性检查与其他数据库可写检查。待验证后更新状态。
+## 最新进度与下一步（优先于旧快照）
 
- 2026-12-26 17:13，codex/bian-v5-cloud-auth 从 17c38e8 建立。已将下述四份生产代码按 Git 摘要核对后纳入单仓。没有修改现网、授权或用户库。隔离临时身份的 16 项远端授权测试通过，包括重启、按提供方隔离、撤销、失效、换码和拒绝旧页面凭证。Node 语法检查通过，未用本人身份验证网页和模型。不要重发码或默认开启外发。授权模式变更仅按本人确认的提供方单独操作。
+用户明确要求全新注册、不迁移旧设备凭据。codex/bian-v5-cloud-auth 从 17c38e8 开始，9b1e28b 收录生产站点四份授权源码和回归，18c5705 修复只读注册库检查。软件站点未换包，软件身份、网页资料、预算和授权库未修改。长期软件授权与设备身份严格隔离。
 
-- vultr-main 的 /opt/bian-v5-stage-20261226/auth-check 是隔离副本。tests/proxy_offline.py 采用仅允许 localhost 的回环解析器，解决 PrivateNetwork 仅回环时系统 DNS 无结果的问题，保留证书和域名校验。系统包解压到 tools/usr/bin/caddy，不注册服务。proxy.log 记录临时身份下 HTTPS 发现、设备 WS hello、bian-pair-v2 及拒绝路径，直连和反代一致，私有路径均 404。实际生产 OpenResty、真机、实声和授权续聊待验。
-- 未在 /etc/bian、/var/lib/bian、/opt/bian/current 找到既有设备部署。不得猜测设备标识或从旧日志提取令牌。按 rover/UPSTREAM.md 与 OTA 工作线核对独立强凭据及设备注册交接，不能用软件码。确认匹配前禁止切流或清旧依赖。需要完整的 ASR、TTS、libopus、受信证书、独立注册库与桥接授权。保持 move、共享、OTA 报价关闭，先测握手和实际出声。
+- 2026-12-26 17:18 北京时间，已在 vultr-main 安装并启用 bian-device.service。代码 /opt/bian/releases/18c5705（9b1e28b 包加只读注册库修复），独立 Python 3.12 和 libopus，专用低权限用户 bian-device，配置和只读注册库在 /etc/bian-device，systemd 单元在 /etc/systemd/system/bian-device.service。配置父目录无需给服务写权限。9b1e28b 不能直接回退运行，它在只读父目录下启动失败。标准源码清单见 scripts/bian_kit.py，设备精简包不含软件 UI。
+- OpenResty 在 /opt/1panel/www/conf.d/bian.hclogo.cn.conf 的 HTTPS 块加入 runtime/ops/openresty-device.inc 中三条精确路径。旧 /app/、/xiaozhi/ 和聊天站点保持原样。受信发现 https://bian.hclogo.cn/bian/discovery/ 转到回环 18403；设备 wss://bian.hclogo.cn/bian/device/v1/ 和电脑 wss://bian.hclogo.cn/bian/hub 转到回环 18400。未开放内部诊断。改前配置在 /opt/bian-v5-stage-20261226/pre-v5-bian.conf，仅用于差异对照。回退只移除这次新增三块，先 docker exec OpenResty nginx -t 后再优雅 reload。不要覆盖他人后续配置。
+- 已用唯一匹配的板级硬件标识和全新 UUID、设备密钥、桥密钥创建独立注册。没有复用旧授权、没有把测试身份上线。vultr-main 的 /var/lib/bian-enrollment 为仅管理员可读的线下交付目录。仅由 OTA 负责人借受控渠道准备新板配置，不得打印、提交、重签、整块覆盖在用 NVS 或向聊天粘贴。设备密钥与桥密钥严禁混用。设备未写入、没有开 OTA 报价。**不要重复注册。**
+- Windows 的桌面「彼岸 V5」已启动 b41e2d0 正式构建。用户专属 DPAPI 保护电脑桥凭据，Start-BianV5.ps1 仅在 Hub 启动时注入，桌面不继承。18110 和云端 18400 两侧均观察到 ready=true、bridge=true、pairing_protocol=compatible。云端 device=false、voice_configured=false、motion=false。电脑桥已通，未配对真车。当前禁用共享、运动、应用外部调用和升级报价。云端软件伴侣仍独立，不共享设备桥。旧 4.2 和 WSL 仍为在役语音。回退本机时退出 V5 托盘，恢复 data/local-only.toml 到 data/hub.toml，再用 Start-BianV5-local.ps1。不要强杀同名旧程序。
+- 关键验证已完成。临时身份授权 16 项通过，包括重启、按提供方隔离、撤销、旧页面失效及换码。node --check、只读注册库单测通过。/opt/bian-v5-stage-20261226/auth-check 是隔离测试目录，临时 Caddy 在 tools/usr/bin/caddy。tests/proxy_offline.py 只对测试 localhost 使用回环解析器，保留 TLS 校验，发现、WSS hello、桥接和拒绝路径通过。生产公网匿名访问新路径依次为 403、401、401，旧页面和聊天页均 200。云主机本地通过实际 TLS 入口带新注册身份查询发现返回 200，地址一致且无固件报价。此检查没有用模拟端冒充已连接的实机。生产站点登录、真人模型、设备出声未验。
+- 核对状态可执行 ssh vultr-main 'systemctl is-active bian-device bian-web-e102106'。只读云端回环 http://127.0.0.1:18400/health，只查看 ready、bridge、pairing_protocol、device、voice_configured、motion。不要输出服务环境或私人数据。停用新设备入口时先确认安全停机和回退，按需 systemctl disable --now bian-device，不动软件服务。
+- **下一步** 先与 OTA 工作线协调安全写入新身份和恢复手段，同时按 docs/LOCAL_VOICE.md 和 docs/BIAN_RUNTIME.md 准备独立中文 ASR/TTS、授权模型及额度。当前设备包只含基础依赖。开启 require_voice 前完成离线合成和音频复验，核对成本边界。真车接通后本人重新确认 Windows 候选；实测断开电脑后的语音、打断和恢复，再整合陪伴、显示、独立手控与停机。不要为追求进度恢复旧凭据或降低 TLS 要求。
 
-## 版本与现场快照
+## 历史基线（12 月 26 日 17:05 前）
 
 - 主仓 https://github.com/hclg/bian-avatar-hardware 。2026-12-26 17:04 已核对远端 main 包含合并提交 39485996deeba1a0c361d04a278e07d7b3d0f223。集成分支 codex/bian-v5-integration 提交 b41e2d05be542df55768ca695238e446871a197f，父提交 3aeefede 和 2150fd37，含 codex/bian-chat-receipts 的 b1b71d25。后续文档分支 codex/bian-v5-handoff。实时主线用 git ls-remote 核实。
 - 此轮解决 9 处合并冲突。新版桌面 5.0.0，独立单实例标识，启动器校验本次 launch 与 runtime，保留新版认证和云端面板，快捷问候与北京时间逻辑进入独立模块。旧镜像不在独立发行清单。源码仍有历史兼容和未迁移功能。
@@ -22,7 +27,7 @@
 - 旧固件历史仓 xiaozhi-esp32 的 main 为 912f021。12 月 26 日 16:01 本地发现日志上报 3.2.0，12:13 有真实配对语音会话，12:16 断开。未直接查询运行槽、编译标识、镜像摘要和资源版本。候选 rover/ 也可能标 3.2.0，默认禁动，不能据版本号认定相同或直接刷写。
 - 本次没有刷机、行驶、改现网授权、切机器人路由、停旧服务或清理旧依赖。旧版桌面 4.2、8010 Hub、8000/8003 转发和 WSL app.py 保留。上次核实旧云端两个小智入口均为 502，旧手控网页 200。旧 SSH 隧道持续重试。
 
-## 本机独立运行
+## 本机独立运行（命令仍适用，状态见顶部）
 
 桌面快捷方式「彼岸 V5.lnk」。Windows PowerShell 可按以下方式复核。不要读取会话正文或打印环境变量。
 
@@ -39,7 +44,7 @@ Invoke-RestMethod http://127.0.0.1:18110/ready -NoProxy | Select-Object runtime,
 ```
 
 - 17:02 核实 localhost:18110 为 standalone，ready=true、bridge=false、pairing_protocol=offline。仅本机独立模式，无本机通用模型、机器人配对或云端桥，云端面板须本人授权。未开启远程应用、运动或共享。旧 8010 仍供实机使用。两版并存时热键可能由旧版占用。
-- 入口 Start-BianV5.ps1 设置受信来源 https://bian-chat.hclogo.cn 和独立 .NET，调用 runtime/ops/windows.ps1 -Personal。启动时生成临时桌面令牌，不落盘。安装目录自有 data/hub.toml、data/hub.sqlite、checksums.json。首启进程为提交前同源构建，元数据标 3aeefede。已重编 5.0.0+b41e2d0 并验证渲染，因旧进程锁定目录，安装版启动脚本指向 dist/b41e2d0 下的同名 EXE，下一次从托盘完整退出后启动生效。仓内脚本仍使用标准 dist/desktop。不要强杀同名旧进程。
+- 入口 Start-BianV5.ps1 设置受信来源 https://bian-chat.hclogo.cn 和独立 .NET，调用 runtime/ops/windows.ps1 -Personal。启动时生成临时桌面令牌，不落盘。安装目录自有 data/hub.toml、data/hub.sqlite、checksums.json。首启进程为提交前同源构建，元数据标 3aeefede。已重编 5.0.0+b41e2d0 并验证渲染，因旧进程锁定目录，安装版启动脚本指向 dist/b41e2d0 下的同名 EXE，17:18 已切换生效。仓内脚本仍使用标准 dist/desktop。不要强杀同名旧进程。
 - Python 3.12.14，依赖按 runtime/requirements.lock 校验，aiohttp 3.14.5、psutil 7.2.2。独立 SDK 8.0.428，Desktop Runtime 8.0.34。系统 8.0.400 不符合 global.json。软件包可从本机 wheels 目录离线准备。新发行用 scripts/bian_kit.py 和 docs/OPERATIONS.md，不将安装目录、二进制、私有配置提交。
 
 ## SSH 登录和云端
@@ -54,7 +59,7 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes vultr-biz 'date -Is; docker ps
 - 当前主机是 vultr-main，业务机 vultr-biz。旧 gcp-tokyo 文档已过时。业务机 bian-control-hub 容器不能当作新版设备网关。主机系统时间 UTC，换算北京时间加 8 小时。
 - https://bian-chat.hclogo.cn/companion/ 是生产软件站点。OpenResty 配置在 /opt/1panel/www/conf.d/bian-chat.hclogo.cn.conf。反代至回环 18371。生产服务 bian-web-e102106.service，目录 /opt/bian-web-e102106/app，入口 server/bian_runtime.py，启动逻辑在上级 ops/live_launch.py。私有状态根目录 /var/lib/bian-web-e102106/private。旧手控 https://bian.hclogo.cn/app/ 与 OpenClaw 共域，不能整站覆盖。
 - 12 月 25 日 14:37 生产服务启动。12 月 26 日复核软件模式开启，gateway_inference=off，bridge、move、share_context 关闭，Qwen、AG 分别有配置，未验证本人登录、实际回复或计费。服务名 e102106 不等于发行提交。生产 bian_owner.py、bian_remote.py、runtime/companion/app.js 和 index.html 与旧 b1b71d25 不同，本轮已核对同步。生产有 owner_target、change_owner、owner_grants 等长期授权逻辑。V5 又调整了 bian_dialogue.py、bian_gateway.py。后续发布仍需逐项复核，不能删除长期授权、重签码、清站点数据、修改过期时间或用旧备份覆盖最新撤权及额度账本。
-- 隔离测试在 vultr-main 的 /opt/bian-v5-stage-20261226，candidate 是筛选后的测试源码，不是完整发行包。独立 .venv、opus/usr/lib/x86_64-linux-gnu/libopus.so.0、final.log。用 systemd 临时非特权进程、PrivateNetwork 和 PrivateTmp 运行，没有常驻设备服务、没有公开新端口。测试身份不允许上线。
+- 隔离测试在 vultr-main 的 /opt/bian-v5-stage-20261226，candidate 是筛选后的测试源码，不是完整发行包。独立 .venv、opus/usr/lib/x86_64-linux-gnu/libopus.so.0、final.log。用 systemd 临时非特权进程、PrivateNetwork 和 PrivateTmp 运行，该隔离目录未启动常驻服务，生产设备实例另见顶部。测试身份不允许上线。
 
 ## 开发、验收与回退
 
@@ -78,8 +83,8 @@ git diff --cached --check
 已测记录：独立导入闭包 30 模块，空目录 Hub 启动、未授权拒绝、合成问候、独立时钟不调用模型。Windows WPF 编译和 --verify 渲染通过，核心回归 64 项中 63 通过、1 跳过。Windows 早期整套 477 项有 27 失败、42 错误、25 跳过，涉及 Linux 权限、编译器、工作进程、语音依赖及当时的旧快答测试，后者已修复。未宣称 Windows 整套通过。Linux 最终隔离回归 526 项，518 通过、8 跳过。模拟与合成测试均不代替真实设备。默认不要重复全量测试。
 
 剩余顺序与验收：
-1. 云端生产差异归并和临时授权迁移验证。旧软件站点同源可登录、原授权与撤权保持、预算不重置。失败保留现网原包。
-2. 同仓分端打包，独立设备网关、新实例私有状态、单车注册、受信 HTTPS/WSS、Windows 主动桥和 bian-pair-v2。软件专用模式不能直接开启设备服务。两实例不可共写数据库、抢同一桥、复用令牌或隐式共享身份。先测试代理与撤销，再本人确认新候选。
+1. 已完成云端生产差异归并和临时授权迁移验证。旧软件站点同源可登录、原授权与撤权保持、预算不重置。失败保留现网原包。
+2. 已完成基础设备分包、网关、单车注册、受信入口和 Windows 主动桥。尚缺真车认证与人工确认。软件专用模式不能直接开启设备服务。两实例不可共写数据库、抢同一桥、复用令牌或隐式共享身份。先测试代理与撤销，再本人确认新候选。
 3. 迁移独立 ASR、TTS、唤醒、打断、显示和模型降级。实测电脑断开时真人语音、真实播放、下一次恢复和不重复执行。Windows 电脑能力由独立 Hub 授权，模型无直接执行权。
 4. 与 OTA 及陪伴工作线合流。先核对签名、分区、恢复介质、手控等价、独立停机和资源兼容。现场凭据与升级许可缺失则 HOLD。联调跨端临时口令、任务回执、表情与视频场景。
 5. 各端留可恢复版本，先分端切换。失败时仅停本次新版、恢复匹配路由与配置，授权和预算不倒退。完成真实接管、重启、断网、退回演练及 72 小时稳定性后，再关闭旧守护、转发、隧道和旧 OTA 入口，复验后归档。禁止删除共享 WSL、Python、用户资料或并行会话目录。
