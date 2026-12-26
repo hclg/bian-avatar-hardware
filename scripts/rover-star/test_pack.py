@@ -63,5 +63,50 @@ class OfflinePack(unittest.TestCase):
                 PK["split"](bad)
 
 
+class DisplayLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.layout = runpy.run_path(str(Path(__file__).with_name("layout.py")))
+
+    def image(self, *, overlap=False, duplicate=False):
+        labels = self.layout["NAMES"]
+        index = dict(version=1, emoji_collection=[
+            {"name": n, "file": n + ".gif"} for n in labels])
+        files = {"index.json": json.dumps(index).encode(), "model": b"a", "font": b"b"}
+        files.update({n + ".gif": gif(1 if n in self.layout["MOUTHS"] else 6) for n in labels})
+        count = len(files)
+        table = bytearray()
+        payload = bytearray(4096 - PK["HEADER"].size - count * PK["ENTRY"].size)
+        first = len(payload)
+        for name, value in files.items():
+            off = first if overlap and name == "model" else len(payload)
+            key = "model" if duplicate and name == "font" else name
+            table.extend(PK["ENTRY"].pack(key.encode(), len(value), off, 180, 180))
+            payload.extend(b"ZZ" + value)
+            if name == "index.json":
+                payload.extend(b"\xff" * 128)
+        body = table + payload
+        return (PK["HEADER"].pack(count, sum(body) & 65535, len(body)) + body).ljust(PK["LIMIT"], b"\xff")
+
+    def test_explicit_still_only(self):
+        self.assertEqual(PK["frame_count"](gif(1), still=True), 1)
+        for data, flag in ((gif(1), False), (gif(8), True)):
+            with self.assertRaises(ValueError):
+                PK["frame_count"](data, still=flag)
+
+    def test_offset_layout(self):
+        files = self.layout["read_active"](self.image())
+        self.assertEqual(len(files), 33)
+        self.assertEqual(files["mouth_round.gif"][0], gif(1))
+
+    def test_overlap_or_duplicate_rejected(self):
+        for option in ("overlap", "duplicate"):
+            with self.assertRaises(ValueError):
+                self.layout["read_active"](self.image(**{option: True}))
+
+    def test_require_complete_recovery_image(self):
+        with self.assertRaisesRegex(ValueError, "recovery image"):
+            self.layout["plan"](b"short", b"", None)
+
+
 if __name__ == "__main__":
     unittest.main()

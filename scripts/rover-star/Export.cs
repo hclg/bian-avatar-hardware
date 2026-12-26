@@ -116,6 +116,15 @@ internal static class Export
             WriteAnimation(Path.Combine(args[1], name + ".gif"), frames);
             if (args.Length == 3) montage[name] = frames;
         }
+        // Dedicated, non-warped poses for the audio envelope controller. The
+        // original speaking.gif remains available for pre-rendered playback.
+        foreach (var (name, pose) in new[] { ("mouth_rest", Pose.Smile),
+                                             ("mouth_round", Pose.TalkO),
+                                             ("mouth_wide", Pose.TalkA) })
+        {
+            var still = Render(portraits[(int)pose], "mouth", 0, 1);
+            WriteAnimation(Path.Combine(args[1], name + ".gif"), new() { (still, 100) });
+        }
         if (args.Length == 3)
         {
             var sample = new List<(byte[], int)>();
@@ -125,7 +134,7 @@ internal static class Export
                 sample.AddRange(montage[key].Take(length));
             WriteAnimation(args[2], sample);
         }
-        Console.WriteLine($"Verified {Tracks.Count} animations, {Tracks.Values.Sum(t => t.Length)} frames, 180 x 180");
+        Console.WriteLine($"Verified {Tracks.Count} animations, {Tracks.Values.Sum(t => t.Length)} frames plus 3 mouth poses, 180 x 180");
     }
 
     static void Accent(DrawingContext dc, string name, int k, int count)
@@ -149,6 +158,7 @@ internal static class Export
         const string drop = "M0,-6 C-1,-3 -5,1 -4,3 C-2,7 2,7 4,3 C5,1 1,-3 0,-6Z";
         switch (name)
         {
+            case "mouth": break;
             case "neutral":
                 if (k is 5 or 10) Symbol(star, 153, 23, .64, Brushes.Gold);
                 break;

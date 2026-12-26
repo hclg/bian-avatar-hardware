@@ -9,7 +9,7 @@ from config.logger import setup_logging
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from core.utils.dialogue import Message
-from core.utils import bian_voice
+from core.utils import bian_voice, bian_display
 from core.utils.util import audio_to_data, audio_file_to_wav_bytes
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.wakeup_word import WakeupWordsConfig
@@ -69,7 +69,7 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
 
     # Discovery never sends transcripts or authorizes sharing. Do not delay MCP.
     if conn.device_id and not conn.need_bind:
-        asyncio.create_task(asyncio.to_thread(bian_voice.request, conn.device_id, "hello"))
+        asyncio.create_task(bian_display.discover(conn, bian_voice.request))
 
     # The device waits for the server hello before processing MCP messages.
     if features and features.get("mcp"):

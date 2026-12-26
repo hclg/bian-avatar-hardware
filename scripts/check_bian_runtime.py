@@ -11,10 +11,10 @@ def mapping(native_voice=False):
     for name in ("bian_apps.py", "bian_session.py", "pc_control_agent.py", "bian_server_daemon.py", "bian_server_switch.py"):
         yield ROOT / "server" / name, SERVER / name
     yield ROOT/"server/openai_llm.py", SERVER/"core/providers/llm/openai/openai.py"
-    for name in ("bian_voice.py", "rover_fast_cmd.py"):
+    for name in ("bian_voice.py", "rover_fast_cmd.py", "bian_display.py", "textUtils.py"):
         yield ROOT / "server" / name, SERVER / "core/utils" / name
-    yield ROOT/"server/helloHandle.py", SERVER/"core/handle/helloHandle.py"
-    yield ROOT/"server/receiveAudioHandle.py", SERVER/"core/handle/receiveAudioHandle.py"
+    for name in ("helloHandle.py", "receiveAudioHandle.py", "sendAudioHandle.py", "abortHandle.py"):
+        yield ROOT/"server"/name, SERVER/"core/handle"/name
     yield ROOT/"server/bian_pc_agent_tools.py", SERVER/"plugins_func/functions/bian_pc_agent_tools.py"
     for name in ("App.xaml", "App.xaml.cs", "Bian.csproj", "DesktopClient.cs",
                  "MainWindow.xaml", "MainWindow.xaml.cs", "Orbit.cs", "companion.py",
