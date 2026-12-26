@@ -64,9 +64,6 @@ std::string Ota::GetCheckVersionUrl() {
         ESP_LOGW(TAG, "Ignoring invalid saved OTA URL; using the default");
         url.clear();
     }
-    if (url.empty()) {
-        url = CONFIG_OTA_URL;
-    }
     return url;
 }
 
