@@ -215,6 +215,8 @@ class Gateway:
         self.delivery = Deliveries(budget.path, "gateway:" + (self.ident or "software")) if budget.limit else None
         self.meter = Meter(config.get("journal"), config.get("prices"), role="gateway")
         self.active = None
+        # Per-process totals only. A rover can close its socket between utterances.
+        self.rover_events = dict(discovery_auth=0, ws_auth=0, hello=0)
         self.software = bian_owner.Console(self, software=True) if software else None
         self.console = (self.software if self.software_only else
                         bian_owner.Console(self) if bian_owner.settings(config) else None)
@@ -313,13 +315,14 @@ class Gateway:
         )
 
     async def ota(self, request):
-        if not self.identify(request) or (
-            self.registry
-            and not identity.authorize(request, self.registry, self.ident)
-            and not self.cfg.get("legacy_discovery") is True
-        ):
+        if not self.identify(request):
+            raise web.HTTPForbidden()
+        proof = self.registry and identity.authorize(request, self.registry, self.ident)
+        if self.registry and not proof and self.cfg.get("legacy_discovery") is not True:
             raise web.HTTPForbidden()
         await request.read()
+        if proof:
+            self.rover_events["discovery_auth"] += 1
         # Preserve the provisioned WS credential in NVS. OTA identifiers are not secrets.
         response = {
             "websocket": {"url": self.endpoint, "version": self.version},
@@ -359,6 +362,7 @@ class Gateway:
         ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=20, compress=False)
         await ws.prepare(request)
         peer = Voice(self, ws, int(version))
+        self.rover_events["ws_auth"] += 1
         peer.proof = proof
         if peer.trace:
             peer.trace.loop.start()
@@ -378,6 +382,7 @@ class Gateway:
                 raise ConnectionError("registration expired")
             self.alias = self.pair_id(proof if self.registry else identity.digest(self.token))
             previous, self.active = self.active, peer
+            self.rover_events["hello"] += 1
             self.link.control = peer.control
             if previous:
                 previous.control.invalidate()
@@ -440,6 +445,7 @@ class Gateway:
                     pairing_protocol=("compatible" if self.link.compatible else
                                       "upgrade_required" if bridge else "offline"),
                     device=peer is not None,
+                    rover_events=dict(self.rover_events),
                     motion=False,
                 ),
                 status=503 if request.path == "/ready" and not ready else 200,
