@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 20:08 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 22:47 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**22:47**。scripts/rover_factory 改为 UART0 43/44 默认控制台，单独编译 IDF APP_BUILD_TYPE_RAM（~/bian-v5-stock/factory-uart/build/bian_factory.bin）。只读试载返回 BIAN-FACTORY-READY，已复位，未下发身份或写闪存。新版本在试启动状态下主动协商一次 WSS，不触发 listen，仍由原有效会话和音频参数检查决定是否标记 VALID。避免 180 秒内必须手动触发语音。须重新构建、签署，22366e9 仅作旧候选。
+
+**22:45**。Ubuntu ~/bian-v5-stock/source 对应 22366e9。isolated-500 下两套固件一致，临时签名/篡改拒绝/合成 NVS 验证通过。实用签名由原 Windows 账户新建专用密钥，%LOCALAPPDATA%/BianV5/recovery-20261226 中 rover-owner-v1.dpapi 仅用 CurrentUser 恢复，严禁输出或提交。rover-owner-v1.pub.pem 配合 IDF 6.1 的 scripts/build_rover.py --verify 已验过 bian-500-22366e9.signed.bin（2625536 字节，载荷一致）。备份同目录。断开后重新枚举 COM15，22:42 仍在旧 ota_1。ROM 只读核实板地址登记匹配，未开硬件 Secure Boot 或 Flash 加密。新增 scripts/rover_factory 仅供一次性 RAM 载入，不得刷入。首次内存握手无响应，未发送登记或写入。切换前先核对串口握手、槽位和签名。
 
 **20:08 USB 安装准备**。用户已明确接受 V5 暂时仅按键、禁动，先接通云。离线比较实机引导与活动应用均逐字节等同 Ubuntu ~/build_xiaozhi/build 归档，旧 sdkconfig 开启回退，未演练物理回退。已将新固件与登记生成器的身份命名空间分离为 bian_board、bian_ws 与 bian，避免旧版读取 V5 凭据，存量离线 CSV 只变更命名空间映射，不重签。首轮 b612102 不得刷入，改用隔离后的构建。构建在 Ubuntu ~/bian-v5-stock/source 干净检出，从同级 env-v5.sh 载入环境。
 
