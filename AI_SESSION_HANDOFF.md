@@ -1,12 +1,18 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-26 18:20 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-26 20:05 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**20:05 USB 备份完成**。用户再次确认读写和现场条件。CH343 COM15 实测 ESP32-S3 QFN56 v0.2，16 MiB 整片 16777216 字节，读完自动复位，20:05:32 旧版已重新联网。用 scripts/ota_preflight.py partitions 和 esptool 镜像校验确认新旧布局一致，引导器、ota_0 小智 3.1.0、ota_1 小智 3.2.0 校验通过，两条 OTA 记录为 VALID，当前运行 ota_1。未证明物理回退或正式签名。备份仅在本机 %LOCALAPPDATA%/BianV5/recovery-20261226/full-flash.dpapi，限原 Windows 用户用 ProtectedData.Unprotect 及 CurrentUser、空附加熵在受控内存恢复，已解密逐字节比对，移除临时明文。严禁上传，禁读私人内容。尚未写板。独立 Ubuntu SDK v6.1 全部 24 个子模块一致，28 项锁定组件通过 tests/rover_stock.py。字体组件 78/xiaozhi-fonts 仍在清单中，未沿用小智服务。源码归档缺 Git 记录，双构建改用下述分支的干净独立检出。
+
+**20:01 进行中**。主人确认允许读写，仍需先完成可恢复备份和独立新固件验收。19:58:45 在 COM15 发起 esptool 只读整片备份，未做写入。Windows 本人专属 ACL 目录 %LOCALAPPDATA%/BianV5/recovery-20261226，未验完前请勿重复占用端口。rover/CMakeLists.txt 改为 bian 5.0.0 区分旧车，历史验收不沿用。WSL Ubuntu 的 ~/bian-v5-stock 下 SDK fff9895c 已取回，子模块和组件正在准备，Python 3.12.16 已装全锁定依赖、IDF 检查通过，约束文件摘要符合。cd ~/bian-v5-stock && source env-v5.sh，源码 src-500 由 git archive 原始 LF 导出，工具只读复用匹配的 Xtensa、ULP 和 ROM。未发行或安装候选。
+
+**2026-12-26 19:57 新固件替换优先**。codex/bian-v5-board-replacement 基于 9f63e43。用户已明确用本仓 rover/ 直接替换旧工程，禁止开发旧固件兼容层，旧镜像只用于恢复。新功能在 V5 实现。Windows 在接线前仅 COM1，接线后新增 CH343 COM15，驱动正常，尚未打开串口或确认芯片。串口操作前确认 OTA 空闲、动力隔离和重启备份许可。Windows 只读工具为用户目录 .espressif/python_env/idf5.3_py3.11_env/Scripts/python.exe -I -B -m esptool（4.8.1）。不要打印标识、内存或 NVS，不上传备份。WSL Ubuntu 独立备料目录 ~/bian-v5-stock，开始获取 rover/UPSTREAM.md 锁定 SDK 和 Python 环境，不改 /opt/esp 或旧项目。没有写板、修改云端或停止运行服务。
 
 **实机现场进度 18:19–18:21**。分支 codex/bian-live-rover-baseline 基于 8548860。主人已确认在场联网。18:19:34 对既有目标只读 GET /api/status 成功，3.2.0、编译 22:30:38、运行 ota_1、下一写入槽 ota_0，吻合旧版接口与历史记录。下一写入槽是否可启动未知。18:20 邻居表硬件地址与云端登记一致，不能代替身份认证。Windows 桥正常，18:13:11 起至首次现场查询，云端三项有效事件均为零。旧工程 912f021 发现请求缺新认证头，不可只换 URL。未查明实际旧语音后端。
 - 详见 [现场核对和首次迁移条件](docs/OTA_READINESS.md)。优先协调 OTA 会话归属和可恢复的维护通道，电脑只枚举 COM1，未确认 ESP32 串口。暂不写身份、改路由或刷机。此批只有文档与只读核对，无服务或设备改动，无运行回退需求。
