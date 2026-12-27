@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 10:13 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 10:15 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 10:15** 10:14:40 北京时间已在 vultr-main 上把 bian-device 从 d5581c0 切至 /opt/bian/releases/a93f30f。核对两个文件哈希、--check、待机后切换。10:15:00 实机自动重连成功，hello=1，bridge/device=true，motion=false，待机上传 0。匿名 discovery 403、设备和桥 401、companion 200。未刷机，未改桌面。回退将 /opt/bian/stage-a93f30f/before.service 恢复到 /etc/systemd/system/bian-device.service，systemctl daemon-reload 后重启 bian-device 并验握手。真机分句和听感待验。诊断看 /bian/uplink 或 ?last=1 内 stages.relative_end、overlong、empty、recognized、ignored、synthesis_failed 和 replies。
 
 **2026-12-27 10:13** 分支 codex/bian-vosk-endpoint，基线 2dfecb3。10:13 确认 d5581c0 设备与桥均在线，当前 COM1，无需刷机。5.0.5 前次断开快照有 2 次唤醒与本地提示音提交，最近一轮 251 帧解码，overlong=1，segments=replies=0。实机未分句，噪声原因仍待确认。仅 Vosk 无 guard 自动半双工增加相对静音判据，近 2.4 秒内有至少 120ms 高于尾段中值 3 倍的声音且尾段连续稳定 420ms 时可结束。保留原阈值、15 秒上限和权限。新增 relative_end 计数。3 项端点、超长和断开测试通过。待部署、真人验证，回退 d5581c0，Windows、固件不变。
 
