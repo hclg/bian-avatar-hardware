@@ -10,6 +10,8 @@ import tomllib
 
 from aiohttp import web
 from bian_meter import Meter
+from bian_cosy import audio
+from bian_providers import relay_secret
 from bian_providers import Providers, BudgetDenied, Unavailable
 
 SOCKET = "/run/bian-models/chat.sock"
@@ -23,11 +25,36 @@ def service(config):
     meter = Meter(role="gateway")
     lock = asyncio.Lock()
 
-    async def chat(request):
+    def check_peer(request):
         transport = request.transport
         peer = transport.get_extra_info("socket")
         if struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != uid:
             raise web.HTTPForbidden()
+        return transport
+
+    async def speech(request):
+        check_peer(request)
+        if os.getenv("BIAN_DEVICE_SPEECH") != "claire" or config.read_bytes() != original:
+            raise web.HTTPForbidden()
+        text = (await request.json())["text"]
+        if not isinstance(text, str) or not 0 < len(text) <= 160:
+            raise web.HTTPBadRequest()
+        output = web.StreamResponse(headers={"Content-Type": "audio/pcm", "Cache-Control": "no-store"})
+        try:
+            async for chunk in audio(text, relay_secret("BIAN_QWEN_KEY")):
+                if not output.prepared:
+                    await output.prepare(request)
+                await output.write(chunk)
+        except Exception:
+            if output.prepared:
+                request.transport.close()
+                return output
+            raise web.HTTPBadGateway() from None
+        await output.write_eof()
+        return output
+
+    async def chat(request):
+        transport = check_peer(request)
         data = await request.json()
         name, text = data["provider"], data["text"]
         if name not in ("ag", "qwen") or not isinstance(text, str) or not 0 < len(text) <= 512:
@@ -56,6 +83,7 @@ def service(config):
 
     app = web.Application(client_max_size=8192)
     app.router.add_post("/chat", chat)
+    app.router.add_post("/speech", speech)
     return app
 
 

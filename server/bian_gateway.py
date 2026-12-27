@@ -22,7 +22,7 @@ import bian_owner
 import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
-from aiohttp import ClientSession, UnixConnector, ClientError, WSMsgType, web
+from aiohttp import ClientTimeout, ClientSession, UnixConnector, ClientError, WSMsgType, web
 from bian_link import PAIRING_PROTOCOL, Broker, authenticated, record, secret
 from bian_media import Codec, Segment, UtteranceTooLong, frame, unframe
 from bian_meter import Meter
@@ -159,6 +159,8 @@ class ReadTurn:
 class Gateway:
     def __init__(self, config):
         self.cfg = config
+        if "cloud_speech" in config and (config["cloud_speech"] != "claire" or config.get("voice_flow") is not True):
+            raise ValueError("expected opt-in shared speech")
         if "voice_flow" in config and (config["voice_flow"] is not True or config.get("device_models") is not True):
             raise ValueError("voice_flow requires device_models")
         if "device_models" in config and (config["device_models"] is not True or
@@ -1023,7 +1025,7 @@ class Voice:
                           "read_failed", "encoded", "sent", "dropped", "reconnects")
                 if all(type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff for k in fields):
                     self.board_stats = {k: obj[k] for k in fields}
-                    for k in ("cues", "outputs", "wake_pct", "mn_frames"):
+                    for k in ("cues", "outputs", "wake_pct", "mn_frames", "gap_ms", "rx_lost"):
                         if type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff:
                             self.board_stats[k] = obj[k]
                     self.board_stats["at"] = int(time.time())
@@ -1367,7 +1369,9 @@ class Voice:
                 status = "ignored"
                 return
             voice_chat = (device_voice and choice.address == "YES"
-                          and choice.intent == "chat" and choice.reason == "direct")
+                          and choice.intent == "chat" and (choice.reason == "direct" or
+                          (choice.reason == "followup" and self.g.cfg.get("cloud_speech") == "claire"
+                           and self.last_reply > 0 and 0 <= now - self.last_reply <= 6)))
             if voice_chat:
                 # Half duplex. Residual noise must not call submit() and cancel
                 # the answer. Abort and new listen still retire the active turn.
@@ -1386,7 +1390,12 @@ class Voice:
                 return
             try:
                 if voice_chat and self.g.cfg.get("voice_flow") and self.g.cfg.get("tts"):
-                    await self.speak_answer(reply, turn)
+                    if (self.g.cfg.get("cloud_speech") == "claire" and status == "replied"
+                            and not self.block_shared and self.valid() and self.g.active is self
+                            and getattr(turn, "public_speech", False)):
+                        await self.cloud_answer(reply, turn)
+                    else:
+                        await self.speak_answer(reply, turn)
                 else:
                     await self.say(reply, turn)
             except (
@@ -1456,6 +1465,7 @@ class Voice:
             raise Unavailable()
         if self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
             raise asyncio.CancelledError()
+        turn.public_speech = True
         self.stages["model_ms"] = round(1000 * (time.monotonic() - started))
         self.stages[name + "_reply"] = self.stages.get(name + "_reply", 0) + 1
         self.history = [*self.history[-1:], dict(user=text, reply=reply, provider=name, at=time.monotonic())]
@@ -1477,6 +1487,7 @@ class Voice:
             return "没有执行，请在电脑确认。", "denied"
         cmd = command(text)
         if voice_chat and cmd in ("你好", "在吗", "你在吗"):
+            turn.public_speech = True
             return "你好呀，今天想聊点什么？", "replied"
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
@@ -1569,6 +1580,52 @@ class Voice:
             self.history = [*self.history[-1:], dict(user=text, reply=reply)]
         return reply, "replied"
 
+    async def cloud_answer(self, reply, turn):
+        # Only the answer goes to the local adapter. It owns the provider secret
+        # and makes a single reservation before opening the upstream stream.
+        started = time.monotonic()
+        deadline = None
+        self.stages["cloud_pcm_ms"] = 0
+        self.stages["send_late_ms"] = 0
+        self.stages["parts"] = 1
+        self.stages["prefetch_wait_ms"] = 0
+        try:
+            async with ClientSession(connector=UnixConnector(path="/run/bian-models/chat.sock"),
+                                     timeout=ClientTimeout(total=36, sock_read=5)) as client:
+                async with client.post("http://localhost/speech", json={"text": reply},
+                                       allow_redirects=False) as response:
+                    if response.status != 200 or response.content_type != "audio/pcm":
+                        raise Unavailable()
+                    buf = bytearray()
+                    size = 0
+                    block = self.codec.duration * 48 * 10
+                    async for chunk in response.content.iter_chunked(block):
+                        if not size:
+                            self.stages["cloud_pcm_ms"] = round(1000 * (time.monotonic()-started))
+                        size += len(chunk)
+                        if size > 1440000:
+                            raise Unavailable()
+                        buf.extend(chunk)
+                        if len(buf) > block:
+                            if deadline is None:
+                                self.stages["first_pcm_ms"] = round(1000 * (time.monotonic()-started))
+                            deadline = await self.say(reply, turn, prepared=bytes(buf[:block]),
+                                                      deadline=deadline, more=True, cloud=True)
+                            del buf[:block]
+                    if not size or size % 2:
+                        raise Unavailable()
+                    if deadline is None:
+                        self.stages["first_pcm_ms"] = round(1000 * (time.monotonic()-started))
+                    await self.say(reply, turn, prepared=bytes(buf), deadline=deadline, cloud=True)
+                    self.stages["cloud_ok"] = self.stages.get("cloud_ok", 0) + 1
+        except (ClientError, OSError, TimeoutError, ValueError, Unavailable):
+            if self.playing or turn.first_audio_ms is not None:
+                # Never replay an already started answer after a partial failure.
+                self.stages["cloud_partial"] = self.stages.get("cloud_partial", 0) + 1
+                raise Unavailable() from None
+            self.stages["local_fallback"] = self.stages.get("local_fallback", 0) + 1
+            await self.speak_answer(reply, turn)
+
     async def speak_answer(self, reply, turn):
         """One TTS envelope and one pending synthesis at most. No text is sent early."""
         parts = speech_parts(reply)
@@ -1596,7 +1653,7 @@ class Voice:
                 await asyncio.gather(pending, return_exceptions=True)
 
     async def say(self, reply, turn, display_only=False, stream=False, *, bound=None, continuous=None,
-                  prepared=None, more=False, deadline=None):
+                  prepared=None, more=False, deadline=None, cloud=False):
         pcm = prepared if prepared is not None else b""
         if prepared is None and not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
@@ -1623,7 +1680,8 @@ class Voice:
             await self.send("tts", state="start")
         if continuous and not continuous():
             raise asyncio.CancelledError()
-        await self.send("tts", state="sentence_start", text=reply)
+        if not cloud or first_part:
+            await self.send("tts", state="sentence_start", text=reply)
         # Rover resets its decoder asynchronously on tts.start. Give the UI
         # one frame to switch, then stay one frame ahead of playout.
         paced = bool(pcm) and self.uplink == "button-half-v1" and not stream
@@ -1631,7 +1689,7 @@ class Voice:
             period = self.codec.duration / 1000
             if first_part:
                 await asyncio.sleep(period)
-            lead = 3 if prepared is not None else 1
+            lead = 7 if cloud else (3 if prepared is not None else 1)
             if deadline is None:
                 deadline = time.monotonic()
         for packet in self.codec.encode(pcm):
