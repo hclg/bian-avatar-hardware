@@ -44,6 +44,20 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         if wait:
             await self.peer.task
 
+    async def test_empty_rover_segment_does_not_spend_or_renew_wake(self):
+        self.g.cfg["asr"] = {"engine":"vosk"}
+        self.peer.uplink = "button-half-v1"
+        self.peer.wake_until = self.now + 6
+        await self.word("", delay=1)
+        self.assertEqual(self.peer.wake_until, self.now + 5)
+        self.assertFalse(self.sent)
+        await self.word("你好", delay=1)
+        self.assertEqual(self.sent, ["我在。"])
+        self.assertEqual(self.peer.wake_until, 0)
+        self.peer.wake_until = self.now + 6
+        await self.word("", delay=7)
+        self.assertEqual(self.peer.wake_until, 0)
+
     async def call(self):
         await self.word("彼岸，您好")
         self.assertEqual(self.sent[-1],"我在。")

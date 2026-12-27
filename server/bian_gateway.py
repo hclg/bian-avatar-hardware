@@ -1170,7 +1170,12 @@ class Voice:
             if (limited and not follow and choice.reason == "direct"
                     and not NAME.match(compact(text))):
                 read.explicit_until = max(self.wake_until, self.manual_until if self.manual else 0)
-            self.wake_until = 0
+            # A noise-only Vosk segment is not a reply to the wake cue.
+            # Preserve only the unexpired original deadline, never renew it.
+            if not (audio and self.uplink == "button-half-v1" and not compact(text)
+                    and self.g.cfg.get("asr", {}).get("engine") == "vosk"
+                    and not self.g.providers.guard and now < self.wake_until):
+                self.wake_until = 0
             if scan and choice.intent == "brake":
                 brake = stop()  # First detector wins. Never wait for a second opinion.
             elif scan:
