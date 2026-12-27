@@ -1,12 +1,20 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:07 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:12 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:12** codex/bian-signed-ota / bef7ed1。5.0.8 源码 9f3c257，独立双构建一致、签名与原负载验证通过，签名文件 bian-508-9f3c257.signed.bin（本机 %LOCALAPPDATA%/BianV5/recovery-20261226）2625536 B SHA256 389885f76f027009dbad5278b442e10a114a6dc0c61622283705dac1c87aec1f，ELF d82fc19feb577f2c93053013074265da1bbe296f3c068c376215e99469f288b7。13:12:47 确认 507 VALID 空闲，已 stage 并 offer 5.0.8 --idle-reboot。尚未验收，勿断电或碰串口。验收后按 docs/OTA_READINESS.md withdraw 同参数再 unpublish。
+
+**2026-12-27 13:11** codex/bian-signed-ota / bef7ed1。已更新 docs/OTA_READINESS.md 和 rover/UPSTREAM.md，记录授权、双构建、离线签署、公网发布、回读、关窗及故障恢复。旧 HOLD 只适用历史迁移。等待 508 双构建。
+
+**2026-12-27 13:11** codex/bian-signed-ota / bef7ed1。SSH vultr-main 的 bian-device 已切 /opt/bian/releases/9f3c257，配置检查通过、设备认证重连、桥接在、运动关。回退须先撤报价，再还原 /opt/bian/stage-9f3c257/before.service 至 /etc/systemd/system/bian-device.service，daemon-reload 后 restart bian-device（回到 d81cff6）。发布脚本仍在 /opt/bian/stage-d81cff6。待实机 508。
+
+**2026-12-27 13:10** codex/bian-signed-ota 基线 bef7ed1。13:09:49 第二次 HTTPS 完整 2625536 B，13:10:21 实机认证回报 5.0.7 / 0x410000 / valid=1，bridge 在线禁动。首次 USB 仅授权，本次应用为无线下载。13:10:33 已 withdraw 和 unpublish 507，上一槽 506 保留。9f3c257 已通过网关身份关键测试，下一步切网关并验证不经串口的 508 空闲触发。未验证功放与语音。
 
 **2026-12-27 13:07** 13:07 实机正处于首次无线验证，尚未确认 5.0.7。准备第二次 5.0.8 完全远程验证，增加签署应用描述符中的 ELF 构建摘要回报，不能将其误作完整二进制文件 SHA256。仅在 5.0.7 已 VALID 并撤销旧报价后进行，不再通过串口启动下一轮。
 
