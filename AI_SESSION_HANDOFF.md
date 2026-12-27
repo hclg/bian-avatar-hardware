@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 14:19 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 17:27 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 17:27** codex/bian-rewake / 25b7035。实机 5.0.11 无线升级验收确认：运行于 ota_1（0x410000）、valid=1、ELF ca459c909febefa6ba892ff48c178108e98bffa07862ecd5253c54c036971094 匹配 4cf85e2 签名构建，detector=1、wake_pct=13、wakes=1、rewakes/interrupts/suppressed 均为 0（无自唤醒异常），上一槽 ota_0 保留 5.0.10。17:26:39 已在 vultr-main 执行 rover_offer.py withdraw 5.0.11 --idle-reboot 与 unpublish 5.0.11（磁盘归档保留，不影响后续远程 OTA）。复验 gateway.toml 无 offer_release、OpenResty /bian/firmware/5.0.11.bin 路由已移除（公网返回站点 HTML 200）、匿名 discovery 403 / device 401 / hub 401 / companion 200；5 项服务均 active，bian-device（/opt/bian/releases/c6893dd）重启后 17:27:07 已恢复 ready/bridge/device 为真、motion 为假、hello=1、实机 5.0.11 实时在线且待机上行 0。尚未验证真人重唤醒/打断与多轮听感；回退仍用 /opt/bian/stage-c6893dd/before.service（注意 5.0.11 自唤醒保护依赖 c6893dd 网关）。下一步合入 origin/main 后按 docs/V5_DEVICE_VOICE.md 做现场真人语音与重唤醒实测。
 
 **2026-12-27 14:19** codex/bian-rewake / 25b7035。docs/V5_DEVICE_VOICE.md 已补充状态门控、误唤醒风险、最少实机验收与退回方式。仍待现场。
 
