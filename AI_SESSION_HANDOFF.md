@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:18 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:25 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:25** codex/bian-voice-quality 基线 177ecaa。主人要求直接共用模型架构。已在独立 venv 以 sherpa-onnx 1.12.40、numpy 1.26.4、MeloTTS zh_en 生成固定“我在。”，单声道 24kHz，峰值 14500，前后留 50/60ms。5.0.9 仅替换唤醒人声，待构建、OTA 和实听。模型压缩包 SHA256 826530766943389dad1512371db97997f51676922039268178105d79b5db8217，来自 k2-fsa/sherpa-onnx tts-models。试验脚本 scripts/melo.py 和 melo.sh 冷启 10 秒，不投入逐句使用。准备常驻版本。回退应用为 508。
+
+**2026-12-27 13:23** codex/bian-voice-quality 基线 177ecaa。主人确认能听到“我在”，人声机械。13:20:26 508 在线，cues=1、outputs=0、reconnects=2，当前连接 replies=0，勿将唤醒音算模型回复。机器人 /etc/bian-device/gateway.toml 无 llm/fallback、第三方日限 0、eSpeak NG。独立 bian-web-e102106 配置 Qwen/Qwen3-8B 日限 200，AG gemini-4-hydrogen-low 日限 20，匿名 models 各 401，未验证推理或费用。未迁移授权。vultr-main /opt/bian/voice-melo-20261227 暂存已验 SHA 的 sherpa-onnx vits-melo-tts-zh_en，独立 venv，系统缺 ensurepip，改用校验后 pip 25.3 wheel。未切服务，未 OTA。后续优先替换本地应答和网关人声，修 WPF 未嵌图标与 lnk 指向旧路径。
 
 **2026-12-27 13:18** codex/bian-signed-ota 基线 bef7ed1，实机远程 OTA 验收通过。13:12:58 开窗，507 在线空闲接收提示、自行重启、认证发现，13:16:45 第二次 GET 200 完整 2625536 B，13:17:37 认证回报 5.0.8 / 0x20000 / VALID，ELF 与下方 9f3c257 构建一致。全程 USB 只供电，无串口操作或按键。上一槽保留此前验证过的 5.0.7，没有再次读闪存。13:17:47 已 withdraw --idle-reboot 和 unpublish。两个 bin URL 均回站点 HTML 200，不再返回镜像。13:17:55 网关 /opt/bian/releases/9f3c257 ready、device、bridge 真，motion 假，508 再握手且摘要相同。匿名发现/设备/Hub/陪伴页依次 403/401/401/200。以后按 docs/OTA_READINESS.md 手动发版，无需再接串口。已 VALID 后优先更高版本修复，本轮未做破坏性断电或回滚测试。下一步仍是听不到声音。12:42 主人确认唤醒但未听到，USB 单供电时 MAX98357A VIN 未实测。核对 web-design/wiring_master.html 和 rover/main/boards/bread-compact-wifi-lcd/config.h，先查功放电源、共地和使能，再查 I2S 与喇叭。保持动力隔离，禁止双路并供。第三方模型仍需先确认厂商费用。
 
