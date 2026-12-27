@@ -82,7 +82,8 @@ class Identity(unittest.IsolatedAsyncioTestCase):
                 dict(
                     advertise=self.args["ws"],
                     registry=self.db,
-                    offer_release={"version": "3.2.1", "url": "https://own.invalid/fw"},
+                    offer_release={"version": "5.0.8", "reboot_idle": True,
+                                   "url": "https://bian.hclogo.cn/bian/firmware/5.0.8.bin"},
                     libopus=opus,
                 )
             ).application()
@@ -97,7 +98,7 @@ class Identity(unittest.IsolatedAsyncioTestCase):
             reply = await client.post("/xiaozhi/ota/", headers=headers)
             self.assertEqual(reply.status, 200)
             self.assertNotIn(token, await reply.text())
-            self.assertEqual((await reply.json())["firmware"]["version"], "3.2.1")
+            self.assertEqual((await reply.json())["firmware"]["version"], "5.0.8")
             ws = await client.ws_connect("/xiaozhi/v1/", headers=headers)
             await ws.send_json(
                 dict(
@@ -109,6 +110,16 @@ class Identity(unittest.IsolatedAsyncioTestCase):
                 )
             )
             self.assertEqual((await ws.receive_json(timeout=2))["type"], "hello")
+            stats = dict(type="voice_stats", detector=1, local_frames=0, wakes=0, starts=0,
+                         captured=0, read_failed=0, encoded=0, sent=0, dropped=0, reconnects=0,
+                         firmware="5.0.7", slot=0x410000, valid=1)
+            await ws.send_json(dict(stats, valid=0))
+            await ws.send_json(dict(stats, detector=0))
+            await ws.send_json(dict(stats, firmware="5.0.8"))
+            await ws.send_json(stats)
+            hint = await ws.receive_json(timeout=2)
+            self.assertEqual((hint["type"], hint["version"]), ("ota_check", "5.0.8"))
+            await ws.send_json(stats)
             enroll(self.db, "rotate", self.args, self.csv.with_suffix(".new"))
             await asyncio.wait_for(ws.receive(), 2)
             self.assertTrue(ws.closed)
