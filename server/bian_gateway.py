@@ -1001,6 +1001,8 @@ class Voice:
                             and type(obj.get("slot")) is int and obj["slot"] in (0x20000, 0x410000)
                             and type(obj.get("valid")) is int and obj["valid"] in (0, 1)):
                         self.board_stats.update(firmware=version, slot=obj["slot"], valid=obj["valid"])
+                        if isinstance(obj.get("elf"), str) and re.fullmatch(r"[0-9a-f]{64}", obj["elf"]):
+                            self.board_stats["elf"] = obj["elf"]
                         offer = self.g.cfg.get("offer_release") or {}
                         if (offer.get("reboot_idle") is True and self.g.registry and not self.hinted
                                 and obj["valid"] and obj["detector"] == 1 and self.valid()

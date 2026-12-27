@@ -115,15 +115,23 @@ bool Protocol::SendVoiceStats(bool detector) {
     esp_ota_img_states_t state;
     const bool valid = running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
                        state == ESP_OTA_IMG_VALID;
-    char report[512];
+    // Public build identity from the signed app descriptor, never a device identifier.
+    const auto* app = esp_app_get_description();
+    char elf[65]{};
+    constexpr char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < 32; ++i) {
+        elf[2*i] = hex[app->app_elf_sha256[i] >> 4];
+        elf[2*i+1] = hex[app->app_elf_sha256[i] & 15];
+    }
+    char report[576];
     const int size = snprintf(report, sizeof(report),
-        R"({"type":"voice_stats","detector":%u,"local_frames":%u,"wakes":%u,"starts":%u,"captured":%u,"read_failed":%u,"encoded":%u,"sent":%u,"dropped":%u,"reconnects":%u,"cues":%u,"outputs":%u,"wake_pct":%u,"mn_frames":%u,"firmware":"%s","slot":%u,"valid":%u})",
+        R"({"type":"voice_stats","detector":%u,"local_frames":%u,"wakes":%u,"starts":%u,"captured":%u,"read_failed":%u,"encoded":%u,"sent":%u,"dropped":%u,"reconnects":%u,"cues":%u,"outputs":%u,"wake_pct":%u,"mn_frames":%u,"firmware":"%s","slot":%u,"valid":%u,"elf":"%s"})",
         unsigned(detector), unsigned(p.local_frames.load()), unsigned(p.wakes.load()),
         unsigned(p.starts.load()), unsigned(p.captured.load()), unsigned(p.read_failed.load()),
         unsigned(p.encoded.load()), unsigned(p.sent.load()), unsigned(p.dropped.load()),
         unsigned(p.reconnects.load()), unsigned(p.cues.load()), unsigned(p.outputs.load()),
         unsigned(p.wake_pct.load()), unsigned(p.mn_frames.load()),
-        esp_app_get_description()->version, running ? unsigned(running->address) : 0u, unsigned(valid));
+        app->version, running ? unsigned(running->address) : 0u, unsigned(valid), elf);
     return size > 0 && size < int(sizeof(report)) && SendText(report);
 }
 
