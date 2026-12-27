@@ -142,6 +142,20 @@ static void transitions() {
         assert(a.size == 4 && a.begin[3] == 255 && a.timestamp == (v == 2 ? 0xfaffee11 : 0));
     }
     assert(bian::upstream(1, payload, 1501, 0).empty());
+    bian::LinkWatch lw;
+    assert(!lw.active() && !lw.stale(100000) && !lw.needs_probe(100000));
+    lw.open(1000);
+    assert(lw.active() && !lw.needs_probe(12999) && lw.needs_probe(13000));
+    assert(!lw.stale(25999) && lw.stale(26000));
+    lw.touch(25500);
+    assert(!lw.needs_probe(37499) && lw.needs_probe(37500));
+    assert(!lw.stale(50499) && lw.stale(50500));
+    // Verify wrap-around safety across UINT32_MAX.
+    lw.open(UINT32_MAX - 1000);
+    assert(!lw.stale(23998) && lw.stale(23999));
+    lw.close();
+    assert(!lw.active() && !lw.stale(999999));
+    assert(!bian::LinkWatch::stalled_send(2999) && bian::LinkWatch::stalled_send(3000));
 }
 
 #ifdef BIAN_HOST_CODEC

@@ -64,6 +64,8 @@ public:
     virtual bool OpenAudioChannel() = 0;
     virtual void CloseAudioChannel(bool send_goodbye = true) = 0;
     virtual bool IsAudioChannelOpened() const = 0;
+    virtual bool NeedsProbe() const { return false; }
+    virtual void ProbeLink() {}
     virtual bool SendAudio(std::unique_ptr<AudioStreamPacket> packet) = 0;
     // Called in the existing application/network-send context, never a timer callback.
     virtual void ProcessPending() {}

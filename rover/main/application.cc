@@ -327,6 +327,7 @@ void Application::Run() {
                     retry_delay_ = 2;
                     if (++stats_ticks_ >= 5) {
                         stats_ticks_ = 0;
+                        if (protocol_->NeedsProbe()) protocol_->ProbeLink();
                         if (!protocol_->SendVoiceStats(GetDeviceState() == kDeviceStateIdle && audio_service_.IsWakeWordRunning()))
                             StopVoiceLocally();
                     }
@@ -623,6 +624,9 @@ void Application::InitializeProtocol() {
         auto type = cJSON_GetObjectItem(root, "type");
         if (!cJSON_IsString(type)) {
             ESP_LOGW(TAG, "Incoming JSON message has no type");
+            return;
+        }
+        if (strcmp(type->valuestring, "pong") == 0) {
             return;
         }
         if (strcmp(type->valuestring, "ota_check") == 0) {

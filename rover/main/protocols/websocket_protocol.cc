@@ -30,17 +30,33 @@ bool WebsocketProtocol::SendAudio(std::unique_ptr<AudioStreamPacket> packet) {
                                 packet->timestamp);
     return bian::voice_path().transmit(packet->uplink_epoch, bian::audio_ms(),
         IsAudioChannelOpened(), [&]() {
-            return !frame.empty() && websocket_->Send(frame.data(), frame.size(), true);
+            if (frame.empty() || websocket_ == nullptr) return false;
+            const uint32_t t0 = bian::audio_ms();
+            const bool ok = websocket_->Send(frame.data(), frame.size(), true);
+            const uint32_t dt = bian::audio_ms() - t0;
+            if (!ok || (link_watch_.active() && bian::LinkWatch::stalled_send(dt))) {
+                link_watch_.close();
+                SetError(Lang::Strings::SERVER_ERROR);
+                return false;
+            }
+            return true;
         });
 }
 
 bool WebsocketProtocol::SendText(const std::string& text) {
-    if (websocket_ == nullptr || !websocket_->IsConnected()) {
+    if (websocket_ == nullptr || !websocket_->IsConnected() ||
+        (link_watch_.active() && link_watch_.stale(bian::audio_ms()))) {
+        link_watch_.close();
+        SetError(Lang::Strings::SERVER_ERROR);
         return false;
     }
 
-    if (!websocket_->Send(text)) {
+    const uint32_t t0 = bian::audio_ms();
+    const bool ok = websocket_->Send(text);
+    const uint32_t dt = bian::audio_ms() - t0;
+    if (!ok || (link_watch_.active() && bian::LinkWatch::stalled_send(dt))) {
         ESP_LOGD(TAG, "Private event");
+        link_watch_.close();
         SetError(Lang::Strings::SERVER_ERROR);
         return false;
     }
@@ -49,13 +65,25 @@ bool WebsocketProtocol::SendText(const std::string& text) {
 }
 
 bool WebsocketProtocol::IsAudioChannelOpened() const {
-    // Idle time without application data is normal for a local wake detector.
-    // The transport handles ping/pong and disconnects. Send failures revoke access.
-    return websocket_ != nullptr && websocket_->IsConnected() && !error_occurred_;
+    // Require downlink liveness (Ping/Pong/frames) so idle half-open TCP links
+    // heal in standby instead of stalling the next voice turn.
+    return websocket_ != nullptr && websocket_->IsConnected() && !error_occurred_ &&
+           !link_watch_.stale(bian::audio_ms());
+}
+
+bool WebsocketProtocol::NeedsProbe() const {
+    return IsAudioChannelOpened() && link_watch_.needs_probe(bian::audio_ms());
+}
+
+void WebsocketProtocol::ProbeLink() {
+    if (websocket_ != nullptr && websocket_->IsConnected()) {
+        websocket_->Ping();
+    }
 }
 
 void WebsocketProtocol::CloseAudioChannel(bool send_goodbye) {
     (void)send_goodbye;  // Websocket doesn't need to send goodbye message
+    link_watch_.close();
     bian::voice_path().revoke();
     RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
@@ -74,6 +102,7 @@ bool WebsocketProtocol::OpenAudioChannel() {
         version_ = version;
     }
 
+    link_watch_.close();
     bian::voice_path().opening(websocket_ != nullptr, bian::audio_ms());
     RoverChassis::GetInstance().ManualSession("");
     websocket_.reset();
@@ -151,13 +180,16 @@ bool WebsocketProtocol::OpenAudioChannel() {
             }
             cJSON_Delete(root);
         }
+        link_watch_.touch(bian::audio_ms());
         last_incoming_time_ = std::chrono::steady_clock::now();
     });
 
     // Callbacks run on the transport's receive task, which on 4G modems is the
     // AT event task and cannot send, so the Pong is sent from the main task.
     std::weak_ptr<WebSocket> weak_websocket = websocket_;
-    websocket_->OnPing([weak_websocket](const char* data, size_t len) {
+    websocket_->OnPing([this, weak_websocket](const char* data, size_t len) {
+        link_watch_.touch(bian::audio_ms());
+        last_incoming_time_ = std::chrono::steady_clock::now();
         Application::GetInstance().Schedule([weak_websocket, payload = std::string(data, len)]() {
             if (auto websocket = weak_websocket.lock()) {
                 websocket->SendPong(payload.data(), payload.size());
@@ -165,7 +197,13 @@ bool WebsocketProtocol::OpenAudioChannel() {
         });
     });
 
+    websocket_->OnPong([this](const char*, size_t) {
+        link_watch_.touch(bian::audio_ms());
+        last_incoming_time_ = std::chrono::steady_clock::now();
+    });
+
     websocket_->OnDisconnected([this]() {
+        link_watch_.close();
         bian::voice_path().revoke();
         RoverChassis::GetInstance().ManualSession("");
         ESP_LOGI(TAG, "Websocket disconnected");
@@ -199,6 +237,9 @@ bool WebsocketProtocol::OpenAudioChannel() {
         SetError(Lang::Strings::SERVER_TIMEOUT);
         return false;
     }
+
+    link_watch_.open(bian::audio_ms());
+    last_incoming_time_ = std::chrono::steady_clock::now();
 
     if (on_audio_channel_opened_ != nullptr) {
         on_audio_channel_opened_();

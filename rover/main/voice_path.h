@@ -124,6 +124,41 @@ public:
     }
 };
 
+// Downlink liveness watch for idle WSS connections. Prevents waking into a
+// silently dead half-open TCP socket when NAT or cross-border links drop.
+class LinkWatch {
+    std::atomic<bool> active_{false};
+    std::atomic<uint32_t> last_rx_ms_{0};
+
+public:
+    static constexpr uint32_t probe_ms = 12000;
+    static constexpr uint32_t stale_ms = 25000;
+    static constexpr uint32_t send_stall_ms = 3000;
+
+    void open(uint32_t now) {
+        last_rx_ms_.store(now, std::memory_order_relaxed);
+        active_.store(true, std::memory_order_release);
+    }
+    void close() {
+        active_.store(false, std::memory_order_release);
+    }
+    void touch(uint32_t now) {
+        last_rx_ms_.store(now, std::memory_order_relaxed);
+    }
+    bool active() const {
+        return active_.load(std::memory_order_acquire);
+    }
+    bool needs_probe(uint32_t now) const {
+        return active() && (now - last_rx_ms_.load(std::memory_order_relaxed) >= probe_ms);
+    }
+    bool stale(uint32_t now) const {
+        return active() && (now - last_rx_ms_.load(std::memory_order_relaxed) >= stale_ms);
+    }
+    static bool stalled_send(uint32_t elapsed_ms) {
+        return elapsed_ms >= send_stall_ms;
+    }
+};
+
 inline VoicePath& voice_path() {
     static VoicePath path;
     return path;
