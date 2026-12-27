@@ -502,7 +502,7 @@ class Voice:
         self.session = uuid.uuid4().hex
         self.trace = Timeline() if gateway.cfg.get("voice_timing") is True else None
         self.uplink = "unknown"
-        self.stages = dict(overlong=0, empty=0, recognized=0, ignored=0, failed=0, synthesis_failed=0)
+        self.stages = dict(relative_end=0, overlong=0, empty=0, recognized=0, ignored=0, failed=0, synthesis_failed=0)
         self.discard_capture = False
         self.board_stats = None
         self.listens = self.replies = 0
@@ -880,7 +880,12 @@ class Voice:
         # Treat a fresh listening turn as near speech, with no speculative subtraction.
         if self.reference and playback:
             pcm = self.reference.clean(pcm)
-        done = segment.push(raw if playback else pcm)
+        relative = (segment is self.segment and not self.manual
+                    and self.uplink == "button-half-v1" and not self.g.providers.guard
+                    and self.g.cfg.get("asr", {}).get("engine") == "vosk")
+        done = segment.push(raw if playback else pcm, relative=relative)
+        if relative and done and segment.silent_ms < 420:
+            self.stages["relative_end"] += 1
         if segment.voice_ms and not segment.first_voiced_frame:
             segment.first_voiced_frame = self.rx_frames
             if segment is self.barge:
