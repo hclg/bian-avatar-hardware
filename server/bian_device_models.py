@@ -32,6 +32,11 @@ def service(config):
         name, text = data["provider"], data["text"]
         if name not in ("ag", "qwen") or not isinstance(text, str) or not 0 < len(text) <= 512:
             raise web.HTTPBadRequest()
+        history = data.get("history", [])
+        if (not isinstance(history, list) or len(history) > 2 or any(
+                not isinstance(p, dict) or set(p) != {"user", "reply"} or
+                any(not isinstance(v, str) or len(v) > 512 for v in p.values()) for p in history)):
+            raise web.HTTPBadRequest()
         if lock.locked():
             raise web.HTTPServiceUnavailable()
 
@@ -42,7 +47,7 @@ def service(config):
             try:
                 reply = await providers.relay_chat(
                     "请用口语简短回答，最多两句，六十字以内，不用列表。用户说：" + text,
-                    [], meter.turn(), active, provider=name)
+                    history, meter.turn(), active, provider=name)
             except BudgetDenied:
                 raise web.HTTPTooManyRequests() from None
             except Unavailable:

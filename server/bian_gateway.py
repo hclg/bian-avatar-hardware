@@ -22,7 +22,7 @@ import bian_owner
 import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
-from aiohttp import ClientError, WSMsgType, web
+from aiohttp import ClientSession, UnixConnector, ClientError, WSMsgType, web
 from bian_link import PAIRING_PROTOCOL, Broker, authenticated, record, secret
 from bian_media import Codec, Segment, UtteranceTooLong, frame, unframe
 from bian_meter import Meter
@@ -138,6 +138,11 @@ class ReadTurn:
 class Gateway:
     def __init__(self, config):
         self.cfg = config
+        if "device_models" in config and (config["device_models"] is not True or
+                not config.get("registry") or config.get("software_only") or config.get("text_input")
+                or config.get("address") != "enforce" or config.get("share_context")
+                or any(k in config for k in ("llm", "fallback", "ag", "qwen"))):
+            raise ValueError("expected registered voice-only shared model route")
         if type(config.get("voice_timing",False)) is not bool:
             raise ValueError("voice_timing must be boolean")
         self.software_only = config.get("software_only", False)
@@ -1319,7 +1324,11 @@ class Voice:
                     and not command(text).startswith("规划")):
                 status = "ignored"
                 return
-            reply, status = await self.respond(text, choice, turn, brake, event=event)
+            reply, status = await self.respond(
+                text, choice, turn, brake, event=event,
+                voice_chat=bool(audio and not limited and choice.address == "YES"
+                                and choice.intent == "chat" and choice.reason == "direct"
+                                and self.uplink == "button-half-v1" and self.g.cfg.get("device_models")))
             if self.playing:
                 await self.send("tts", state="stop")
                 self.playing = False
@@ -1368,7 +1377,33 @@ class Voice:
             return "设备声明按键短会话，播报时不收音。请用现场急停。"
         return "按键和播报时的收音能力未确认。请用现场急停。"
 
-    async def respond(self, text, choice, turn, brake=None, *, event=None):
+    async def model_reply(self, text, turn):
+        if not self.g.registry or self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
+            raise Unavailable()
+        name = "ag" if command(text).startswith("深度思考") else "qwen"
+        history = [dict(user=p["user"], reply=p["reply"]) for p in self.history[-2:]
+                   if p.get("provider") == name and time.monotonic() - p.get("at", 0) < 120]
+        try:
+            async with asyncio.timeout(16), ClientSession(
+                    connector=UnixConnector(path="/run/bian-models/chat.sock")) as client:
+                async with client.post("http://localhost/chat", allow_redirects=False,
+                                       json=dict(provider=name, text=text, history=history)) as response:
+                    if response.status == 429:
+                        turn.budget_denied += 1
+                    if response.status != 200:
+                        raise Unavailable()
+                    reply = (await response.json())["reply"]
+        except (TimeoutError, OSError, ClientError, ValueError, TypeError, KeyError):
+            raise Unavailable() from None
+        if not isinstance(reply, str) or not reply.strip() or len(reply) > 160:
+            raise Unavailable()
+        if self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
+            raise asyncio.CancelledError()
+        self.stages[name + "_reply"] = self.stages.get(name + "_reply", 0) + 1
+        self.history = [*self.history[-1:], dict(user=text, reply=reply, provider=name, at=time.monotonic())]
+        return reply
+
+    async def respond(self, text, choice, turn, brake=None, *, event=None, voice_chat=False):
         g = self.g
         if choice.address == "ASK":
             return "你指的是哪一个？", "clarify"
@@ -1383,6 +1418,8 @@ class Voice:
         if (not choice.allowed or self.block_shared) and choice.intent != "chat":
             return "没有执行，请在电脑确认。", "denied"
         cmd = command(text)
+        if voice_chat and cmd in ("你好", "在吗", "你在吗"):
+            return "你好呀，今天想聊点什么？", "replied"
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
         quick = quick_reply(text) if choice.intent == "chat" else None
@@ -1450,6 +1487,8 @@ class Voice:
         try:
             if quick:
                 reply = quick[1]
+            elif voice_chat:
+                return await self.model_reply(text, turn), "replied"
             elif g.cfg.get("llm", {}).get("stream") and "history" not in shared:
 
                 async def sentence(chunk):
