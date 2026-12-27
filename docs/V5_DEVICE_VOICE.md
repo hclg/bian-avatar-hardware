@@ -44,3 +44,12 @@ ESP32-S3 本地唤醒 → 5.0.9 固定离线人声 → 授权的半双工 Opus
 SSH 只核授权 /bian/uplink 和 ?last=1 中的 stages。asr_finish_ms 是分段完成后等待识别结束的耗时，不包括采集、切段和上行。model_ms 包括适配器往返和完整回答，first_pcm_ms 是首段合成与转换，end_to_packet_ms 从处理分段开始到第一次交付套接字。parts 为分句数，prefetch_wait_ms 为发完前段数据后等合成的总时间，可部分被已排队音频覆盖。send_late_ms 是连接内发送迟到的最大值，不代表板端实际断声。多个计数与最新一次时长可能来自不同轮次。无实机声学回采与缓冲欠载遥测，不要推断喇叭首声或声学间隔。
 
 回退方式和隔离对照见 [项目交接](../AI_SESSION_HANDOFF.md)。单独停用分句时移除 voice_flow 配置键后按空闲切换流程重启。不要配置 false，当前校验只接受缺省或 true。
+
+## 5.0.10 语音升级
+
+本节覆盖前文旧的在役语音版本。固定应答和普通模型回复统一用 Claire，AG 仍由“深度思考”前缀选择。短追问需通过原寻址判断和六秒窗口，设备原有三十秒授权不续期。没有开放行驶或播放中录音。
+
+- bian-models 共用现有硅基凭据来源。/etc/systemd/system/bian-models.service.d/speech.conf 设置 BIAN_DEVICE_SPEECH=claire，设备 gateway.toml 顶层 cloud_speech="claire" 依赖 voice_flow=true 与 device_models=true。只发模型回答或固定问候的文字，其他状态和控制反馈仍在本机合成。适配器源码见 server/bian_device_models.py 和 server/bian_cosy.py。先更新适配器再更新设备网关。模型服务失败时只在尚未开始播报时回落到 bian-melo，中途故障不从头重复。
+- [硅基语音接口](https://docs.siliconflow.cn/cn/userguide/capabilities/text-to-speech) 使用 FunAudioLLM/CosyVoice2-0.5B:claire，PCM 24 kHz。按[官网价格](https://www.siliconflow.cn/pricing) 0.05 元/千 UTF-8 字节，应用侧每日按北京时间预扣 20000 字节，约一元。含固定试听和失败调用。非供应商账户总支出硬上限，费率改变须重算。账本 /var/lib/bian-web-e102106/private/device-speech.sqlite 仅记日和字节，不能删除来解除限额。
+- 观察 cloud_pcm_ms、first_pcm_ms、end_to_packet_ms、cloud_ok、cloud_partial、local_fallback。实时分块传输，设备首播优先等 7 帧或 320ms，gap_ms 是最后一轮帧间 I2S 提交空隙峰值，rx_lost 是开机累计未接纳的下行帧，不是互联网丢包率。缺少实际扬声器录音时不要推断声学延迟。
+- [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) 使用 [CPU 量化版](https://huggingface.co/pipecat-ai/smart-turn-v3/blob/main/smart-turn-v3.2-cpu.onnx)，安装目录 /opt/bian/smart-turn-32，模型文件名 turn.onnx。系统单元 scripts/bian-turn.service 启动 scripts/turn.py。turn_monitor=true 只对已唤醒、尚在授权期的设备片段取最后至多 8 秒做本地异步统计，输入仅在内存，进程无网络，超时 600ms。turn_complete、turn_pending、turn_unavailable 不决定接话。移除该配置键即可停用观察。禁止根据小样本开放全双工，板上 NoAudioCodecSimplex 尚无同步播放参考。

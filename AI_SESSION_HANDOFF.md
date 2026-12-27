@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 14:05 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 14:07 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 14:07** codex/bian-cloud-voice / bec3866。14:06:07 第二次完整 GET，14:06:53 实机 5.0.10 / 0x20000 VALID，ELF 匹配 0fe33cf，gap_ms/rx_lost 初始 0。14:07:01 已 withdraw --idle-reboot，14:07:02 unpublish，bin 路径返回 HTML。上一槽保留 5.0.9。14:07 网关切换至 /opt/bian/releases/3e3b30a，设备与桥在线，禁动，turn_monitor=true 观察已接通。观察回退用 /opt/bian/stage-3e3b30a/before.service 与 before.toml 还原到 3b1fe21 配置，重载后重启设备服务，停 bian-turn。完整回退见下方 3b1fe21 的 before 文件。待真人试问，禁止把服务模拟当作实听。
+
+**2026-12-27 14:05** codex/bian-cloud-voice / bec3866。14:05:22 bian-turn.service 已启用，独立禁网、本地 socket 出现，内存约 68MB，无重启。观察版尚未接线。docs/V5_DEVICE_VOICE.md 已记录适配器、费用与回退边界。当前 5.0.10 OTA 下载阶段，等待实机 VALID。
 
 **2026-12-27 14:05** codex/bian-cloud-voice / bec3866。/opt/bian/smart-turn-32 新建隔离 venv，onnxruntime 1.23.2 numpy 1.26.4 transformers 4.55.4，官方 pipecat-ai smart-turn-v3.2-cpu.onnx SHA256 2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f。禁网合成短语截断/完整评分 68/38，耗时 196/189ms，未可靠区分。仅做异步监听结束点观察，不控制切段、不延长授权，不向外上传音频。新增 scripts/turn.py、bian-turn.service 和 gateway turn_monitor 开关，5 项关键测试过。板端无回声参考，未开双工。尚未切该观察版，待 OTA 完成。
 
