@@ -1,4 +1,5 @@
 #include "boot_policy.h"
+#include "release_policy.h"
 #include "ota.h"
 #include "assets/lang_config.h"
 #include "cjson_utils.h"
@@ -247,9 +248,8 @@ NetworkResult<> Ota::CheckVersion() {
                 ESP_LOGI(TAG, "Current is the latest version");
             }
             Settings policy("bian", false);
-            has_new_version_ = has_new_version_ && firmware_url_.starts_with("https://") &&
-                policy.GetString("release_url") == firmware_url_ &&
-                policy.GetString("release_ver") == firmware_version_ &&
+            has_new_version_ = has_new_version_ && policy.GetString("ota_channel") == "signed-v5" &&
+                bian::release_route(firmware_version_, firmware_url_) &&
                 policy.GetString("attempted_ver") != firmware_version_;
         }
     } else {
@@ -280,18 +280,35 @@ void Ota::MarkCurrentVersionValid() {
     }
 }
 
-bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progress, size_t speed)> callback) {
+bool Ota::RequestIdleCheck(const std::string& version) {
+    if (!bian::release_version(version) ||
+        !IsNewVersionAvailable(esp_app_get_description()->version, version)) return false;
+    esp_ota_img_states_t state;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_VALID) return false;
+    {
+        Settings policy("bian", true);
+        if (policy.GetString("ota_channel") != "signed-v5" ||
+            policy.GetString("attempted_ver") == version ||
+            policy.GetString("checked_ver") == version) return false;
+        policy.SetString("checked_ver", version);
+    }
+    return Settings("bian", false).GetString("checked_ver") == version;
+}
+
+bool Ota::Upgrade(const std::string& firmware_url, const std::string& version, std::function<void(int progress, size_t speed)> callback) {
     ESP_LOGD(TAG, "Private event");
 #if !CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
     return false;
 #endif
     Settings release("bian", false);
-    if (!firmware_url.starts_with("https://") || firmware_url != release.GetString("release_url")) return false;
-    const auto version = release.GetString("release_ver");
-    if (version.empty() || version == release.GetString("attempted_ver")) return false;
+    if (release.GetString("ota_channel") != "signed-v5" ||
+        !bian::release_route(version, firmware_url) ||
+        !IsNewVersionAvailable(esp_app_get_description()->version, version) ||
+        version == release.GetString("attempted_ver")) return false;
     esp_ota_img_states_t state;
-    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
-        state == ESP_OTA_IMG_PENDING_VERIFY) return false;
+    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+        state != ESP_OTA_IMG_VALID) return false;
     esp_ota_handle_t update_handle = 0;
     auto update_partition = esp_ota_get_next_update_partition(NULL);
     if (update_partition == NULL) {
@@ -417,6 +434,7 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
 
     // Persist before changing the boot target. A rollback must never retry in a loop.
     { Settings history("bian", true); history.SetString("attempted_ver", version); }
+    if (Settings("bian", false).GetString("attempted_ver") != version) return false;
     err = esp_ota_set_boot_partition(update_partition);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to set boot partition: %s", esp_err_to_name(err));
@@ -428,7 +446,7 @@ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progre
 }
 
 bool Ota::StartUpgrade(std::function<void(int progress, size_t speed)> callback) {
-    return Upgrade(firmware_url_, callback);
+    return Upgrade(firmware_url_, firmware_version_, callback);
 }
 
 
