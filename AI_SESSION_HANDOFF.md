@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:02 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:04 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:04** 13:04:48 设备网关 d81cff6 已切换并恢复握手，备份 /opt/bian/stage-d81cff6/before.service、before-ota.toml、before-ota.conf。新 scripts/rover_offer.py 仅部署运维用。5.0.7 (4ad8f63) 双构建相同，Windows DPAPI 签署、双端验签，签署后 2625536 字节，SHA256 c7f16f9e1373061eb02638c12bfa59ad8b8fc019dda9ecf167d21876ab1a71ee。已 stage 到 OpenResty 独立精确路径，公网 HEAD 200 长度一致，未开放报价。撤销按同目录脚本 withdraw 再 unpublish。待核对实机后一次性授权。
 
 **2026-12-27 13:02** 13:02 固件源码 4ad8f63 双构建中。RAM 专用编译 -DBIAN_GRANT_507=ON（WSL ~/bian-v5-stock/grant-507）已核实打开该标志，校验登记板身份、5.0.6 ota_0 VALID 后仅写入 release_url、release_ver、ota_channel。独立编译默认仍为旧工位工具，切勿混用。设备网关支持一次性空闲检查通知、版本和槽状态回报。tests/rover_release.cc 路径限制及 test_bian_identity 身份、升级提示、撤权测试通过。未写板未发布。
 
