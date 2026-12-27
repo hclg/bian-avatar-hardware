@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:27 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:29 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:29** codex/bian-voice-quality / 177ecaa。13:28 bian-models.service 在 /opt/bian/models-20261227 复用 9f3c257 Providers 和 /var/lib/bian-web-e102106/private/gateway.toml，providers.conf 只从在役 web unit 提取两个 LoadCredential 引用，不复制密钥。首启读配置失败，已补 SupplementaryGroups=bian-web-e102106，Unix socket 限 bian-device UID。合成问题走共享日限各 1 次返回 200，Qwen 0.695s，AG 3.725s，未核账单。待接网关，回退停用 bian-models。13:29:24 已开启 5.0.9 --idle-reboot，源码 5d4e9ae 双构建 PASS，SHA256 c1fc27fcb286a86ecd507d8d6fe547f20184d9e84deda4bba2df3be305f91908，ELF 26fde8198f7acebef16ae0885e6b88d6c65e0cac878338f3921c1ce1c7b1b26a。勿断电，等待槽 0x410000 VALID 并撤报价。
 
 **2026-12-27 13:27** codex/bian-voice-quality / 177ecaa。vultr-main 独立 bian-melo.service 已启用，scripts/melo.py 常驻、scripts/melo.sh 走 /run/bian-melo/voice.sock，进程禁网。固定短句输出 99372B 约 0.91s，RSS 等待另核。设备网关尚未切 TTS。回退先将网关换回原配置再 systemctl disable --now bian-melo。计划以同一 Web 配置和日限账本提供设备对话，仅授权已登记语音，默认 Qwen、明确深度思考走 AG，不转发录音。
 

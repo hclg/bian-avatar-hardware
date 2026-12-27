@@ -1,0 +1,26 @@
+[Unit]
+Description=Bian shared model adapter for registered voice devices
+After=network-online.target
+Before=bian-device.service
+
+[Service]
+User=bian-web-e102106
+Group=bian-device
+SupplementaryGroups=bian-web-e102106
+RuntimeDirectory=bian-models
+RuntimeDirectoryMode=0750
+UMask=0007
+WorkingDirectory=/opt/bian/models-20261227
+ExecStart=/opt/bian/models-20261227/.venv/bin/python -EB server/bian_device_models.py /var/lib/bian-web-e102106/private/gateway.toml
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bian-web-e102106/private
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
