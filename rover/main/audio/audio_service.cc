@@ -365,6 +365,7 @@ void AudioService::AudioInputTask() {
 }
 
 void AudioService::AudioOutputTask() {
+    uint32_t last_write = 0, reply_generation = 0;
     while (true) {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
         audio_queue_cv_.wait(
@@ -373,6 +374,20 @@ void AudioService::AudioOutputTask() {
             break;
         }
 
+        if (prime_reply_ && !audio_playback_queue_.front().wake_cue) {
+            reply_generation = playback_generation_;
+            prime_reply_ = false;
+            last_write = 0;
+            bian::voice_path().gap_ms.store(0);
+            // Count compressed packets too. The PCM queue holds just two frames.
+            audio_queue_cv_.wait_for(lock, std::chrono::milliseconds(320), [this, reply_generation]() {
+                return service_stopped_.load() || playback_generation_ != reply_generation ||
+                       audio_playback_queue_.size() + audio_decode_queue_.size() >= 7;
+            });
+            if (service_stopped_.load() || playback_generation_ != reply_generation ||
+                audio_playback_queue_.empty()) continue;
+        }
+        const bool reply_frame = reply_generation != 0 && reply_generation == playback_generation_;
         auto task = std::move(audio_playback_queue_.front());
         audio_playback_queue_.pop_front();
         output_in_flight_ = true;
@@ -400,7 +415,13 @@ void AudioService::AudioOutputTask() {
             }
             ++bian::voice_path().cues;
         } else {
+            if (reply_frame && last_write) {
+                const uint32_t gap = bian::audio_ms() - last_write;
+                auto& peak = bian::voice_path().gap_ms;
+                if (gap > peak.load()) peak.store(gap);
+            }
             codec_->OutputData(task.pcm);
+            if (reply_frame) last_write = bian::audio_ms();
             ++bian::voice_path().outputs;
         }
 
@@ -896,10 +917,11 @@ bool AudioService::IsPlaybackIdle() {
     return IsPlaybackDrainedLocked();
 }
 
-void AudioService::ResetDecoder() {
+void AudioService::ResetDecoder(bool prime_reply) {
     bool notify_drained = false;
     {
         std::lock_guard<std::mutex> lock(audio_queue_mutex_);
+        prime_reply_ = prime_reply;
         ++playback_generation_;
         std::unique_lock<std::mutex> decoder_lock(decoder_mutex_);
         if (opus_decoder_ != nullptr) {

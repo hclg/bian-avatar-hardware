@@ -578,8 +578,9 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnIncomingAudio([this](std::unique_ptr<AudioStreamPacket> packet) {
-        if (GetDeviceState() == kDeviceStateSpeaking) {
-            audio_service_.PushPacketToDecodeQueue(std::move(packet));
+        if (GetDeviceState() != kDeviceStateSpeaking ||
+            !audio_service_.PushPacketToDecodeQueue(std::move(packet))) {
+            ++bian::voice_path().rx_lost;
         }
     });
 
@@ -1072,7 +1073,7 @@ void Application::HandleStateChangedEvent() {
             // The formal board has no verified microphone playback reference.
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(false);
-            audio_service_.ResetDecoder();
+            audio_service_.ResetDecoder(true);
             break;
         case kDeviceStateNotifying:
             display->SetStatus(Lang::Strings::SPEAKING);
