@@ -1,12 +1,22 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:43 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:51 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:51** codex/bian-voice-flow / 7e328cb。13:49 实机一轮主人反馈开头快了、中间仍卡、音色不满意。13:49:55 快照 293 收/181 解，接受1、Qwen1、回复1、合成错误0，板端累计 outputs 285→405。ASR 收尾 1854ms，模型 1861ms，首 PCM 4194ms，分段处理至网关首包 8164ms，parts=1 未命中分句，预取等待0，发送迟到峰值2ms。无设备缓冲水位与声学计时，不能排除模型内静音、网络或板端欠载。同期 SSH 重置、桥接短断后恢复，13:50:58 device/bridge 真。只读查硅基目录有 FunAudioLLM/CosyVoice2-0.5B，官网每千 UTF-8 字节 0.05 元，尚未发起付费语音合成。下一步按许可做音色对比，评估板端起播缓冲与欠载统计。
+
+**2026-12-27 13:48** codex/bian-voice-flow / 7e328cb。13:48:17 双次核对 detector=1 且 wakes=5、starts=8、outputs=285 未变，切换 bian-device /opt/bian/releases/002e5ac、/etc/bian-device/gateway.toml voice_flow=true 和 bian-melo 常驻脚本。13:48:26 ready/device/bridge 真、motion 假，5.0.9 仍 VALID、匿名路由 403/401/401/200。未刷机。回退在空闲时用 /opt/bian/stage-002e5ac 下 before.service、before.toml、before.py 分别替换 /etc/systemd/system/bian-device.service、/etc/bian-device/gateway.toml、/opt/bian/voice-melo-20261227/melo.py（确认无后续配置变更），daemon-reload，重启 bian-melo 等 socket 就绪再重启 bian-device。尚待实机验证。
+
+**2026-12-27 13:47** codex/bian-voice-flow / 7e328cb。隔离实跑固定合成句 39 字符，1.5 CPU 上限、548MiB、禁网、无云模型。原整段 5.06s 就绪（6.44s），新三段各 13 字符，首 PCM 1.732s，首个 Opus 包 1.798s，音频 6.78s，预取等待 0ms、最大发包间隔 84ms、迟到峰值 2ms。新低电平最长约 250ms，原约 200ms，不能说长停顿已修好。已听 flow.wav，无满幅样点，合成感仍在。关键路由与取消预取测试通过。13:47:30 在役设备待机，计数与 13:43:47 相同，准备空闲条件切换，未实机复验。
+
+**2026-12-27 13:46** codex/bian-voice-flow / 7e328cb。候选 voice_flow=true 只在已接受的实机聊天启用，中文标点分句，首个短语不单切，单个后续段预合成，保持一个播放封套，提前 3 帧发送；ASR 收尾、模型、首 PCM、首包、预取等待、发送迟到只回报数字。scripts/melo.py 候选 44.1→24 kHz 抗混叠采样，峰值和均方根限制，速度 0.98。仅上传到 voice-melo-20261227/audition，在限内存/CPU、禁网和屏蔽在役 socket 的临时进程用固定合成句对照。未部署。
+
+**2026-12-27 13:44** codex/bian-voice-flow 从已核对远端 7e328cb 建分支，上一任务 codex/bian-voice-quality 0d763c8 已合入，主工作区已快进，保留 4 项原改动。按现场约 13:43:07 至首字约 11 秒，首字后停顿约 2 秒，非同步采样。13:43:36 断线前快照 335 收/219 解，4 段、2 次相对终点、识别 3、1 接受、2 expired、cancelled 1、Qwen 回答 1、replies 1、合成错误 0，板 285 为累计输出，无法定位欠载。Qwen 共用账本 mtime 13:43:10.847，仅作弱旁证。未开 timing、journal，无法追溯各阶段耗时。现网 8a2e7ca 先合成整段、60ms 一帧提前一帧。准备隔离验证分句预取和抗抖，未切服务。
 
 **2026-12-27 13:43** codex/bian-voice-quality / 177ecaa。主人确认听到故事，但音质差，交互仍不自然。第二轮认证快照 13:38:23 Qwen 回复 1、板端累计输出 177。已听固定句合成、编解码对照和两款候选，未听到真实扬声器。参见 [V5 语音与模型](docs/V5_DEVICE_VOICE.md)，含 SSH、服务、发布、试听路径与开源项目取舍。新增远端 audition 子目录用于一次限资源 Kokoro 对比，未接入服务，保留 Melo。当前先查声音来源和分句延迟。无新固件或模型计费探针。
 

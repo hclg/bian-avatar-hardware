@@ -1,7 +1,8 @@
 import unittest
+import asyncio
 from types import SimpleNamespace as NS
 from unittest.mock import patch, MagicMock, AsyncMock
-from bian_gateway import Voice
+from bian_gateway import Voice, speech_parts
 from bian_providers import Unavailable
 
 
@@ -29,3 +30,31 @@ class DeviceChat(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(Unavailable):
                 await Voice.model_reply(voice, "拒绝", turn)
             self.assertEqual(client.post.call_count, 4)
+
+    async def test_pending_speech_is_cancelled_with_answer(self):
+        phrase = "这时，小船轻轻靠了岸。小兔把背包放在树下。"
+        parts = speech_parts(phrase)
+        self.assertEqual(len(parts), 2)
+        self.assertEqual("".join(parts), phrase)
+        started = asyncio.Event()
+        closed = asyncio.Event()
+
+        async def synth(text, turn):
+            if text == parts[0]:
+                return b"pcm"
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                closed.set()
+
+        async def say(*a, **kw):
+            await asyncio.Future()
+
+        voice = NS(stages={}, g=NS(providers=NS(synthesize=synth)), say=say)
+        task = asyncio.create_task(Voice.speak_answer(voice, phrase, NS()))
+        await asyncio.wait_for(started.wait(), 1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(closed.is_set())

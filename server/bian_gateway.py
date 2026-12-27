@@ -46,6 +46,27 @@ def compact_tail(pcm, duration):
     return pcm[:((used + 60 * 48 + size - 1) // size) * size]
 
 
+def speech_parts(text):
+    """Keep short openers attached. Split only at punctuation, never inside a word."""
+    if len(text) <= 18:
+        return [text]
+    parts = []
+    while len(text) > 18:
+        cuts = [m.end() for m in re.finditer(r"[，。？！；、：!?;]+[”’」』]*", text)
+                if 8 <= m.end() <= 20 and len(text) - m.end() >= 6]
+        if not cuts:
+            break
+        cut = min(cuts, key=lambda i: abs(i - 14))
+        parts.append(text[:cut])
+        text = text[cut:]
+    parts.append(text)
+    # Avoid starting to play a very short clause before a much longer one is ready.
+    for i in range(len(parts)-1, 0, -1):
+        if len(parts[i]) > len(parts[i-1]) * 1.35:
+            parts[i-1:] = ["".join(parts[i-1:])]
+    return parts
+
+
 class ReadTurn:
     """Consume a single conversational opportunity, never an action grant."""
 
@@ -138,6 +159,8 @@ class ReadTurn:
 class Gateway:
     def __init__(self, config):
         self.cfg = config
+        if "voice_flow" in config and (config["voice_flow"] is not True or config.get("device_models") is not True):
+            raise ValueError("voice_flow requires device_models")
         if "device_models" in config and (config["device_models"] is not True or
                 not config.get("registry") or config.get("software_only") or config.get("text_input")
                 or config.get("address") != "enforce" or config.get("share_context")
@@ -1140,6 +1163,7 @@ class Voice:
             if await self.g.delivery.admit(event) != "new" or not read.current():
                 return
         turn = self.g.meter.turn()
+        asr_start = time.monotonic()
         status = "failed"
         try:
             evidence = {}
@@ -1208,7 +1232,8 @@ class Voice:
                 timely = route(text, mode="enforce", wake=True, **evidence)
                 if timely.address == "YES" and timely.intent == "chat" and timely.reason == "direct":
                     choice = timely
-            if device_voice:
+            if device_voice and text.strip():
+                self.stages["asr_finish_ms"] = round(1000 * (now - asr_start))
                 reason = choice.reason if choice.reason in ("expired", "background", "direct", "aside") else "other"
                 self.stages[reason] = self.stages.get(reason, 0) + 1
             if (limited and not follow and choice.reason == "direct"
@@ -1360,7 +1385,10 @@ class Voice:
                 self.last_reply = time.monotonic()
                 return
             try:
-                await self.say(reply, turn)
+                if voice_chat and self.g.cfg.get("voice_flow") and self.g.cfg.get("tts"):
+                    await self.speak_answer(reply, turn)
+                else:
+                    await self.say(reply, turn)
             except (
                 ClientError,
                 Unavailable,
@@ -1408,6 +1436,7 @@ class Voice:
         if not self.g.registry or self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
             raise Unavailable()
         self.stages["model_start"] = self.stages.get("model_start", 0) + 1
+        started = time.monotonic()
         name = "ag" if command(text).startswith("深度思考") else "qwen"
         history = [dict(user=p["user"], reply=p["reply"]) for p in self.history[-2:]
                    if p.get("provider") == name and time.monotonic() - p.get("at", 0) < 120]
@@ -1427,6 +1456,7 @@ class Voice:
             raise Unavailable()
         if self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
             raise asyncio.CancelledError()
+        self.stages["model_ms"] = round(1000 * (time.monotonic() - started))
         self.stages[name + "_reply"] = self.stages.get(name + "_reply", 0) + 1
         self.history = [*self.history[-1:], dict(user=text, reply=reply, provider=name, at=time.monotonic())]
         return reply
@@ -1539,9 +1569,36 @@ class Voice:
             self.history = [*self.history[-1:], dict(user=text, reply=reply)]
         return reply, "replied"
 
-    async def say(self, reply, turn, display_only=False, stream=False, *, bound=None, continuous=None):
-        pcm = b""
-        if not display_only and self.g.cfg.get("tts"):
+    async def speak_answer(self, reply, turn):
+        """One TTS envelope and one pending synthesis at most. No text is sent early."""
+        parts = speech_parts(reply)
+        started = time.monotonic()
+        pcm = await self.g.providers.synthesize(parts[0], turn)
+        self.stages["first_pcm_ms"] = round(1000 * (time.monotonic() - started))
+        self.stages["parts"] = len(parts)
+        self.stages["prefetch_wait_ms"] = 0
+        pending = None
+        deadline = None
+        try:
+            for i, part in enumerate(parts):
+                if pending is not None:
+                    tick = time.monotonic()
+                    pcm = await pending
+                    self.stages["prefetch_wait_ms"] += round(1000 * (time.monotonic() - tick))
+                    pending = None
+                if i + 1 < len(parts):
+                    pending = asyncio.create_task(self.g.providers.synthesize(parts[i+1], turn))
+                deadline = await self.say(part, turn, prepared=pcm, more=pending is not None,
+                                          deadline=deadline)
+        finally:
+            if pending is not None:
+                pending.cancel()
+                await asyncio.gather(pending, return_exceptions=True)
+
+    async def say(self, reply, turn, display_only=False, stream=False, *, bound=None, continuous=None,
+                  prepared=None, more=False, deadline=None):
+        pcm = prepared if prepared is not None else b""
+        if prepared is None and not display_only and self.g.cfg.get("tts"):
             pcm = await self.g.providers.synthesize(reply, turn)
             if (bound and not stream and self.uplink != "button-half-v1"
                     and self.g.cfg["tts"].get("compact_tail") is True):
@@ -1555,7 +1612,8 @@ class Voice:
         if bound and (not await bound() or self.segment.voice_ms or self.barge.voice_ms
                       or self.g.cfg.get("tts") and not any(pcm)):
             raise asyncio.CancelledError()
-        if not self.playing:
+        first_part = not self.playing
+        if first_part:
             self.barge.clear()
             if self.reference:
                 self.reference.begin()
@@ -1571,13 +1629,19 @@ class Voice:
         paced = bool(pcm) and self.uplink == "button-half-v1" and not stream
         if paced:
             period = self.codec.duration / 1000
-            await asyncio.sleep(period)
-            deadline = time.monotonic()
+            if first_part:
+                await asyncio.sleep(period)
+            lead = 3 if prepared is not None else 1
+            if deadline is None:
+                deadline = time.monotonic()
         for packet in self.codec.encode(pcm):
             if paced:
                 now = time.monotonic()
+                if prepared is not None:
+                    late = max(0, round(1000 * (now - deadline)))
+                    self.stages["send_late_ms"] = max(self.stages.get("send_late_ms", 0), late)
                 deadline = max(deadline, now)  # bound catch-up after a stall
-                await asyncio.sleep(max(0, deadline - period - now))
+                await asyncio.sleep(max(0, deadline - lead * period - now))
             if continuous and not continuous():
                 raise asyncio.CancelledError()
             if not self.valid():
@@ -1588,10 +1652,14 @@ class Voice:
             if turn.first_audio_ms is None:
                 self.replies += 1
                 turn.first_audio_ms = turn.elapsed()
+                if prepared is not None:
+                    self.stages["end_to_packet_ms"] = turn.first_audio_ms
             if paced:
                 deadline += period
             else:
                 await asyncio.sleep(self.codec.duration / 1000)
+        if more:
+            return deadline
         if paced:
             await asyncio.sleep(max(0, deadline - time.monotonic()))
         if stream:
