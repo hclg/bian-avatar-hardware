@@ -196,7 +196,7 @@ BRAKES = {
 SILENCE = {"停止播报", "停一下播报", "停止朗读", "别念了", "不用读了", "停止说话"}
 NAME = re.compile(r"^(?:你好|嘿|嗨)?(?:小彼岸|彼岸|阿岸)")
 QUOTED = re.compile(
-    r"[“”「」『』《》\"'‘’]|(?:他|她|我|老师|刚才|别人|有人|电视|视频|小孩)说|"
+    r"[“”「」『』《》\"'‘’]|(?:他|她|老师|刚才|别人|有人|电视|视频|小孩)说|(?<![给跟对向听见听到])我说|"
     r"转述|台词|如果|假如|比如|复述|直播间|小黄车|点赞关注|下一集"
 )
 SIDE = re.compile(r"^(?:妈|爸|哥|姐|弟|妹|老师|老公|老婆|同事|老板|宝贝|宝宝|快递|外卖|小王|小李|大家)")
@@ -337,8 +337,8 @@ def decide(
     if "举例" in raw and CONTROL.search(cmd):
         return Decision("NO","aside")
     # "我说" within a full contact question is not a quotation. Require the
-    # explicit name and the entire existing greeting grammar, never a fragment.
-    if composed and named and not changed and contact(text):
+    # explicit name (or an active wake window) and the entire existing greeting grammar.
+    if (wake or composed and named) and not changed and not SIDE.search(raw) and contact(text):
         return Decision("YES", "direct", "chat")
     if condition_request and (not named or changed):
         return Decision("NO", "aside")
@@ -347,6 +347,8 @@ def decide(
         # Only remove the leading conditional marker for a direct private text
         # request. Nested quotes, other speakers and background stay excluded.
         quoted = re.sub(r"^(?:规划(?:按规则|按模型)?)?(?:请|帮我|麻烦你)*(?:如果|假如)", "", cmd)
+    elif wake and not changed and not CONTROL.search(cmd) and not re.search(r"电量|音量|电池|固件|构建|任务|提醒", raw):
+        quoted = re.sub(r"如果|假如|比如", "", raw)
     else:
         quoted = raw.replace("如果", "") if planning else raw
     if QUOTED.search(quoted) or SIDE.search(raw) or SIDE.search(NAME.sub("", raw)):

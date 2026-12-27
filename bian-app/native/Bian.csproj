@@ -6,7 +6,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AssemblyName>Bian_Desktop_V4</AssemblyName>
-    <Version>5.0.2</Version>
+    <Version>5.0.3</Version>
     <ApplicationIcon>Art/Bian.ico</ApplicationIcon>
     <AssemblyTitle>彼岸桌面</AssemblyTitle>
     <RootNamespace>Bian</RootNamespace>

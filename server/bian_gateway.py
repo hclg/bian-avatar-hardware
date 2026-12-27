@@ -1,6 +1,7 @@
 """Standalone Bian device gateway. The reader always stays free for abort and MCP."""
 
 import asyncio
+from collections import deque
 from bian_dialogue import quick_reply
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
@@ -277,7 +278,7 @@ class Gateway:
         if not voice:
             return
         voice.forget_read()
-        voice.wake_until = 0
+        voice.wake_until = voice.wake_start = voice.wake_cap = 0
         self.revoke_simulation(voice)
 
     @staticmethod
@@ -571,14 +572,25 @@ class Voice:
         self.status_calls = set()
         self.tools = set()
         self.history = []
+        self.pending_segments = deque()
         self.speech_onset = None
         self.turn_probe = None
         self.epoch = self.speaker = None
         self.block_shared = False
-        self.last_reply = self.wake_until = self.read_until = self.read_revision = 0
+        self.last_reply = self.wake_until = self.wake_start = self.wake_cap = self.read_until = self.read_revision = 0
         self.read_scope = None
         self.manual = self.playing = self.listening = False
         self.manual_until = 0
+
+    def device_voice_enabled(self):
+        return bool(not self.g.providers.read_only and self.uplink == "button-half-v1"
+                    and self.g.cfg.get("device_models") and not self.g.providers.guard)
+
+    def clear_pending(self):
+        while self.pending_segments:
+            item = self.pending_segments.popleft()
+            if item["recognition"]:
+                item["recognition"].cancel()
 
     def valid(self):
         return not self.g.registry or self.proof == identity.active(
@@ -804,6 +816,7 @@ class Voice:
             self.task.cancel()
         if playback_only:
             return  # A later receive segment can already own the monitor.
+        self.clear_pending()
         self.keyword_start = False
         self.segment.clear()
         self.barge.clear()
@@ -943,6 +956,11 @@ class Voice:
                     self.trace.add("read_overlap", self.rx_frames, self.rx_frames)
             if self.trace:
                 self.trace.add("overlap" if playback else "onset",self.rx_frames,self.rx_frames)
+        if (segment is self.segment and not playback and segment.voice_ms >= 120
+                and self.device_voice_enabled()):
+            now = time.monotonic()
+            if now < self.wake_until < self.wake_cap:
+                self.wake_until = min(self.wake_cap, max(self.wake_until, now + 10))
         # Only the first segment of an explicitly opened listen window is
         # eligible. Never detach a suffix after a long quote or during playback.
         if self.keyword_start and not playback:
@@ -1005,7 +1023,7 @@ class Voice:
                         # transport and stop controls alive until a fresh listen.
                         self.stages["overlong"] += 1
                         self.discard_capture = True
-                        self.wake_until = self.manual_until = 0
+                        self.wake_until = self.wake_start = self.wake_cap = self.manual_until = 0
                         self.forget_read()
                         self.retire_keyword()
                         await self.interrupt(defer=True)
@@ -1080,7 +1098,7 @@ class Voice:
                     self.abort_revocations += 1
                 self.retire_keyword()
                 self.forget_read()
-                self.manual_until = self.wake_until = self.last_reply = 0
+                self.manual_until = self.wake_until = self.wake_start = self.wake_cap = self.last_reply = 0
                 if self.g.cfg.get("device_models"):
                     self.history.clear()
                 await self.interrupt(defer=True)
@@ -1092,14 +1110,22 @@ class Voice:
                     self.capture_id += 1
                     self.retire_keyword()
                     await self.interrupt(defer=True)
-                    self.keyword_until = time.monotonic()+6
+                    now = time.monotonic()
+                    self.keyword_until = now + 6
                     self.discard_capture = False
+                    self.speech_onset = None
                     self.listens += 1
                     self.listening = True
                     self.keyword_start = True
                     self.manual = state == "start" and obj.get("mode") == "manual"
-                    self.manual_until = time.monotonic() + 6 if self.manual else 0
-                    self.wake_until = time.monotonic() + 6 if state == "detect" else 0
+                    self.manual_until = now + 6 if self.manual else 0
+                    if state == "detect":
+                        window = 20 if self.device_voice_enabled() else 6
+                        self.wake_start = now
+                        self.wake_until = now + window
+                        self.wake_cap = now + (30 if self.device_voice_enabled() else window)
+                    else:
+                        self.wake_start = self.wake_until = self.wake_cap = 0
                 elif state == "stop":
                     if self.barge.voice_ms:
                         self.finish_playback_input()
@@ -1160,16 +1186,7 @@ class Voice:
         elif recognition:
             recognition.cancel()
 
-    async def submit(self, audio=b"", text="", event=None, recognition=None, monitor=None):
-        if not audio and not text:
-            return
-        if event is not None and not direct_stop(text):
-            if not isinstance(event, str) or not 0 < len(event) <= 64:
-                raise ValueError()
-            if self.g.duplicate("event:" + event, 120):
-                return
-        brake = self.emergency() if text and direct_stop(text) else None
-        await self.interrupt(defer=True)
+    def _start_process(self, audio=b"", text="", event=None, recognition=None, monitor=None, *, brake=None, onset=None):
         def stop(source="primary"):
             nonlocal brake
             if brake is None:
@@ -1178,7 +1195,7 @@ class Voice:
 
         scan = monitor.job if monitor else self.scan(audio, stop=stop)
         read = ReadTurn(self)
-        if len(self.retired)>=2:
+        if len(self.retired) >= 2:
             # Bound stalled provider cleanup. Only the independent stop lanes
             # and already-issued brake may continue. Never queue another action.
             if recognition:
@@ -1186,9 +1203,57 @@ class Voice:
             return
         self.task = asyncio.create_task(self.process(
             audio, text, recognition, brake, scan, stop, monitor, read=read, event=event,
-            onset=self.speech_onset if audio else None))
+            onset=onset))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
+
+    def _drain_pending(self):
+        if (self.discard_capture or self.g.active is not self
+                or self.ws.closed or not self.valid() or len(self.retired) >= 2):
+            return
+        while self.pending_segments:
+            item = self.pending_segments.popleft()
+            if item["capture"] != self.capture_id:
+                if item["recognition"]:
+                    item["recognition"].cancel()
+                continue
+            self._start_process(
+                audio=item["audio"], recognition=item["recognition"],
+                monitor=item["monitor"], onset=item["onset"])
+            return
+
+    async def submit(self, audio=b"", text="", event=None, recognition=None, monitor=None):
+        if not audio and not text:
+            return
+        if event is not None and not direct_stop(text):
+            if not isinstance(event, str) or not 0 < len(event) <= 64:
+                raise ValueError()
+            if self.g.duplicate("event:" + event, 120):
+                return
+        onset = self.speech_onset if audio else None
+        if audio:
+            self.speech_onset = None
+        if audio and self.device_voice_enabled():
+            if self.discard_capture:
+                if recognition:
+                    recognition.cancel()
+                return
+            if self.task and not self.task.done():
+                # Never let a trailing noise/continuation segment cancel an in-flight
+                # Vosk recognition or accepted half-duplex turn. Queue bounded segments
+                # for the same capture; explicit abort/re-wake still interrupts immediately.
+                while len(self.pending_segments) >= 3:
+                    stale = self.pending_segments.popleft()
+                    if stale["recognition"]:
+                        stale["recognition"].cancel()
+                self.pending_segments.append(dict(
+                    audio=audio, recognition=recognition, monitor=monitor,
+                    onset=onset, capture=self.capture_id))
+                return
+        brake = self.emergency() if text and direct_stop(text) else None
+        await self.interrupt(defer=True)
+        self._start_process(audio=audio, text=text, event=event, recognition=recognition,
+                            monitor=monitor, brake=brake, onset=onset)
 
     async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None, *, read, event=None, onset=None):
         # Keep SQLite off the WS reader. Redelivery after a gateway restart
@@ -1199,6 +1264,7 @@ class Voice:
         turn = self.g.meter.turn()
         asr_start = time.monotonic()
         status = "failed"
+        was_cancelled = False
         try:
             evidence = {}
             if recognition:
@@ -1262,7 +1328,8 @@ class Voice:
             # Recognition can finish after the wake window. Only a complete chat
             # utterance that actually started within it may inherit addressing.
             if (device_voice and choice.reason == "expired" and onset is not None
-                    and 0 < self.wake_until - onset <= 6 and 0 <= now - onset <= 15):
+                    and self.wake_until > 0 and self.wake_start <= onset < self.wake_until
+                    and 0 <= now - onset <= 20):
                 timely = route(text, mode="enforce", wake=True, **evidence)
                 if timely.address == "YES" and timely.intent == "chat" and timely.reason == "direct":
                     choice = timely
@@ -1283,7 +1350,7 @@ class Voice:
                     and (not compact(text) or (device_voice and choice.reason == "noise"))
                     and self.g.cfg.get("asr", {}).get("engine") == "vosk"
                     and not self.g.providers.guard and now < self.wake_until):
-                self.wake_until = 0
+                self.wake_until = self.wake_start = self.wake_cap = 0
             if scan and choice.intent == "brake":
                 brake = stop()  # First detector wins. Never wait for a second opinion.
             elif scan:
@@ -1357,6 +1424,7 @@ class Voice:
             if choice.address in ("NO", "STANDBY") or choice.intent == "silence":
                 status = "cancelled" if choice.intent == "silence" else "ignored"
                 if choice.address == "STANDBY":
+                    self.clear_pending()
                     self.last_reply = 0
                     self.history.clear()
                     self.listening = False
@@ -1413,6 +1481,7 @@ class Voice:
                 # Half duplex. Residual noise must not call submit() and cancel
                 # the answer. Abort and new listen still retire the active turn.
                 self.discard_capture = True
+                self.clear_pending()
                 self.segment.clear()
                 if self.recognition:
                     self.recognition.cancel()
@@ -1448,14 +1517,16 @@ class Voice:
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
         except asyncio.CancelledError:
+            was_cancelled = True
             if audio:
                 self.stages["cancelled"] = self.stages.get("cancelled", 0) + 1
             status = "cancelled"
             raise
         except SpeechUnavailable:
             # Never synthesize a generic reply to unrecognized bystander audio.
+            self.clear_pending()
             self.forget_read()
-            self.wake_until = 0
+            self.wake_until = self.wake_start = self.wake_cap = 0
             status = "unavailable"
         except Exception:
             # Provider exceptions may contain text, request URLs and credentials.
@@ -1472,6 +1543,8 @@ class Voice:
             if audio and status in ("ignored", "unavailable", "failed"):
                 self.stages["ignored" if status == "ignored" else "failed"] += 1
             turn.defer(status)
+            if not was_cancelled and self.task is asyncio.current_task():
+                self._drain_pending()
 
     def voice_status(self):
         if self.uplink == "button-half-v1":

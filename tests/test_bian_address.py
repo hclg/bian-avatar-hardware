@@ -14,8 +14,12 @@ class RoverAddress(unittest.TestCase):
         for text in ("喂老王你在哪", "你们吃了吗", "我在跟朋友打电话", "他刚叫你好彼岸",
                      "你试着说你好彼岸", "妈妈你过来一下", "嗯嗯", "不要接话"):
             self.assertNotEqual(device_address(text, decide(text, wake=True)).address, "YES", text)
-        for text in ("你好彼岸给我讲个故事", "你能听见吗", "说个笑话", "你好"):
+        for text in ("你好彼岸给我讲个故事", "你能听见吗", "你能听见我说话吗", "能听到我说话吗",
+                     "给我说个故事", "跟我说个笑话", "如果明天晴天去哪玩", "比如有什么好听的歌",
+                     "说个笑话", "你好"):
             self.assertEqual(device_address(text, decide(text, wake=True)).address, "YES", text)
+        for text in ("我说停车了吗", "如果我说别动呢", "他说彼岸前进"):
+            self.assertNotEqual(device_address(text, decide(text, wake=True)).address, "YES", text)
         for text in ("那后来呢", "再讲一个", "为什么呢"):
             self.assertEqual(device_address(text, decide(text, age=2)).address, "YES", text)
         self.assertEqual(device_address("你吃饭了吗", decide("你吃饭了吗", age=2)).address, "NO")
