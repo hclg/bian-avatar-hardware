@@ -53,3 +53,22 @@ SSH 只核授权 /bian/uplink 和 ?last=1 中的 stages。asr_finish_ms 是分�
 - [硅基语音接口](https://docs.siliconflow.cn/cn/userguide/capabilities/text-to-speech) 使用 FunAudioLLM/CosyVoice2-0.5B:claire，PCM 24 kHz。按[官网价格](https://www.siliconflow.cn/pricing) 0.05 元/千 UTF-8 字节，应用侧每日按北京时间预扣 20000 字节，约一元。含固定试听和失败调用。非供应商账户总支出硬上限，费率改变须重算。账本 /var/lib/bian-web-e102106/private/device-speech.sqlite 仅记日和字节，不能删除来解除限额。
 - 观察 cloud_pcm_ms、first_pcm_ms、end_to_packet_ms、cloud_ok、cloud_partial、local_fallback。实时分块传输，设备首播优先等 7 帧或 320ms，gap_ms 是最后一轮帧间 I2S 提交空隙峰值，rx_lost 是开机累计未接纳的下行帧，不是互联网丢包率。缺少实际扬声器录音时不要推断声学延迟。
 - [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn) 使用 [CPU 量化版](https://huggingface.co/pipecat-ai/smart-turn-v3/blob/main/smart-turn-v3.2-cpu.onnx)，安装目录 /opt/bian/smart-turn-32，模型文件名 turn.onnx。系统单元 scripts/bian-turn.service 启动 scripts/turn.py。turn_monitor=true 只对已唤醒、尚在授权期的设备片段取最后至多 8 秒做本地异步统计，输入仅在内存，进程无网络，超时 600ms。turn_complete、turn_pending、turn_unavailable 不决定接话。移除该配置键即可停用观察。禁止根据小样本开放全双工，板上 NoAudioCodecSimplex 尚无同步播放参考。
+
+## 5.0.11 显式再唤醒与接话边界
+
+配套网关 c6893dd 先上线，固件 4cf85e2 再 OTA。启动和真实回报见 [唯一交接](../AI_SESSION_HANDOFF.md)。下列为设计和验收条件，不代表所有场景均已实测。
+
+| 状态 | 检测和授权 |
+| --- | --- |
+| 待机 | 板上 MultiNet 检测完整“你好彼岸”，阈值 0.13，麦克风不上传。单说“彼岸”没有注册成新唤醒词。 |
+| 已在听或正在等回答 | 已授权的采集与本地检测并行。新命中使旧上传代际失效，取消在途回答并播放提示，提示播完才进入新一轮。 |
+| 播报 | 只送板上检测器，播放期不发麦克风帧。命中需至少 0.32，接到 guard_wake 时暂停检测，例如回复含自身名称或无法预知后续内容的本地多段播报。旧音频清空后重新聆听。没有回声参考，近场外放、电视复述唤醒词、强噪声仍可能造成误判。 |
+| 静音或过期 | 静音不准许唤醒。30 秒到期撤权、清队列、发送 abort 并回到待机，保留已认证的空闲连接；只有新的显式唤醒或按键才重新授权。 |
+| 判断对谁说话 | 先按原规则检查急停与寻址。仅对设备聊天附加负向过滤，包括对其他人的称呼、转述和语气词。6 秒内的追问需要有上文关联。未作声纹识别，不承诺区分在场所有人。 |
+
+### 最少实机验收
+
+1. 记录待机的 wakes、starts、sent、mn_frames。隔几秒查看 mn_frames 应增长，sent 不应增长。detector=1 仍仅表示待机可升级，播报或聆听时等于 0 不代表停掉全部检测。
+2. 唤醒后简单提问，回答开始后再完整唤醒一次。预期旧回答停止，新提示只出现一次，rewakes 和 interrupts 增长，旧轮次不复播。聆听中再叫时只增加 rewakes。suppressed 表示播报期间低置信候选被拦，不等于真实误唤醒次数。
+3. 在不含敏感信息的环境尝试称呼旁人。观察 aside、ignored、model_start 和 replies，注意区分本地固定应答与模型回复。无人呼叫时不能仅凭设备在线断定唤醒率。检查首轮超时后仍可再次唤醒。
+4. 若出现频繁自唤醒，先在网关对每次 tts.start 开启 guard_wake，并停止相关实测。需要退回设备行为时，优先发布更高版本修正；保留上一有效槽，勿直接降级或重刷旧固件。只在确认设备待机且发布窗口关闭时重启服务。
