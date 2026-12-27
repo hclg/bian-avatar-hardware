@@ -3,6 +3,7 @@
 
 
 #include "protocol.h"
+#include "voice_path.h"
 
 #include <web_socket.h>
 #include <freertos/FreeRTOS.h>
@@ -20,10 +21,13 @@ public:
     bool OpenAudioChannel() override;
     void CloseAudioChannel(bool send_goodbye = true) override;
     bool IsAudioChannelOpened() const override;
+    bool NeedsProbe() const override;
+    void ProbeLink() override;
 
 private:
     EventGroupHandle_t event_group_handle_;
     std::shared_ptr<WebSocket> websocket_;
+    bian::LinkWatch link_watch_;
     int version_ = 1;
     bool try_standby_ = false;
 
