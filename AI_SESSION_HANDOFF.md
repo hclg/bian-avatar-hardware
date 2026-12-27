@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:47 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:51 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:51** codex/bian-voice-flow / 7e328cb。13:49 实机一轮主人反馈开头快了、中间仍卡、音色不满意。13:49:55 快照 293 收/181 解，接受1、Qwen1、回复1、合成错误0，板端累计 outputs 285→405。ASR 收尾 1854ms，模型 1861ms，首 PCM 4194ms，分段处理至网关首包 8164ms，parts=1 未命中分句，预取等待0，发送迟到峰值2ms。无设备缓冲水位与声学计时，不能排除模型内静音、网络或板端欠载。同期 SSH 重置、桥接短断后恢复，13:50:58 device/bridge 真。只读查硅基目录有 FunAudioLLM/CosyVoice2-0.5B，官网每千 UTF-8 字节 0.05 元，尚未发起付费语音合成。下一步按许可做音色对比，评估板端起播缓冲与欠载统计。
+
+**2026-12-27 13:48** codex/bian-voice-flow / 7e328cb。13:48:17 双次核对 detector=1 且 wakes=5、starts=8、outputs=285 未变，切换 bian-device /opt/bian/releases/002e5ac、/etc/bian-device/gateway.toml voice_flow=true 和 bian-melo 常驻脚本。13:48:26 ready/device/bridge 真、motion 假，5.0.9 仍 VALID、匿名路由 403/401/401/200。未刷机。回退在空闲时用 /opt/bian/stage-002e5ac 下 before.service、before.toml、before.py 分别替换 /etc/systemd/system/bian-device.service、/etc/bian-device/gateway.toml、/opt/bian/voice-melo-20261227/melo.py（确认无后续配置变更），daemon-reload，重启 bian-melo 等 socket 就绪再重启 bian-device。尚待实机验证。
 
 **2026-12-27 13:47** codex/bian-voice-flow / 7e328cb。隔离实跑固定合成句 39 字符，1.5 CPU 上限、548MiB、禁网、无云模型。原整段 5.06s 就绪（6.44s），新三段各 13 字符，首 PCM 1.732s，首个 Opus 包 1.798s，音频 6.78s，预取等待 0ms、最大发包间隔 84ms、迟到峰值 2ms。新低电平最长约 250ms，原约 200ms，不能说长停顿已修好。已听 flow.wav，无满幅样点，合成感仍在。关键路由与取消预取测试通过。13:47:30 在役设备待机，计数与 13:43:47 相同，准备空闲条件切换，未实机复验。
 
