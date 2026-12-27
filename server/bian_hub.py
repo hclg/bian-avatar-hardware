@@ -90,6 +90,7 @@ class Hub:
         # A restarted Hub generates a fresh session epoch before accepting work.
         self.traces = Deliveries(None, "agent")
         self.delivery = Deliveries(config["database"], "desktop:" + config.get("profile", ""))
+        self.profile = config.get("profile") or "default"
         self.provider = Providers(config)
         self.meter = Meter(config.get("journal"), config.get("prices"), role="hub")
         self.session = Session(config["database"], autowatch=False, profile=config.get("profile"))
@@ -553,15 +554,23 @@ class Hub:
                 reply = s._manage(text)
             if not reply:
                 if local_only:
-                    refusal = bian_dialogue.software_boundary(text)
-                    if refusal:
-                        status = "denied"
-                        return refusal
+                    harness_mode = (
+                        bian_owner.local(self.provider.cfg, "llm")
+                        and self.provider.cfg.get("llm", {}).get("harness") is True
+                    )
+                    if not harness_mode:
+                        refusal = bian_dialogue.software_boundary(text)
+                        if refusal:
+                            status = "denied"
+                            return refusal
                     if not bian_owner.local(self.provider.cfg, "llm"):
                         status = "unavailable"
                         return "没有本机主模型。可另在云端面板提问，本次没有转发。"
                     if self.provider.cfg["llm"].get("text_profile") == "companion":
                         reply = await self.provider.chat(text, s.messages, turn, primary_only=True, companion=True)
+                    elif harness_mode:
+                        sid = f"hub:{self.profile}:{s.epoch[:12]}"
+                        reply = await self.provider.chat(text, s.messages, turn, primary_only=True, session_id=sid)
                     else:
                         reply = await self.provider.chat(text, s.messages, turn, primary_only=True)
                 else:

@@ -1,5 +1,5 @@
 # Foreground login supervisor. The user controls registration and secret injection.
-param([string]$Config="data/hub.toml", [switch]$Personal)
+param([string]$Config="data/hub.toml", [string]$HarnessConfig="data/harness.toml", [switch]$Personal, [switch]$KeepHarness)
 $ErrorActionPreference = "Stop"
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
 $python = (Resolve-Path ".venv/Scripts/python.exe").Path
@@ -19,6 +19,28 @@ if ($Personal) {
     $env:BIAN_DESKTOP_TOKEN = [Convert]::ToBase64String($bytes)
     Remove-Item Env:BIAN_ROVER_URL -ErrorAction SilentlyContinue
 }
+$harnessService = $null
+if ($HarnessConfig -and (Test-Path $HarnessConfig) -and (Test-Path "server/bian_harness.py")) {
+    $resolvedHarness = (Resolve-Path $HarnessConfig).Path
+    $harnessPort = & $python -B server/bian_harness.py $resolvedHarness --port
+    if ($LASTEXITCODE -eq 0 -and $harnessPort) {
+        $harnessUp = $false
+        try {
+            $hh = Invoke-RestMethod -Uri "http://127.0.0.1:$harnessPort/health" -TimeoutSec 1 -MaximumRedirection 0
+            if ($hh.ok -eq $true) { $harnessUp = $true }
+        } catch {}
+        if (!$harnessUp) {
+            $harnessService = Start-Process -FilePath $python -ArgumentList "-B server/bian_harness.py ""$resolvedHarness""" -WindowStyle Hidden -PassThru
+            for ($j=0; $j -lt 25; $j++) {
+                if ($harnessService.HasExited) { break }
+                try {
+                    $hh = Invoke-RestMethod -Uri "http://127.0.0.1:$harnessPort/health" -TimeoutSec 1 -MaximumRedirection 0
+                    if ($hh.ok -eq $true) { break }
+                } catch { Start-Sleep -Milliseconds 300 }
+            }
+        }
+    }
+}
 $port = & $python -B server/bian_runtime.py $Config --hub-port
 if ($LASTEXITCODE -ne 0) { throw "Check hub configuration" }
 $env:BIAN_HUB_PORT = "$port"
@@ -37,11 +59,12 @@ try {
         } catch { Start-Sleep -Milliseconds 300 }
     }
     if (!$ready) { throw "Hub unavailable" }
-    foreach ($name in @("BIAN_LINK_TOKEN", "BIAN_MEMORY_TOKEN", "BIAN_MODEL_KEY", "BIAN_LOCAL_LLM_KEY", "BIAN_ROVER_TOKEN")) {
+    foreach ($name in @("BIAN_LINK_TOKEN", "BIAN_MEMORY_TOKEN", "BIAN_MODEL_KEY", "BIAN_LOCAL_LLM_KEY", "BIAN_ROVER_TOKEN", "BIAN_HARNESS_API_KEY", "BIAN_HARNESS_FALLBACK_KEY", "BIAN_HARNESS_LOCAL_KEY")) {
         Remove-Item "Env:$name" -ErrorAction SilentlyContinue
     }
     $ui = Start-Process -FilePath $desktop -PassThru
     $ui.WaitForExit()
 } finally {
     if (!$service.HasExited) { $service.Kill() }
+    if ($harnessService -and !$KeepHarness -and !$harnessService.HasExited) { $harnessService.Kill() }
 }

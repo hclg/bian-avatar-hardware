@@ -83,7 +83,7 @@ def check():
     from bian_kit import MODULES
 
     declared = {"bian_" + name for name in MODULES} | {"addressee_detector"}
-    pending = ["bian_runtime"]
+    pending = ["bian_runtime", "bian_harness"]
     visited = set()
     while pending:
         name = pending.pop()

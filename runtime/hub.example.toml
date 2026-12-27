@@ -29,5 +29,8 @@ apps = []
 # condition_candidates = false  # 仅 paired_conditions + constrained，联合数值题可选整段候选
 # key_env = "BIAN_LOCAL_LLM_KEY"  # optional, dedicated local inference credential only
 # [llm]
-# url = "http://127.0.0.1:8080/v1"
-# model = "bian-local"
+# url = "http://127.0.0.1:18115/v1"
+# model = "bian-harness"
+# harness = true
+# max_tokens = 800
+# max_chars = 1600
