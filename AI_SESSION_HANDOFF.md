@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:12 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:18 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:18** codex/bian-signed-ota 基线 bef7ed1，实机远程 OTA 验收通过。13:12:58 开窗，507 在线空闲接收提示、自行重启、认证发现，13:16:45 第二次 GET 200 完整 2625536 B，13:17:37 认证回报 5.0.8 / 0x20000 / VALID，ELF 与下方 9f3c257 构建一致。全程 USB 只供电，无串口操作或按键。上一槽保留此前验证过的 5.0.7，没有再次读闪存。13:17:47 已 withdraw --idle-reboot 和 unpublish。两个 bin URL 均回站点 HTML 200，不再返回镜像。13:17:55 网关 /opt/bian/releases/9f3c257 ready、device、bridge 真，motion 假，508 再握手且摘要相同。匿名发现/设备/Hub/陪伴页依次 403/401/401/200。以后按 docs/OTA_READINESS.md 手动发版，无需再接串口。已 VALID 后优先更高版本修复，本轮未做破坏性断电或回滚测试。下一步仍是听不到声音。12:42 主人确认唤醒但未听到，USB 单供电时 MAX98357A VIN 未实测。核对 web-design/wiring_master.html 和 rover/main/boards/bread-compact-wifi-lcd/config.h，先查功放电源、共地和使能，再查 I2S 与喇叭。保持动力隔离，禁止双路并供。第三方模型仍需先确认厂商费用。
 
 **2026-12-27 13:12** codex/bian-signed-ota / bef7ed1。5.0.8 源码 9f3c257，独立双构建一致、签名与原负载验证通过，签名文件 bian-508-9f3c257.signed.bin（本机 %LOCALAPPDATA%/BianV5/recovery-20261226）2625536 B SHA256 389885f76f027009dbad5278b442e10a114a6dc0c61622283705dac1c87aec1f，ELF d82fc19feb577f2c93053013074265da1bbe296f3c068c376215e99469f288b7。13:12:47 确认 507 VALID 空闲，已 stage 并 offer 5.0.8 --idle-reboot。尚未验收，勿断电或碰串口。验收后按 docs/OTA_READINESS.md withdraw 同参数再 unpublish。
 
