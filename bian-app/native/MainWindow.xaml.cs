@@ -23,6 +23,13 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mod,uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
     [DllImport("user32.dll")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr info);
+    [DllImport("shell32.dll",CharSet=CharSet.Unicode)] static extern uint ExtractIconExW(string lpszFile,int nIconIndex,out IntPtr phiconLarge,out IntPtr phiconSmall,uint nIcons);
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd,uint msg,IntPtr wParam,IntPtr lParam);
+    [DllImport("user32.dll",EntryPoint="SetClassLongPtrW")] static extern IntPtr SetClassLongPtr(IntPtr hWnd,int nIndex,IntPtr dwNewLong);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr hIcon);
+    const uint WM_SETICON=0x0080;
+    const int GCLP_HICON=-14, GCLP_HICONSM=-34;
+    IntPtr hIconBig,hIconSmall;
     readonly List<Turn> turns=new();
     readonly List<Button> tabs=new(), modes=new();
     readonly DispatcherTimer poll=new(){Interval=TimeSpan.FromSeconds(6)}, tip=new(){Interval=TimeSpan.FromSeconds(4)};
@@ -80,9 +87,38 @@ public partial class MainWindow : Window
             if(e.Key==Key.Escape){Interrupt();e.Handled=true;}
             if(e.Key==Key.K&&Keyboard.Modifiers==ModifierKeys.Control){Go(0);Input.Focus();e.Handled=true;}
         };
+        SourceInitialized+=(_,_)=>ApplyWindowIcon();
+        Closed+=(_,_)=>{
+            if(hIconBig!=IntPtr.Zero){DestroyIcon(hIconBig);hIconBig=IntPtr.Zero;}
+            if(hIconSmall!=IntPtr.Zero){DestroyIcon(hIconSmall);hIconSmall=IntPtr.Zero;}
+        };
         if(test)return;
         Loaded+=async (_,_)=>{SetupTray();Input.Focus();poll.Tick+=async(_,_)=>await Refresh();poll.Start();await Refresh();};
         Closing+=(_,e)=>{if(!exit && tray!=null){e.Cancel=true;Hide();}else Quit();};
+    }
+    void ApplyWindowIcon(){
+        try{
+            Icon??=BitmapFrame.Create(new Uri("pack://application:,,,/Art/Bian.ico"));
+        }catch{}
+        try{
+            var hwnd=new WindowInteropHelper(this).Handle;
+            if(hwnd==IntPtr.Zero)return;
+            var exe=Environment.ProcessPath;
+            if(!string.IsNullOrEmpty(exe)&&ExtractIconExW(exe,0,out var big,out var small,1)>0){
+                if(hIconBig!=IntPtr.Zero)DestroyIcon(hIconBig);
+                if(hIconSmall!=IntPtr.Zero)DestroyIcon(hIconSmall);
+                hIconBig=big;hIconSmall=small;
+                if(big!=IntPtr.Zero){
+                    SendMessage(hwnd,WM_SETICON,new IntPtr(1),big);
+                    SetClassLongPtr(hwnd,GCLP_HICON,big);
+                }
+                var sm=small!=IntPtr.Zero?small:big;
+                if(sm!=IntPtr.Zero){
+                    SendMessage(hwnd,WM_SETICON,IntPtr.Zero,sm);
+                    SetClassLongPtr(hwnd,GCLP_HICONSM,sm);
+                }
+            }
+        }catch{}
     }
     void SetupTray(){
         handle=new WindowInteropHelper(this).Handle;
