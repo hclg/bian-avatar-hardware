@@ -159,6 +159,8 @@ class ReadTurn:
 class Gateway:
     def __init__(self, config):
         self.cfg = config
+        if "turn_monitor" in config and (config["turn_monitor"] is not True or config.get("device_models") is not True):
+            raise ValueError("turn monitoring requires registered voice mode")
         if "cloud_speech" in config and (config["cloud_speech"] != "claire" or config.get("voice_flow") is not True):
             raise ValueError("expected opt-in shared speech")
         if "voice_flow" in config and (config["voice_flow"] is not True or config.get("device_models") is not True):
@@ -570,6 +572,7 @@ class Voice:
         self.tools = set()
         self.history = []
         self.speech_onset = None
+        self.turn_probe = None
         self.epoch = self.speaker = None
         self.block_shared = False
         self.last_reply = self.wake_until = self.read_until = self.read_revision = 0
@@ -827,6 +830,9 @@ class Voice:
             job.cancel()
 
     async def close(self):
+        if self.turn_probe:
+            self.turn_probe.cancel()
+            await asyncio.gather(self.turn_probe, return_exceptions=True)
         self.forget_read()
         self.capture_id += 1
         self.retire_keyword()
@@ -1103,6 +1109,25 @@ class Voice:
                         raise ValueError()
                     await self.submit(text=text, event=obj.get("event_id"))
 
+    async def observe_endpoint(self, pcm):
+        # Observe only. Never delay stop controls or extend a listening grant.
+        writer = None
+        try:
+            async with asyncio.timeout(0.6):
+                reader, writer = await asyncio.open_unix_connection("/run/bian-turn/score.sock")
+                writer.write(pcm)
+                await writer.drain()
+                writer.write_eof()
+                score = (await reader.readexactly(1))[0]
+                if score <= 100:
+                    key = "turn_complete" if score >= 50 else "turn_pending"
+                    self.stages[key] = self.stages.get(key, 0) + 1
+        except (TimeoutError, OSError, asyncio.IncompleteReadError):
+            self.stages["turn_unavailable"] = self.stages.get("turn_unavailable", 0) + 1
+        finally:
+            if writer:
+                writer.close()
+
     async def finish_segment(self):
         first = self.segment.first_voiced_frame
         if self.trace and first:
@@ -1120,6 +1145,11 @@ class Voice:
             monitor.finish(audio)
         if audio:
             self.segments += 1
+            if (self.g.cfg.get("turn_monitor") is True and self.uplink == "button-half-v1"
+                    and self.valid() and self.g.active is self and not self.block_shared
+                    and not self.manual and time.monotonic() < self.wake_until
+                    and len(audio) >= 12800 and (not self.turn_probe or self.turn_probe.done())):
+                self.turn_probe = asyncio.create_task(self.observe_endpoint(audio[-256000:]))
             token = origin.set(first)
             try:
                 await self.submit(audio=audio, recognition=recognition, monitor=monitor)

@@ -1,12 +1,18 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 14:00 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 14:05 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 14:05** codex/bian-cloud-voice / bec3866。/opt/bian/smart-turn-32 新建隔离 venv，onnxruntime 1.23.2 numpy 1.26.4 transformers 4.55.4，官方 pipecat-ai smart-turn-v3.2-cpu.onnx SHA256 2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f。禁网合成短语截断/完整评分 68/38，耗时 196/189ms，未可靠区分。仅做异步监听结束点观察，不控制切段、不延长授权，不向外上传音频。新增 scripts/turn.py、bian-turn.service 和 gateway turn_monitor 开关，5 项关键测试过。板端无回声参考，未开双工。尚未切该观察版，待 OTA 完成。
+
+**2026-12-27 14:02** codex/bian-cloud-voice / bec3866。固件 5.0.10 源码 0fe33cf 双构建一致签名与负载核验通过，2625536 B，SHA256 4c258434a1db51761bd3291bfc26dba1bcc64e3940485d59a90418c1b5341527，ELF a32b85a5acfc01657adc29f33818c51a5516292922259d96bec5cfe74895756f。14:01:55 由 /opt/bian/stage-d81cff6/rover_offer.py 开窗 --idle-reboot，待 0x20000 VALID 及摘要一致后 withdraw 同参数并 unpublish。勿碰串口电源。
+
+**2026-12-27 14:01** codex/bian-cloud-voice / bec3866。已空闲切换 3b1fe21 网关及 /opt/bian/models-20261227/server 的 bian_device_models.py、bian_cosy.py，/etc/systemd/system/bian-models.service.d/speech.conf 开启 Claire，设备/桥重连。固定短句隔离验收走在役 socket 和真实硅基，无设备下发，云 PCM 452ms、缓冲就绪 516ms、首包 579ms、45 帧、最大间隔 62ms。前者不含 ASR/模型及外放。回退用 /opt/bian/stage-3b1fe21/before.service、before.toml、before-adapter.py 对应替换，关 speech.conf，daemon-reload 后重启 bian-models、bian-device。保留预算数据库。
 
 **2026-12-27 14:00** codex/bian-cloud-voice / bec3866。补充 bian_cosy.py 固定端点语音适配与 /speech，BIAN_DEVICE_SPEECH=claire 和 cloud_speech="claire" 双开关。仅限认证模型回答和固定问候，续答受原始 30 秒、6 秒 followup + YES 聊天门控。首包前异常回退本地，播放后不重播。云端十帧一块，提前七帧发。5 项身份、预算、PCM 拼接、撤权、路由测试通过。待隔离进程及上线。
 

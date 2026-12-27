@@ -1,0 +1,25 @@
+[Unit]
+Description=Bian local speech endpoint classifier
+
+[Service]
+User=bian-device
+WorkingDirectory=/opt/bian/smart-turn-32
+RuntimeDirectory=bian-turn
+RuntimeDirectoryMode=0700
+UMask=0077
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TRANSFORMERS_OFFLINE=1 HF_HUB_OFFLINE=1
+ExecStartPre=/usr/bin/rm -f /run/bian-turn/score.sock
+ExecStart=/opt/bian/smart-turn-32/venv/bin/python -IB turn.py
+Restart=on-failure
+RestartSec=5
+MemoryMax=420M
+CPUQuota=80%
+PrivateNetwork=true
+ProtectHome=true
+ProtectSystem=strict
+NoNewPrivileges=true
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target
