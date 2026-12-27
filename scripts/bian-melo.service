@@ -1,0 +1,23 @@
+[Unit]
+Description=Bian offline Mandarin voice
+Before=bian-device.service
+
+[Service]
+User=bian-device
+RuntimeDirectory=bian-melo
+RuntimeDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/bian/voice-melo-20261227
+ExecStartPre=/usr/bin/rm -f /run/bian-melo/voice.sock
+ExecStart=/opt/bian/voice-melo-20261227/venv/bin/python -IB melo.py --model vits-melo-tts-zh_en/model.onnx
+Restart=on-failure
+RestartSec=4
+PrivateNetwork=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+StandardOutput=null
+StandardError=null
+
+[Install]
+WantedBy=multi-user.target

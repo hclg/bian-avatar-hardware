@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:25 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:27 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:27** codex/bian-voice-quality / 177ecaa。vultr-main 独立 bian-melo.service 已启用，scripts/melo.py 常驻、scripts/melo.sh 走 /run/bian-melo/voice.sock，进程禁网。固定短句输出 99372B 约 0.91s，RSS 等待另核。设备网关尚未切 TTS。回退先将网关换回原配置再 systemctl disable --now bian-melo。计划以同一 Web 配置和日限账本提供设备对话，仅授权已登记语音，默认 Qwen、明确深度思考走 AG，不转发录音。
 
 **2026-12-27 13:25** codex/bian-voice-quality 基线 177ecaa。主人要求直接共用模型架构。已在独立 venv 以 sherpa-onnx 1.12.40、numpy 1.26.4、MeloTTS zh_en 生成固定“我在。”，单声道 24kHz，峰值 14500，前后留 50/60ms。5.0.9 仅替换唤醒人声，待构建、OTA 和实听。模型压缩包 SHA256 826530766943389dad1512371db97997f51676922039268178105d79b5db8217，来自 k2-fsa/sherpa-onnx tts-models。试验脚本 scripts/melo.py 和 melo.sh 冷启 10 秒，不投入逐句使用。准备常驻版本。回退应用为 508。
 
