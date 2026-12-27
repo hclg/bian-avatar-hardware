@@ -48,6 +48,26 @@ class Status(unittest.IsolatedAsyncioTestCase):
         if paired:
             await self.pair()
 
+    def test_rover_relative_endpoint(self):
+        from bian_media import Segment
+        from array import array
+        def feed(seg, level, enabled=True):
+            return seg.push(array("h", [level,-level]*480).tobytes(), relative=enabled)
+        for enabled in (False, True):
+            seg = Segment()
+            for level in [800]*8 + [4200]*4 + [800]*6:
+                self.assertFalse(feed(seg, level, enabled))
+            self.assertEqual(bool(feed(seg, 800, enabled)), enabled)
+            self.assertTrue(seg.flush())
+            self.assertFalse(seg.levels)
+        seg = Segment()
+        for level in [1100]*50 + [6000] + [1100]*10:
+            self.assertFalse(feed(seg, level))
+        self.assertFalse(feed(seg, 0))
+        for _ in range(5):
+            self.assertFalse(feed(seg, 0))
+        self.assertTrue(feed(seg, 0))
+
     async def test_overlong_rover_discards_suffix_until_new_listen(self):
         import asyncio
         from bian_media import Codec, frame

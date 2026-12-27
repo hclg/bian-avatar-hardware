@@ -130,13 +130,26 @@ class Segment:
         self.clear()
 
     def clear(self):
+        self.levels = []
         self.first_voiced_frame = 0
         self.audio = bytearray()
         self.weak = bytearray() if self.weak_stop else None
         self.voice_ms = self.silent_ms = 0
         self.strong_ms = self.subframe_ms = self.since_strong = 0
 
-    def push(self, pcm):
+    def returned_to_background(self, ms):
+        # The board can have a steady noise floor above the fixed silence
+        # threshold. Require a clear preceding burst and a full quiet tail.
+        tail = 420 // ms
+        if len(self.levels) < tail + 120 // ms:
+            return False
+        quiet = sorted(self.levels[-tail:])
+        floor = max(self.threshold, quiet[tail // 2])
+        if quiet[-1] > floor * 1.5 or quiet[0] < floor * .45:
+            return False
+        return sum(x >= floor * 3 for x in self.levels[:-tail]) * ms >= 120
+
+    def push(self, pcm, *, relative=False):
         samples = array("h", pcm)
         rms = math.sqrt(sum(s * s for s in samples) / len(samples))
         ms = len(samples) // 16
@@ -176,6 +189,11 @@ class Segment:
         if len(self.audio) > 16000 * 2 * 15:
             self.clear()
             raise UtteranceTooLong("utterance too long")
+        if relative and ms in (10, 20, 60) and self.voice_ms:
+            self.levels.append(rms)
+            self.levels = self.levels[-(2400 // ms):]
+            if self.returned_to_background(ms):
+                return True
         return self.voice_ms and self.silent_ms >= 420
 
     def flush(self):
