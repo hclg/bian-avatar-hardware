@@ -18,7 +18,16 @@ static void transitions() {
     assert(wake.wake(true, true, true, 1) && !wake.local_only(true, false));
     assert(!wake.listen(wake.permit(2), 2, true, false) && !wake.epoch(2));
     assert(wake.listen(wake.permit(3), 3, true, true) && !wake.accept(0, 3));
+    auto first_wake = wake.epoch(3);
+    assert(!wake.readdress(false, true, 4) && !wake.readdress(true, false, 4));
+    assert(wake.readdress(true, true, 4) && !wake.accept(first_wake, 4));
+    wake.speaker_watch = true;
+    assert(wake.monitor(true, false, 5) && !wake.monitor(true, true, 5));
+    assert(!wake.accept(0, 5) && !wake.capture(first_wake, 5, true));
+    assert(!wake.monitor(true, false, 4 + wake.window_ms));
+    assert(!wake.readdress(true, true, 4 + wake.window_ms));
     wake.mute(true);
+    assert(!wake.monitor(true, false, 6) && !wake.readdress(true, true, 6));
     assert(!wake.local_only(true, false) && !wake.wake(true, true, true, 4));
     bian::VoicePath cold;
     cold.opening(false, 0);

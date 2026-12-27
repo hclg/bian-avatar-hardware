@@ -268,6 +268,43 @@ class Decision:
     target: str = ""
 
 
+# Voice-only negative evidence. Never upgrade a route or reinterpret a command.
+OTHER_LISTENER = re.compile(
+    r"^(?:喂|哎|诶|你好|麻烦|那个|我说)?(?:你们|各位|大伙|老[王李张陈刘赵孙周吴杨]|"
+    r"小[王李张陈刘赵孙周吴杨](?!子)|师傅|经理|主任|班长|同学们|哥哥|姐姐|爷爷|奶奶|叔叔|阿姨|"
+    r"媳妇|亲爱的|亲们|兄弟们|家人们|同事们|妈妈|爸爸|爸|妈|老婆|老公|老师|宝贝|宝宝)"
+)
+REPORTED_CALL = re.compile(
+    r"(?:他|她|他们|有人|刚才|电视里|视频里|手机里)(?:在|刚|又)?(?:喊|叫|问|提到|说)"
+    r"|(?:我在|我正|我刚|我)(?:跟|和|对).{1,8}(?:说话|聊天|打电话|讲话)"
+    r"|(?:不要|别|不用)(?:接话|回答我|回应我|理我)|没(?:在)?(?:跟|和|对)你(?:说|讲)"
+    r"|(?:你|他|她|别人)(?:试试|试着|要|可以)?(?:喊|叫|说)(?:一下)?你好彼岸"
+)
+
+
+def device_address(text, verdict):
+    if verdict.address != "YES" or verdict.intent != "chat":
+        return verdict
+    raw = compact(text).rstrip("?？")
+    cmd = NAME.sub("", raw)
+    if OTHER_LISTENER.search(cmd) or REPORTED_CALL.search(cmd):
+        return Decision("NO", "aside")
+    if not NAME.match(raw) and (raw in SHORT_NOISE_WORDS or raw in {"嗯嗯", "哎呀", "那个啊", "喂喂"}):
+        return Decision("NO", "noise")
+    if verdict.reason == "followup" and not re.search(
+        r"^(?:那|继续|再|还有|刚才|然后|为什么|怎么|你能|你觉得|你刚才|你说的|能不能|谢谢|换个|换一个|不对|所以|深度思考)"
+        r"|(?:呢|是吗|对吗|怎么回事|什么意思)$", raw
+    ):
+        return Decision("NO", "aside")
+    return verdict
+
+
+def guard_wake(text):
+    # The board lacks an echo reference. Do not interrupt on our own name.
+    raw = re.sub(r"[\W_]+", "", text.casefold())
+    return bool(re.search(r"(?:彼岸|比岸|彼安|彼暗|比安|彼按|彼案|你好彼|nihaobian)", raw))
+
+
 def decide(
     text,
     *,

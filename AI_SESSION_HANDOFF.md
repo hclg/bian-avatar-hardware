@@ -1,12 +1,24 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 14:07 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 17:27 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 17:27** codex/bian-rewake / 25b7035。实机 5.0.11 无线升级验收确认：运行于 ota_1（0x410000）、valid=1、ELF ca459c909febefa6ba892ff48c178108e98bffa07862ecd5253c54c036971094 匹配 4cf85e2 签名构建，detector=1、wake_pct=13、wakes=1、rewakes/interrupts/suppressed 均为 0（无自唤醒异常），上一槽 ota_0 保留 5.0.10。17:26:39 已在 vultr-main 执行 rover_offer.py withdraw 5.0.11 --idle-reboot 与 unpublish 5.0.11（磁盘归档保留，不影响后续远程 OTA）。复验 gateway.toml 无 offer_release、OpenResty /bian/firmware/5.0.11.bin 路由已移除（公网返回站点 HTML 200）、匿名 discovery 403 / device 401 / hub 401 / companion 200；5 项服务均 active，bian-device（/opt/bian/releases/c6893dd）重启后 17:27:07 已恢复 ready/bridge/device 为真、motion 为假、hello=1、实机 5.0.11 实时在线且待机上行 0。尚未验证真人重唤醒/打断与多轮听感；回退仍用 /opt/bian/stage-c6893dd/before.service（注意 5.0.11 自唤醒保护依赖 c6893dd 网关）。下一步合入 origin/main 后按 docs/V5_DEVICE_VOICE.md 做现场真人语音与重唤醒实测。
+
+**2026-12-27 14:19** codex/bian-rewake / 25b7035。docs/V5_DEVICE_VOICE.md 已补充状态门控、误唤醒风险、最少实机验收与退回方式。仍待现场。
+
+**2026-12-27 14:19** codex/bian-rewake / 25b7035。5.0.11 固件 4cf85e2 两次编译一致、原负载比对和签名验证通过，2625536B，SHA256 4335a6ab679855d632dd44c36c96dcb6dfe5747b3eb3dba4f03ff801595a9fd1，ELF ca459c909febefa6ba892ff48c178108e98bffa07862ecd5253c54c036971094。14:19:17 5.0.10 仍空闲，14:19:29 已开窗 offer 5.0.11 --idle-reboot。待 0x410000 VALID 和摘要一致后撤销报价和静态路径。勿断电。
+
+**2026-12-27 14:18** codex/bian-rewake / 25b7035。14:18 左右 SSH vultr-main bian-device 切换 /opt/bian/releases/c6893dd，两个文件 SHA256 和 --check 通过，设备和 Win 桥恢复认证，运动关。回退 /opt/bian/stage-c6893dd/before.service 指向 3e3b30a，回退前注意 511 自唤醒保护依赖本次网关。14:17:56 旧 510 待机 mn_frames=19650、累计 wakes=1。5.0.11 待构建完成无线升级。
+
+**2026-12-27 14:17** codex/bian-rewake / 25b7035。4cf85e2 通过 WSL tests/rover_voice.cc 重唤醒、跨代、静音和超时断言，首次测试变量名冲突已修。配套设备网关过滤显式对旁人讲话、转述、语气词和无确定关联的追问，先保留急停判断。回复涉及自身名或无法预判后续分句时 guard_wake=true，避免自唤醒。abort 清前轮上下文。9 项关键测试通过，含 test_bian_address 合成样本，未验证真人环境。待部署。
+
+**2026-12-27 14:16** codex/bian-rewake 基线 25b7035。14:13:32 实机 510 仅累计唤醒 1，上一轮 cloud_ok=1、outputs=92、gap_ms=483、rx_lost=0，不能确认声学原因。代码查到聆听和播报禁用检测、30s 到期断 WS。5.0.11 候选待机阈值 16→13，仅完整“你好彼岸”。聆听并行检测，播报仅本地匹配、置信度至少 .32、含唤醒词回复由网关 guard_wake 抑制。重新呼叫撤销旧音频代际、取消旧回复、先提示再收音。到期只撤授权、终止对话保留连接。新增 rewakes/interrupts/suppressed。未刷机，必须先部署配套网关。未实现声纹、硬件 AEC，不保证绝无误唤醒。
 
 **2026-12-27 14:07** codex/bian-cloud-voice / bec3866。14:06:07 第二次完整 GET，14:06:53 实机 5.0.10 / 0x20000 VALID，ELF 匹配 0fe33cf，gap_ms/rx_lost 初始 0。14:07:01 已 withdraw --idle-reboot，14:07:02 unpublish，bin 路径返回 HTML。上一槽保留 5.0.9。14:07 网关切换至 /opt/bian/releases/3e3b30a，设备与桥在线，禁动，turn_monitor=true 观察已接通。观察回退用 /opt/bian/stage-3e3b30a/before.service 与 before.toml 还原到 3b1fe21 配置，重载后重启设备服务，停 bian-turn。完整回退见下方 3b1fe21 的 before 文件。待真人试问，禁止把服务模拟当作实听。
 

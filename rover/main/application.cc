@@ -307,7 +307,18 @@ void Application::Run() {
         }
 
         if (bits & MAIN_EVENT_CLOCK_TICK) {
-            if (bian::voice_path().expired(bian::audio_ms())) StopVoiceLocally();
+            if (bian::voice_path().expired(bian::audio_ms())) {
+                // End authorization, not the authenticated transport. Explicit
+                // abort also cancels any delayed answer on the gateway.
+                bian::voice_path().revoke();
+                pending_listening_start_ = false;
+                audio_service_.EnableVoiceProcessing(false);
+                audio_service_.ResetDecoder();
+                if (protocol_ && protocol_->IsAudioChannelOpened()) {
+                    protocol_->SendAbortSpeaking(kAbortReasonNone);
+                }
+                SetDeviceState(kDeviceStateIdle);
+            }
             // Restore only an authenticated idle link. No listen grant, audio
             // replay or manual session survives a disconnect.
             if (startup_completed_ && network_ready_ && protocol_) {
@@ -316,7 +327,7 @@ void Application::Run() {
                     retry_delay_ = 2;
                     if (++stats_ticks_ >= 5) {
                         stats_ticks_ = 0;
-                        if (!protocol_->SendVoiceStats(audio_service_.IsWakeWordRunning()))
+                        if (!protocol_->SendVoiceStats(GetDeviceState() == kDeviceStateIdle && audio_service_.IsWakeWordRunning()))
                             StopVoiceLocally();
                     }
                 } else if (GetDeviceState() == kDeviceStateIdle &&
@@ -633,7 +644,10 @@ void Application::InitializeProtocol() {
             }
             if (strcmp(state->valuestring, "start") == 0) {
                 bian::voice_path().pause(); // before scheduling the UI transition
-                Schedule([this]() {
+                const bool guard = cJSON_IsTrue(cJSON_GetObjectItem(root, "guard_wake"));
+                Schedule([this, guard]() {
+                    if (local_wake_pending_ || !bian::voice_path().permit(bian::audio_ms())) return;
+                    guard_speech_ = guard;
                     aborted_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
                 });
@@ -917,7 +931,36 @@ void Application::HandleWakeWordDetectedEvent() {
     auto state = GetDeviceState();
     auto wake_word = audio_service_.GetLastWakeWord();
 #if CONFIG_USE_CUSTOM_WAKE_WORD
-    if (!bian::voice_path().wake(state == kDeviceStateIdle, audio_service_.IsPlaybackIdle(),
+    auto& path = bian::voice_path();
+    if (state == kDeviceStateListening || state == kDeviceStateSpeaking) {
+        const bool speaking = state == kDeviceStateSpeaking || path.speaker_watch.load();
+        if (local_wake_pending_ || !path.readdress(wake_word == CONFIG_CUSTOM_WAKE_WORD_DISPLAY,
+                protocol_->IsAudioChannelOpened(), bian::audio_ms())) {
+            if (path.permit(bian::audio_ms()) && !local_wake_pending_) {
+                audio_service_.EnableWakeWordDetection(true);
+            }
+            return;
+        }
+        ++path.wakes;
+        ++path.reawakened;
+        if (speaking) ++path.interrupted;
+        path.speaker_watch.store(false);
+        audio_service_.EnableWakeWordDetection(false);
+        audio_service_.EnableVoiceProcessing(false);
+        AbortSpeaking(kAbortReasonWakeWordDetected);
+        while (audio_service_.PopPacketFromSendQueue()) ++path.dropped;
+        audio_service_.ResetDecoder();
+        local_wake_pending_ = true;
+        play_popup_on_listening_ = false;
+        if (state == kDeviceStateSpeaking) SetDeviceState(kDeviceStateListening);
+        audio_service_.PlayWakeCue(true);
+        if (state == kDeviceStateListening) {
+            pending_listening_start_ = !audio_service_.IsPlaybackIdle();
+            if (!pending_listening_start_) StartListeningAudio();
+        }
+        return;
+    }
+    if (!path.wake(state == kDeviceStateIdle, audio_service_.IsPlaybackIdle(),
                                  wake_word == CONFIG_CUSTOM_WAKE_WORD_DISPLAY, bian::audio_ms())) {
         if (state == kDeviceStateIdle) audio_service_.EnableWakeWordDetection(true);
         return;
@@ -1017,6 +1060,8 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 
 void Application::HandleStateChangedEvent() {
     DeviceState new_state = state_machine_.GetState();
+    if (new_state != kDeviceStateSpeaking && new_state != kDeviceStateListening)
+        bian::voice_path().speaker_watch.store(false);
     clock_ticks_ = 0;
     // Any state change invalidates a pending deferred listening start;
     // the Listening case below re-arms it when needed.
@@ -1074,6 +1119,12 @@ void Application::HandleStateChangedEvent() {
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(false);
             audio_service_.ResetDecoder(true);
+#if CONFIG_USE_CUSTOM_WAKE_WORD
+            if (bian::voice_path().permit(bian::audio_ms()) && !guard_speech_) {
+                bian::voice_path().speaker_watch.store(true);
+                audio_service_.EnableWakeWordDetection(true);
+            }
+#endif
             break;
         case kDeviceStateNotifying:
             display->SetStatus(Lang::Strings::SPEAKING);
@@ -1167,6 +1218,7 @@ void Application::StartListeningAudio() {
 
     auto& path = bian::voice_path();
     const auto permit = path.permit(bian::audio_ms());
+    path.speaker_watch.store(false);
     const bool detected = local_wake_pending_;
     local_wake_pending_ = false;
     audio_service_.EnableWakeWordDetection(false);
@@ -1193,7 +1245,9 @@ void Application::StartListeningAudio() {
 }
 
 void Application::ConfigureWakeWordForListening() {
-#ifdef CONFIG_WAKE_WORD_DETECTION_IN_LISTENING
+#if CONFIG_USE_CUSTOM_WAKE_WORD
+    audio_service_.EnableWakeWordDetection(true);
+#elif defined(CONFIG_WAKE_WORD_DETECTION_IN_LISTENING)
     // Enable wake word detection in listening mode (configured via Kconfig)
     audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
 #else

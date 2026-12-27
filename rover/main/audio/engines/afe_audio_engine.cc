@@ -270,7 +270,8 @@ void AfeAudioEngine::Feed(std::vector<int16_t>&& data, uint32_t epoch) {
     bits = xEventGroupGetBits(event_group_);
     auto& path = bian::voice_path();
     const bool local = epoch == 0 && wake_detector_ == WakeDetector::kMultiNet &&
-        path.local_only(bits & kWakeWordEnabled, bits & kVoiceProcessingEnabled);
+        (path.local_only(bits & kWakeWordEnabled, bits & kVoiceProcessingEnabled) ||
+         path.monitor(bits & kWakeWordEnabled, bits & kVoiceProcessingEnabled, bian::audio_ms()));
     if ((!local && !path.accept(epoch, bian::audio_ms())) || !(bits & kAfeActive)) {
         return;
     }
