@@ -123,14 +123,15 @@ bool Protocol::SendVoiceStats(bool detector) {
         elf[2*i] = hex[app->app_elf_sha256[i] >> 4];
         elf[2*i+1] = hex[app->app_elf_sha256[i] & 15];
     }
-    char report[640];
+    char report[736];
     const int size = snprintf(report, sizeof(report),
-        R"({"type":"voice_stats","detector":%u,"local_frames":%u,"wakes":%u,"starts":%u,"captured":%u,"read_failed":%u,"encoded":%u,"sent":%u,"dropped":%u,"reconnects":%u,"cues":%u,"outputs":%u,"wake_pct":%u,"mn_frames":%u,"gap_ms":%u,"rx_lost":%u,"firmware":"%s","slot":%u,"valid":%u,"elf":"%s"})",
+        R"({"type":"voice_stats","detector":%u,"local_frames":%u,"wakes":%u,"starts":%u,"captured":%u,"read_failed":%u,"encoded":%u,"sent":%u,"dropped":%u,"reconnects":%u,"cues":%u,"outputs":%u,"wake_pct":%u,"mn_frames":%u,"gap_ms":%u,"rx_lost":%u,"rewakes":%u,"interrupts":%u,"suppressed":%u,"firmware":"%s","slot":%u,"valid":%u,"elf":"%s"})",
         unsigned(detector), unsigned(p.local_frames.load()), unsigned(p.wakes.load()),
         unsigned(p.starts.load()), unsigned(p.captured.load()), unsigned(p.read_failed.load()),
         unsigned(p.encoded.load()), unsigned(p.sent.load()), unsigned(p.dropped.load()),
         unsigned(p.reconnects.load()), unsigned(p.cues.load()), unsigned(p.outputs.load()),
         unsigned(p.wake_pct.load()), unsigned(p.mn_frames.load()), unsigned(p.gap_ms.load()), unsigned(p.rx_lost.load()),
+        unsigned(p.reawakened.load()), unsigned(p.interrupted.load()), unsigned(p.suppressed.load()),
         app->version, running ? unsigned(running->address) : 0u, unsigned(valid), elf);
     return size > 0 && size < int(sizeof(report)) && SendText(report);
 }

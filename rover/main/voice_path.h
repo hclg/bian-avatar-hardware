@@ -33,6 +33,8 @@ class VoicePath {
 
 public:
     static constexpr const char* capability = "button-half-v1";
+    std::atomic<bool> speaker_watch{false};
+    std::atomic<uint32_t> reawakened{0}, interrupted{0}, suppressed{0};
     std::atomic<uint32_t> wake_pct{0}, mn_frames{0};
     std::atomic<uint32_t> cues{0}, outputs{0}, gap_ms{0}, rx_lost{0};
     std::atomic<uint32_t> local_frames{0}, wakes{0}, starts{0}, reconnects{0};
@@ -66,6 +68,19 @@ public:
     }
     bool local_only(bool detector, bool processing) const {
         return detector && !processing && !muted_ && !(state_.load() & 3u);
+    }
+    // Only the local detector can consume playback-time samples (epoch zero).
+    bool monitor(bool detector, bool processing, uint32_t now) const {
+        return detector && !processing && speaker_watch.load() && permit(now) && !epoch(now);
+    }
+    bool readdress(bool matched, bool linked, uint32_t now) {
+        auto old = permit(now);
+        if (!matched || !linked || !old) return false;
+        // A fresh explicit keyword retires the old capture; it cannot transmit
+        // until a new listen acknowledgment and playback drain.
+        if (!state_.compare_exchange_strong(old, ((old & ~3u) + 4u) | 1u)) return false;
+        since_.store(now);
+        return true;
     }
     bool wake(bool idle, bool playback_idle, bool matched, uint32_t now) {
         return idle && playback_idle && matched && click(now);

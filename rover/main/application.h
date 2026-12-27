@@ -158,6 +158,7 @@ private:
     bool assets_version_checked_ = false;
     bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
     bool local_wake_pending_ = false;
+    bool guard_speech_ = false;
     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
     bool network_ready_ = false;
     unsigned retry_ticks_ = 0, retry_delay_ = 2, stats_ticks_ = 0;

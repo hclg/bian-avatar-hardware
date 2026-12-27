@@ -106,6 +106,10 @@ std::vector<std::string> CustomWakeWord::GetWakeWords() const {
 }
 
 void CustomWakeWord::Start() {
+    std::lock_guard<std::mutex> lock(input_buffer_mutex_);
+    if (running_) return;
+    input_buffer_.clear();
+    if (multinet_model_data_) multinet_->clean(multinet_model_data_);
     running_ = true;
 }
 
@@ -161,6 +165,11 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
                 auto id = mn_result->command_id[i];
                 if (id < 1 || static_cast<size_t>(id) > commands_.size()) continue;
                 auto& command = commands_[id - 1];
+                auto& path = bian::voice_path();
+                if (path.speaker_watch.load() && !(mn_result->prob[i] >= .32f)) {
+                    ++path.suppressed;
+                    continue;
+                }
                 if (command.action == "wake") {
                     last_detected_wake_word_ = command.text;
                     running_ = false;

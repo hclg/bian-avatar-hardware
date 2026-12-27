@@ -327,9 +327,11 @@ void AudioService::AudioInputTask() {
 #if CONFIG_USE_CUSTOM_WAKE_WORD
                 auto local = [&]() {
                     auto flags = xEventGroupGetBits(event_group_);
-                    return path.local_only(flags & AS_EVENT_WAKE_WORD_RUNNING,
-                                           flags & AS_EVENT_AUDIO_PROCESSOR_RUNNING) &&
-                           audio_engine_->IsWakeWordDetectionEnabled() && IsPlaybackIdle();
+                    const bool detector = flags & AS_EVENT_WAKE_WORD_RUNNING;
+                    const bool processor = flags & AS_EVENT_AUDIO_PROCESSOR_RUNNING;
+                    return audio_engine_->IsWakeWordDetectionEnabled() &&
+                           ((path.local_only(detector, processor) && IsPlaybackIdle()) ||
+                            path.monitor(detector, processor, bian::audio_ms()));
                 };
                 if (local()) {
                     input.bind(0, stop_input);
@@ -866,7 +868,7 @@ void AudioService::EnableDeviceAec(bool enable) {
 
 void AudioService::SetCallbacks(AudioServiceCallbacks& callbacks) { callbacks_ = callbacks; }
 
-void AudioService::PlayWakeCue() {
+void AudioService::PlayWakeCue(bool replacing) {
     // Fixed synthetic Mandarin acknowledgement, mono 24 kHz s16le, with
     // amplifier startup padding and a trailing ring of silence before capture.
     extern const unsigned char start[] asm("_binary_bian_ready_s16le_start");
@@ -877,7 +879,8 @@ void AudioService::PlayWakeCue() {
     cue.pcm.resize((end - start) / sizeof(int16_t));
     std::memcpy(cue.pcm.data(), start, cue.pcm.size() * sizeof(int16_t));
     std::lock_guard<std::mutex> lock(audio_queue_mutex_);
-    if (service_stopped_.load() || !IsPlaybackDrainedLocked()) return;
+    if (service_stopped_.load() || (!replacing && !IsPlaybackDrainedLocked()) ||
+        !audio_playback_queue_.empty() || !audio_decode_queue_.empty()) return;
     playback_drained_notified_ = false;
     audio_playback_queue_.push_back(std::move(cue));
     audio_queue_cv_.notify_all();
