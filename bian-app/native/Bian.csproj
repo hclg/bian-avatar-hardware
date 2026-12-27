@@ -6,7 +6,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <AssemblyName>Bian_Desktop_V4</AssemblyName>
-    <Version>5.0.1</Version>
+    <Version>5.0.2</Version>
+    <ApplicationIcon>Art/Bian.ico</ApplicationIcon>
     <AssemblyTitle>彼岸桌面</AssemblyTitle>
     <RootNamespace>Bian</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -17,6 +18,7 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <Resource Include="Art/Bian.ico" />
     <Resource Include="../../runtime/companion/star.png" Link="Art/star.png" />
     <Resource Include="../../runtime/companion/pair.png" Link="Art/pair.png" />
   </ItemGroup>
