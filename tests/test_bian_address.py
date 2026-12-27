@@ -6,7 +6,22 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
-from addressee_detector import decide, legacy, route
+from addressee_detector import decide, legacy, route, device_address, guard_wake
+
+
+class RoverAddress(unittest.TestCase):
+    def test_voice_only_negative_evidence(self):
+        for text in ("喂老王你在哪", "你们吃了吗", "我在跟朋友打电话", "他刚叫你好彼岸",
+                     "你试着说你好彼岸", "妈妈你过来一下", "嗯嗯", "不要接话"):
+            self.assertNotEqual(device_address(text, decide(text, wake=True)).address, "YES", text)
+        for text in ("你好彼岸给我讲个故事", "你能听见吗", "说个笑话", "你好"):
+            self.assertEqual(device_address(text, decide(text, wake=True)).address, "YES", text)
+        for text in ("那后来呢", "再讲一个", "为什么呢"):
+            self.assertEqual(device_address(text, decide(text, age=2)).address, "YES", text)
+        self.assertEqual(device_address("你吃饭了吗", decide("你吃饭了吗", age=2)).address, "NO")
+        self.assertEqual(device_address("停车", decide("停车", wake=True)).intent, "brake")
+        self.assertTrue(guard_wake("试着说：你 好 彼 岸！"))
+        self.assertFalse(guard_wake("晚风吹过山谷。"))
 
 
 def examples():

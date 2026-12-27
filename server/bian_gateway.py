@@ -21,7 +21,7 @@ import bian_apps
 import bian_owner
 import bian_status
 import bian_identity as identity
-from addressee_detector import NAME, command, compact, direct_stop, route
+from addressee_detector import device_address, guard_wake, NAME, command, compact, direct_stop, route
 from aiohttp import ClientTimeout, ClientSession, UnixConnector, ClientError, WSMsgType, web
 from bian_link import PAIRING_PROTOCOL, Broker, authenticated, record, secret
 from bian_media import Codec, Segment, UtteranceTooLong, frame, unframe
@@ -1031,7 +1031,7 @@ class Voice:
                           "read_failed", "encoded", "sent", "dropped", "reconnects")
                 if all(type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff for k in fields):
                     self.board_stats = {k: obj[k] for k in fields}
-                    for k in ("cues", "outputs", "wake_pct", "mn_frames", "gap_ms", "rx_lost"):
+                    for k in ("cues", "outputs", "wake_pct", "mn_frames", "gap_ms", "rx_lost", "rewakes", "interrupts", "suppressed"):
                         if type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff:
                             self.board_stats[k] = obj[k]
                     self.board_stats["at"] = int(time.time())
@@ -1080,7 +1080,9 @@ class Voice:
                     self.abort_revocations += 1
                 self.retire_keyword()
                 self.forget_read()
-                self.manual_until = self.wake_until = 0
+                self.manual_until = self.wake_until = self.last_reply = 0
+                if self.g.cfg.get("device_models"):
+                    self.history.clear()
                 await self.interrupt(defer=True)
             elif kind == "listen":
                 state = obj["state"]
@@ -1264,6 +1266,10 @@ class Voice:
                 timely = route(text, mode="enforce", wake=True, **evidence)
                 if timely.address == "YES" and timely.intent == "chat" and timely.reason == "direct":
                     choice = timely
+            if device_voice:
+                choice = device_address(text, choice)
+                if choice.reason == "aside":
+                    self.last_reply = 0
             if device_voice and text.strip():
                 self.stages["asr_finish_ms"] = round(1000 * (now - asr_start))
                 reason = choice.reason if choice.reason in ("expired", "background", "direct", "aside") else "other"
@@ -1273,7 +1279,8 @@ class Voice:
                 read.explicit_until = max(self.wake_until, self.manual_until if self.manual else 0)
             # A noise-only Vosk segment is not a reply to the wake cue.
             # Preserve only the unexpired original deadline, never renew it.
-            if not (audio and self.uplink == "button-half-v1" and not compact(text)
+            if not (audio and self.uplink == "button-half-v1"
+                    and (not compact(text) or (device_voice and choice.reason == "noise"))
                     and self.g.cfg.get("asr", {}).get("engine") == "vosk"
                     and not self.g.providers.guard and now < self.wake_until):
                 self.wake_until = 0
@@ -1707,7 +1714,11 @@ class Voice:
             self.playing = True
             if self.trace:
                 self.trace.add("playback_on",self.rx_frames)
-            await self.send("tts", state="start")
+            if self.uplink == "button-half-v1" and self.g.cfg.get("device_models"):
+                await self.send("tts", state="start", guard_wake=guard_wake(reply)
+                                or (more and not cloud) or stream)
+            else:
+                await self.send("tts", state="start")
         if continuous and not continuous():
             raise asyncio.CancelledError()
         if not cloud or first_part:
