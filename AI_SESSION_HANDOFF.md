@@ -1,12 +1,16 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:36 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:43 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:43** codex/bian-voice-quality / 177ecaa。主人确认听到故事，但音质差，交互仍不自然。第二轮认证快照 13:38:23 Qwen 回复 1、板端累计输出 177。已听固定句合成、编解码对照和两款候选，未听到真实扬声器。参见 [V5 语音与模型](docs/V5_DEVICE_VOICE.md)，含 SSH、服务、发布、试听路径与开源项目取舍。新增远端 audition 子目录用于一次限资源 Kokoro 对比，未接入服务，保留 Melo。当前先查声音来源和分句延迟。无新固件或模型计费探针。
+
+**2026-12-27 13:38** codex/bian-voice-quality 基线 177ecaa。13:36:53 vultr-main bian-device 切 /opt/bian/releases/8a2e7ca。13:37:38 首轮实机已见 accepted=1、model_start=1、qwen_reply=1、replies=1、synthesis_failed=0、板端 outputs 0→126；13:37:43 断线快照 code=0，13:37:55 已重连握手、设备与桥在线、运动关。不能推断真人听清或多轮稳定。WPF 5.0.2+0cef51b 运行，EXE 提取星轨图标，本机和桌面两处快捷方式均指向正确图标。当前无 OTA 报价。网关回退先用 /opt/bian/stage-8a2e7ca/before.service 回到 ec2a754，完全关闭模型和语音变更须恢复 /opt/bian/stage-ec2a754/{before.service,before.toml} 至在役 unit、/etc/bian-device/gateway.toml，daemon-reload 后重启 bian-device，确认握手再停适配服务，勿改网页账本。
 
 **2026-12-27 13:36** codex/bian-voice-quality / 177ecaa。13:33:21 网关 ec2a754 与常驻人声上线，设备/桥在线。主人试问仍仅听“我在”。13:34:10 断线快照 486 帧全解码，8 段，2 个非空识别，0 回复。后段 submit 会取消在途处理，是否触发待计数确认。修正设备半双工已接受直接聊天后拒绝残余收音，以语音开始时间补判原 6 秒内开始的纯聊天，禁止延长工具权限。新增阶段计数，身份/模型关键测试通过。WPF 已正常退出旧版，启动器与本地及桌面 lnk 指向 0cef51b，旧 Hub 父进程已退出但子进程仍占 18110，已按精确路径和进程核实处理。回退备份 %LOCALAPPDATA%/BianV5/windows-pre-0cef51b.ps1。
 
