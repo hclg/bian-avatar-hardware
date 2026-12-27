@@ -1,6 +1,33 @@
-# 旧车兼容、迁移和离线 OTA 预检
+# V5 签名无线升级
 
-**后续无线 OTA 仍保持 HOLD。** 本机首次受控 USB 安装以 [AI 交接](../AI_SESSION_HANDOFF.md) 和 [首次安装工具说明](../scripts/rover_factory/README.md) 为准。以下为历史无线升级关口。 软件身份、对话、Windows 本机任务、双形态和网页小窗都不依赖 OTA。车已具备匹配的认证 WS、MCP、状态和只停工具时，可在单独接入验收后使用对应功能。缺按键半双工声明时不主动推送音频，缺电量字段就不能报告电量。不能为了显示新界面给可行驶的车刷默认禁动候选。主人告知已回家且设备联网前，不接触实机、不下发固件。
+## 在役单机发布流程
+
+从已授权的 5.0.7 起，无需电脑串口、按键或旧 HTTP OTA。首次迁入见 [工装说明](../scripts/rover_factory/README.md)，禁止对已授权设备再跑工装。默认关闭报价。远端 main 合入不会自动发版。发布影响整个网关，扩到多台前须增加分组和逐台授权。只更新应用槽，分区、引导和资源另行处理。
+
+1. 确认登记设备在线、空闲、禁动、供电稳定且双槽可恢复。只允许严格递增的 V5 三段版本。按 [构建说明](../rover/UPSTREAM.md) 在隔离目录双构建，用原签署身份离线签名，执行 `python scripts/build_rover.py --verify "$SIGNED" --public-key "$PUBLIC"`，比对原始负载，记录签名文件 SHA256 和 ELF 摘要。IDF 软件签名检查生效，未启用硬件 Secure Boot。
+2. 只上传已验证签名应用到 vultr-main 私有暂存目录。通过已授权 SSH 登录，使用 [发布工具](../scripts/rover_offer.py)。下例 V、SHA、SIGNED 分别为新版本、签名文件完整摘要、服务器暂存文件绝对路径。先核对脚本版本。发布工具会检查文件和公网 HTTPS 内容，不代替离线验签。
+
+```bash
+set -eu
+cd /opt/bian/stage-d81cff6
+dest="/opt/1panel/www/sites/bian.hclogo.cn/firmware/$V.bin"
+test ! -e "$dest"
+install -m644 "$SIGNED" "$dest"
+python3 -B rover_offer.py stage "$V" "$SHA"
+python3 -B rover_offer.py offer "$V" "$SHA" --idle-reboot
+```
+
+3. stage 仅开放对应版本的静态路径。offer 重启 bian-device。认证 WS 只提示目标版本，已授权设备空闲时重启一次，认证发现后经 HTTPS 拉取。期间会离线数分钟，勿断电。公网预检也会产生一次完整 GET。验收必须查看授权的 /bian/uplink 中 board 的新版本、切换后的槽、valid=1、刷新时间，5.0.8 起再核对 elf。确认 /health 设备和桥接在线、运动关闭。
+4. 验收后关闭窗口，核实设备重连。若尚未报价，仅撤已开放的静态路径。撤报价参数要与发布时一致。
+
+```bash
+python3 -B rover_offer.py withdraw "$V" "$SHA" --idle-reboot
+python3 -B rover_offer.py unpublish "$V" "$SHA"
+```
+
+下载失败先排查网络、签名、版本和容量。相同版本空闲提示不会反复重启，可在尚未试启动且窗口仍开放时人工重启重查。试启动 180 秒内未通过认证和音频参数检查自动回滚，失败版不反复试启动。撤报价不回退已确认应用。已确认版本有问题时发布更高修复版，无法联网才走受控 USB 恢复。网关回退和实际设备版本见 [唯一交接](../AI_SESSION_HANDOFF.md)。
+
+## 历史迁移记录（不作为当前操作步骤）
 
 ## 2026-12-26 18:19 北京时间现场补充
 

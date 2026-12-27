@@ -613,6 +613,18 @@ void Application::InitializeProtocol() {
             ESP_LOGW(TAG, "Incoming JSON message has no type");
             return;
         }
+        if (strcmp(type->valuestring, "ota_check") == 0) {
+            auto v = cJSON_GetObjectItem(root, "version");
+            if (!cJSON_IsString(v) || strlen(v->valuestring) > 13) return;
+            Schedule([this, version = std::string(v->valuestring)]() {
+                // Hint only. Authenticated HTTPS discovery is still mandatory.
+                if (startup_completed_ && GetDeviceState() == kDeviceStateIdle &&
+                    protocol_ && protocol_->IsAudioChannelOpened() &&
+                    !bian::voice_path().permit(bian::audio_ms()) && audio_service_.IsPlaybackIdle() &&
+                    Ota::RequestIdleCheck(version)) Reboot();
+            });
+            return;
+        }
         if (strcmp(type->valuestring, "tts") == 0) {
             auto state = cJSON_GetObjectItem(root, "state");
             if (!cJSON_IsString(state)) {
@@ -1327,7 +1339,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     audio_service_.Stop();
     vTaskDelay(pdMS_TO_TICKS(1000));
 
-    bool upgrade_success = Ota::Upgrade(upgrade_url, [this, display](int progress, size_t speed) {
+    bool upgrade_success = Ota::Upgrade(upgrade_url, version, [this, display](int progress, size_t speed) {
         char buffer[32];
         snprintf(buffer, sizeof(buffer), "%d%% %uKB/s", progress, speed / 1024);
         Schedule([display, message = std::string(buffer)]() {

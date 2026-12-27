@@ -56,6 +56,15 @@ static bool provision(enrollment_t *e) {
         reply("STEP-6\n");
     }
     const esp_partition_t *old = esp_ota_get_boot_partition();
+#ifdef BIAN_GRANT_507
+    esp_app_desc_t app;
+    esp_ota_img_states_t state;
+    if (!old || old->address != 0x20000 || old->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0 ||
+        esp_ota_get_state_partition(old, &state) != ESP_OK || state != ESP_OTA_IMG_VALID ||
+        esp_ota_get_partition_description(old, &app) != ESP_OK ||
+        strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
+        strncmp(app.version, "5.0.6", sizeof(app.version))) return false;
+#else
     const esp_partition_t *next = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
             ESP_PARTITION_SUBTYPE_APP_OTA_0, "ota_0");
     esp_app_desc_t app;
@@ -69,6 +78,7 @@ static bool provision(enrollment_t *e) {
         esp_ota_get_partition_description(next, &app) != ESP_OK ||
         strncmp(app.project_name, "bian", sizeof(app.project_name)) ||
         strncmp(app.version, "5.0.6", sizeof(app.version))) return false;
+#endif
     reply("STEP-3\n");
     if (nvs_flash_init() != ESP_OK) return false;
     reply("STEP-4\n");
@@ -84,7 +94,24 @@ static bool provision(enrollment_t *e) {
     if (nvs_open("bian", NVS_READONLY, &n) != ESP_OK || !field(n, "ota_url", e->ota)) return false;
     nvs_close(n);
     reply("STEP-5\n");
+#ifdef BIAN_GRANT_507
+    // Bootstrap only. Never select a boot partition or modify enrollment.
+    const char *url = "https://bian.hclogo.cn/bian/firmware/5.0.7.bin";
+    if (nvs_open("bian", NVS_READWRITE, &n) != ESP_OK) return false;
+    bool ok = !field(n, "attempted_ver", "5.0.7") &&
+        nvs_set_str(n, "release_url", url) == ESP_OK &&
+        nvs_set_str(n, "ota_channel", "signed-v5") == ESP_OK &&
+        nvs_set_str(n, "release_ver", "5.0.7") == ESP_OK &&
+        nvs_commit(n) == ESP_OK;
+    nvs_close(n);
+    if (!ok || nvs_open("bian", NVS_READONLY, &n) != ESP_OK) return false;
+    ok = field(n, "release_url", url) && field(n, "release_ver", "5.0.7") &&
+         field(n, "ota_channel", "signed-v5");
+    nvs_close(n);
+    return ok;
+#else
     return esp_ota_set_boot_partition(next) == ESP_OK;
+#endif
 }
 
 void app_main(void) {

@@ -1,12 +1,32 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 12:46 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:18 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:18** codex/bian-signed-ota 基线 bef7ed1，实机远程 OTA 验收通过。13:12:58 开窗，507 在线空闲接收提示、自行重启、认证发现，13:16:45 第二次 GET 200 完整 2625536 B，13:17:37 认证回报 5.0.8 / 0x20000 / VALID，ELF 与下方 9f3c257 构建一致。全程 USB 只供电，无串口操作或按键。上一槽保留此前验证过的 5.0.7，没有再次读闪存。13:17:47 已 withdraw --idle-reboot 和 unpublish。两个 bin URL 均回站点 HTML 200，不再返回镜像。13:17:55 网关 /opt/bian/releases/9f3c257 ready、device、bridge 真，motion 假，508 再握手且摘要相同。匿名发现/设备/Hub/陪伴页依次 403/401/401/200。以后按 docs/OTA_READINESS.md 手动发版，无需再接串口。已 VALID 后优先更高版本修复，本轮未做破坏性断电或回滚测试。下一步仍是听不到声音。12:42 主人确认唤醒但未听到，USB 单供电时 MAX98357A VIN 未实测。核对 web-design/wiring_master.html 和 rover/main/boards/bread-compact-wifi-lcd/config.h，先查功放电源、共地和使能，再查 I2S 与喇叭。保持动力隔离，禁止双路并供。第三方模型仍需先确认厂商费用。
+
+**2026-12-27 13:12** codex/bian-signed-ota / bef7ed1。5.0.8 源码 9f3c257，独立双构建一致、签名与原负载验证通过，签名文件 bian-508-9f3c257.signed.bin（本机 %LOCALAPPDATA%/BianV5/recovery-20261226）2625536 B SHA256 389885f76f027009dbad5278b442e10a114a6dc0c61622283705dac1c87aec1f，ELF d82fc19feb577f2c93053013074265da1bbe296f3c068c376215e99469f288b7。13:12:47 确认 507 VALID 空闲，已 stage 并 offer 5.0.8 --idle-reboot。尚未验收，勿断电或碰串口。验收后按 docs/OTA_READINESS.md withdraw 同参数再 unpublish。
+
+**2026-12-27 13:11** codex/bian-signed-ota / bef7ed1。已更新 docs/OTA_READINESS.md 和 rover/UPSTREAM.md，记录授权、双构建、离线签署、公网发布、回读、关窗及故障恢复。旧 HOLD 只适用历史迁移。等待 508 双构建。
+
+**2026-12-27 13:11** codex/bian-signed-ota / bef7ed1。SSH vultr-main 的 bian-device 已切 /opt/bian/releases/9f3c257，配置检查通过、设备认证重连、桥接在、运动关。回退须先撤报价，再还原 /opt/bian/stage-9f3c257/before.service 至 /etc/systemd/system/bian-device.service，daemon-reload 后 restart bian-device（回到 d81cff6）。发布脚本仍在 /opt/bian/stage-d81cff6。待实机 508。
+
+**2026-12-27 13:10** codex/bian-signed-ota 基线 bef7ed1。13:09:49 第二次 HTTPS 完整 2625536 B，13:10:21 实机认证回报 5.0.7 / 0x410000 / valid=1，bridge 在线禁动。首次 USB 仅授权，本次应用为无线下载。13:10:33 已 withdraw 和 unpublish 507，上一槽 506 保留。9f3c257 已通过网关身份关键测试，下一步切网关并验证不经串口的 508 空闲触发。未验证功放与语音。
+
+**2026-12-27 13:07** 13:07 实机正处于首次无线验证，尚未确认 5.0.7。准备第二次 5.0.8 完全远程验证，增加签署应用描述符中的 ELF 构建摘要回报，不能将其误作完整二进制文件 SHA256。仅在 5.0.7 已 VALID 并撤销旧报价后进行，不再通过串口启动下一轮。
+
+**2026-12-27 13:06** 13:05:07 /opt/bian/stage-d81cff6/rover_offer.py offer 5.0.7 在完整 HTTPS 内容核对后启用。13:05:32 USB 只读查到 seq 11/10 VALID，两槽签署匹配。13:06:07 grant-507 内存工具只写授权并回读，六项检查通过收到 NEW，复位 SPI 启动。云端 discovery_auth 累计 2，等待下载及启动确认。不要在更新中切断供电。13:05:05 UTC+8 的 GET 是发布预检，不属于实机。
+
+**2026-12-27 13:04** 13:04:48 设备网关 d81cff6 已切换并恢复握手，备份 /opt/bian/stage-d81cff6/before.service、before-ota.toml、before-ota.conf。新 scripts/rover_offer.py 仅部署运维用。5.0.7 (4ad8f63) 双构建相同，Windows DPAPI 签署、双端验签，签署后 2625536 字节，SHA256 c7f16f9e1373061eb02638c12bfa59ad8b8fc019dda9ecf167d21876ab1a71ee。已 stage 到 OpenResty 独立精确路径，公网 HEAD 200 长度一致，未开放报价。撤销按同目录脚本 withdraw 再 unpublish。待核对实机后一次性授权。
+
+**2026-12-27 13:02** 13:02 固件源码 4ad8f63 双构建中。RAM 专用编译 -DBIAN_GRANT_507=ON（WSL ~/bian-v5-stock/grant-507）已核实打开该标志，校验登记板身份、5.0.6 ota_0 VALID 后仅写入 release_url、release_ver、ota_channel。独立编译默认仍为旧工位工具，切勿混用。设备网关支持一次性空闲检查通知、版本和槽状态回报。tests/rover_release.cc 路径限制及 test_bian_identity 身份、升级提示、撤权测试通过。未写板未发布。
+
+**2026-12-27 13:00** 远程 OTA 优先。codex/bian-signed-ota 基线 bef7ed1，5.0.6 只接受板端预置版本和 HTTPS 地址，现网 1a2b728 无报价。5.0.7 候选以专用 signed-v5 通道和固定 HTTPS 同源路径限制 V5 三段版本，保留 IDF 同签名验证、严格递增、有效槽、试启动回滚、失败版本不重复。认证 WS 仅允许待机重启检查，实际下载仍须重新认证发现。新增运行版本、槽地址、VALID 回报。计划用一次 RAM 工具写入单板 5.0.7 授权后经 Wi-Fi 更新，不写应用槽、不动 eFuse。未发布，待构建、网关和实机。回退先撤报价，保留 5.0.6。
 
 **2026-12-27 12:46** 12:46:05 RAM 测试退出后正式固件已重新连回，hello=4，detector=1，wake_pct=16，mn_frames=112，设备及桥在线、禁动。复验发现 403、设备和桥 401、软件站点 200。未配置无线 OTA。下一步按独立测试听感区分声道配置与硬件供电。
 

@@ -204,6 +204,13 @@ class Gateway:
             identity.route(config["offer_release"]["url"], "https")
             if not re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,5}){2}", config["offer_release"]["version"]):
                 raise ValueError("invalid release version")
+            offer = config["offer_release"]
+            if "reboot_idle" in offer:
+                v = offer["version"]
+                if (type(offer["reboot_idle"]) is not bool
+                        or not re.fullmatch(r"5(?:[.](?:0|[1-9][0-9]{0,4})){2}", v)
+                        or offer["url"] != f"https://bian.hclogo.cn/bian/firmware/{v}.bin"):
+                    raise ValueError("invalid V5 release route")
         self.version = config.get("version", 1)
         if self.version not in (1, 2, 3):
             raise ValueError("unsupported protocol")
@@ -504,6 +511,7 @@ class Voice:
         self.uplink = "unknown"
         self.stages = dict(relative_end=0, overlong=0, empty=0, recognized=0, ignored=0, failed=0, synthesis_failed=0)
         self.discard_capture = False
+        self.hinted = False
         self.board_stats = None
         self.listens = self.replies = 0
         self.rx_frames = self.decoded_frames = self.playback_frames = 0
@@ -988,6 +996,20 @@ class Voice:
                         if type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff:
                             self.board_stats[k] = obj[k]
                     self.board_stats["at"] = int(time.time())
+                    version = obj.get("firmware")
+                    if (isinstance(version, str) and re.fullmatch(r"5[.][0-9]{1,5}[.][0-9]{1,5}", version)
+                            and type(obj.get("slot")) is int and obj["slot"] in (0x20000, 0x410000)
+                            and type(obj.get("valid")) is int and obj["valid"] in (0, 1)):
+                        self.board_stats.update(firmware=version, slot=obj["slot"], valid=obj["valid"])
+                        if isinstance(obj.get("elf"), str) and re.fullmatch(r"[0-9a-f]{64}", obj["elf"]):
+                            self.board_stats["elf"] = obj["elf"]
+                        offer = self.g.cfg.get("offer_release") or {}
+                        if (offer.get("reboot_idle") is True and self.g.registry and not self.hinted
+                                and obj["valid"] and obj["detector"] == 1 and self.valid()
+                                and tuple(map(int, version.split("."))) <
+                                tuple(map(int, offer["version"].split(".")))):
+                            self.hinted = True
+                            await self.send("ota_check", version=offer["version"])
                 continue
             if kind == "manual_ack":
                 self.control.receive(obj)
