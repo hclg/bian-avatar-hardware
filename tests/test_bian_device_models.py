@@ -234,3 +234,31 @@ class DeviceVoiceTurnReliability(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(seg2_cancelled)
         self.assertFalse(self.peer.pending_segments)
         self.assertEqual(self.peer.stages.get("cancelled", 0), 1)
+
+    async def test_keepalive_heartbeat_pong_and_numeric_event_log(self):
+        import io, json
+        self.assertEqual(bian_gateway.WS_HEARTBEAT, 10)
+        stats = dict(type="voice_stats", detector=1, local_frames=10, wakes=1, starts=1,
+                     captured=10, read_failed=0, encoded=1, sent=1, dropped=0, reconnects=0,
+                     firmware="5.0.12", slot=0x20000, valid=1)
+        await self.sock.send_json(stats)
+        pong = await self.sock.receive_json(timeout=2)
+        self.assertEqual(pong["type"], "pong")
+        self.assertEqual(pong["session_id"], self.peer.session)
+        # Verify numeric/reason-only event logger strips private text and credentials.
+        buf = io.StringIO()
+        with patch.object(bian_gateway.sys, "stderr", buf):
+            bian_gateway.log_event("ws_disconnect", code=1006, reason="timeout",
+                                   text="secret-speech", token="secret-tok",
+                                   device="aa:bb:cc", stages={"accepted": 1, "raw": "drop"},
+                                   board={"wakes": 3, "elf": "abcd", "firmware": "5.0.12"})
+        line = buf.getvalue().strip()
+        self.assertTrue(line.startswith("bian_event "))
+        payload = json.loads(line[len("bian_event "):])
+        self.assertEqual(payload["event"], "ws_disconnect")
+        self.assertEqual(payload["code"], 1006)
+        self.assertEqual(payload["reason"], "timeout")
+        self.assertEqual(payload["stages"], {"accepted": 1})
+        self.assertEqual(payload["board"], {"wakes": 3, "firmware": "5.0.12"})
+        for forbidden in ("secret-speech", "secret-tok", "aa:bb:cc", "abcd", "drop"):
+            self.assertNotIn(forbidden, line)

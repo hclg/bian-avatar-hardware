@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -31,6 +32,28 @@ from bian_limits import Deliveries
 from bian_speech import PendingSpeech
 from bian_worker import Lane, SpeechUnavailable
 from bian_providers import Providers, Unavailable
+
+WS_HEARTBEAT = 10
+
+
+def log_event(event, **fields):
+    """Emit numeric/reason-only telemetry to stderr. Never log text, identity or credentials."""
+    safe = {"event": str(event), "at": int(time.time())}
+    for k, v in fields.items():
+        if type(v) in (int, float, bool) or v is None:
+            safe[k] = v
+        elif isinstance(v, str) and k in ("reason", "status", "uplink", "firmware"):
+            safe[k] = v
+        elif isinstance(v, dict) and k in ("stages", "board"):
+            safe[k] = {
+                sk: sv for sk, sv in v.items()
+                if type(sv) in (int, float, bool) or (sk == "firmware" and isinstance(sv, str))
+            }
+    try:
+        sys.stderr.write("bian_event " + json.dumps(safe, separators=(",", ":"), sort_keys=True) + "\n")
+        sys.stderr.flush()
+    except OSError:
+        pass
 
 
 def status_question(text):
@@ -400,7 +423,7 @@ class Gateway:
         version = request.headers.get("Protocol-Version", "1")
         if version not in ("1", "2", "3"):
             raise web.HTTPBadRequest()
-        ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=20, compress=False)
+        ws = web.WebSocketResponse(max_msg_size=65536, heartbeat=WS_HEARTBEAT, compress=False)
         await ws.prepare(request)
         peer = Voice(self, ws, int(version))
         self.rover_events["ws_auth"] += 1
@@ -424,6 +447,9 @@ class Gateway:
             self.alias = self.pair_id(proof if self.registry else identity.digest(self.token))
             previous, self.active = self.active, peer
             self.rover_events["hello"] += 1
+            if self.registry:
+                log_event("ws_hello", ws_auth=self.rover_events["ws_auth"],
+                          hello=self.rover_events["hello"], uplink=peer.uplink, version=peer.version)
             self.link.control = peer.control
             if previous:
                 previous.control.invalidate()
@@ -431,9 +457,13 @@ class Gateway:
                 previous.cancel()
                 await previous.ws.close()
             await peer.read()
-        except (ValueError, TypeError, KeyError, TimeoutError, AttributeError):
+        except (ValueError, TypeError, KeyError, TimeoutError, AttributeError) as exc:
+            if self.registry:
+                log_event("ws_error", code=1002, reason=type(exc).__name__)
             await ws.close(code=1002)
-        except (ConnectionError, OSError):
+        except (ConnectionError, OSError) as exc:
+            if self.registry:
+                log_event("ws_error", code=1011, reason=type(exc).__name__)
             await ws.close(code=1011)
         finally:
             if peer.trace:
@@ -448,6 +478,12 @@ class Gateway:
                     received=peer.rx_frames, decoded=peer.decoded_frames, segments=peer.segments,
                     listens=peer.listens, replies=peer.replies, board=peer.board_stats,
                     stages=dict(peer.stages))
+                if self.registry:
+                    log_event("ws_disconnect", code=ws.close_code or 0,
+                              listens=peer.listens, received=peer.rx_frames,
+                              decoded=peer.decoded_frames, segments=peer.segments,
+                              replies=peer.replies, stages=dict(peer.stages),
+                              board=peer.board_stats or {})
             peer.control.invalidate()
             peer.cancel()
             if watcher:
@@ -1053,6 +1089,7 @@ class Voice:
                         if type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff:
                             self.board_stats[k] = obj[k]
                     self.board_stats["at"] = int(time.time())
+                    sent_ota_hint = False
                     version = obj.get("firmware")
                     if (isinstance(version, str) and re.fullmatch(r"5[.][0-9]{1,5}[.][0-9]{1,5}", version)
                             and type(obj.get("slot")) is int and obj["slot"] in (0x20000, 0x410000)
@@ -1066,7 +1103,11 @@ class Voice:
                                 and tuple(map(int, version.split("."))) <
                                 tuple(map(int, offer["version"].split(".")))):
                             self.hinted = True
+                            sent_ota_hint = True
                             await self.send("ota_check", version=offer["version"])
+                    if self.uplink == "button-half-v1" and not sent_ota_hint and not self.ws.closed:
+                        # Refresh board downlink liveness and bidirectional NAT mapping.
+                        await self.send("pong")
                 continue
             if kind == "manual_ack":
                 self.control.receive(obj)
@@ -1264,6 +1305,8 @@ class Voice:
         turn = self.g.meter.turn()
         asr_start = time.monotonic()
         status = "failed"
+        turn_reason = ""
+        device_voice = False
         was_cancelled = False
         try:
             evidence = {}
@@ -1335,6 +1378,7 @@ class Voice:
                     choice = timely
             if device_voice:
                 choice = device_address(text, choice)
+                turn_reason = choice.reason
                 if choice.reason == "aside":
                     self.last_reply = 0
             if device_voice and text.strip():
@@ -1542,6 +1586,10 @@ class Voice:
         finally:
             if audio and status in ("ignored", "unavailable", "failed"):
                 self.stages["ignored" if status == "ignored" else "failed"] += 1
+            if device_voice and self.g.registry:
+                log_event("voice_turn", status=status, reason=turn_reason or status,
+                          listens=self.listens, segments=self.segments, replies=self.replies,
+                          stages=dict(self.stages))
             turn.defer(status)
             if not was_cancelled and self.task is asyncio.current_task():
                 self._drain_pending()
