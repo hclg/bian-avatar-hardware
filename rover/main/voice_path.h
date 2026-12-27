@@ -33,6 +33,7 @@ class VoicePath {
 
 public:
     static constexpr const char* capability = "button-half-v1";
+    std::atomic<uint32_t> wake_pct{0}, mn_frames{0};
     std::atomic<uint32_t> cues{0}, outputs{0};
     std::atomic<uint32_t> local_frames{0}, wakes{0}, starts{0}, reconnects{0};
     static constexpr uint32_t window_ms = 30000; // Software privacy limit, never renewed by TTS.

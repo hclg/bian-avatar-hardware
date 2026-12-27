@@ -1,13 +1,12 @@
 #include "custom_wake_word.h"
 #include "audio_service.h"
 #include "system_info.h"
-#include "assets.h"
+#include "voice_path.h"
 
 #include <esp_log.h>
 #include <esp_mn_iface.h>
 #include <esp_mn_models.h>
 #include <esp_mn_speech_commands.h>
-#include <cJSON.h>
 
 #define TAG "CustomWakeWord"
 
@@ -34,77 +33,21 @@ CustomWakeWord::~CustomWakeWord() {
     }
 }
 
-void CustomWakeWord::ParseWakenetModelConfig() {
-    // Read index.json
-    auto& assets = Assets::GetInstance();
-    void* ptr = nullptr;
-    size_t size = 0;
-    if (!assets.GetAssetData("index.json", ptr, size)) {
-        ESP_LOGE(TAG, "Failed to read index.json");
-        return;
-    }
-    cJSON* root = cJSON_ParseWithLength(static_cast<char*>(ptr), size);
-    if (root == nullptr) {
-        ESP_LOGE(TAG, "Failed to parse index.json");
-        return;
-    }
-    cJSON* multinet_model = cJSON_GetObjectItem(root, "multinet_model");
-    if (cJSON_IsObject(multinet_model)) {
-        cJSON* language = cJSON_GetObjectItem(multinet_model, "language");
-        cJSON* duration = cJSON_GetObjectItem(multinet_model, "duration");
-        cJSON* threshold = cJSON_GetObjectItem(multinet_model, "threshold");
-        cJSON* commands = cJSON_GetObjectItem(multinet_model, "commands");
-        if (cJSON_IsString(language)) {
-            language_ = language->valuestring;
-        }
-        if (cJSON_IsNumber(duration)) {
-            duration_ = duration->valueint;
-        }
-        if (cJSON_IsNumber(threshold)) {
-            threshold_ = threshold->valuedouble;
-        }
-        if (cJSON_IsArray(commands)) {
-            for (int i = 0; i < cJSON_GetArraySize(commands); i++) {
-                cJSON* command = cJSON_GetArrayItem(commands, i);
-                if (cJSON_IsObject(command)) {
-                    cJSON* command_name = cJSON_GetObjectItem(command, "command");
-                    cJSON* text = cJSON_GetObjectItem(command, "text");
-                    cJSON* action = cJSON_GetObjectItem(command, "action");
-                    if (cJSON_IsString(command_name) && cJSON_IsString(text) && cJSON_IsString(action)) {
-                        commands_.push_back({command_name->valuestring, text->valuestring, action->valuestring});
-                        ESP_LOGD(TAG, "Private event");
-                    }
-                }
-            }
-        }
-    }
-    cJSON_Delete(root);
-}
-
-
 bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) {
     codec_ = codec;
     commands_.clear();
 
-    if (models_list == nullptr) {
-        language_ = "cn";
+    // The data partition supplies model weights, never V5 wake policy.
+    models_ = models_list;
+    if (!models_) {
         models_ = esp_srmodel_init("model");
         owns_models_ = models_ != nullptr;
-#ifdef CONFIG_CUSTOM_WAKE_WORD
-        threshold_ = CONFIG_CUSTOM_WAKE_WORD_THRESHOLD / 100.0f;
-        commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});
-#endif
-    } else {
-        models_ = models_list;
-        ParseWakenetModelConfig();
     }
-
 #ifdef CONFIG_CUSTOM_WAKE_WORD
-    if (commands_.empty()) {
-        threshold_ = CONFIG_CUSTOM_WAKE_WORD_THRESHOLD / 100.0f;
-        commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});
-        ESP_LOGI(TAG, "Using fallback custom wake word: %s (%s)", CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY);
-    }
+    threshold_ = CONFIG_CUSTOM_WAKE_WORD_THRESHOLD / 100.0f;
+    commands_.push_back({CONFIG_CUSTOM_WAKE_WORD, CONFIG_CUSTOM_WAKE_WORD_DISPLAY, "wake"});
+#else
+    return false;
 #endif
 
     if (models_ == nullptr || models_->num == -1) {
@@ -124,14 +67,17 @@ bool CustomWakeWord::Initialize(AudioCodec* codec, srmodel_list_t* models_list) 
     }
 
     multinet_ = esp_mn_handle_from_name(mn_name_);
+    if (!multinet_) return false;
     multinet_model_data_ = multinet_->create(mn_name_, duration_);
-    multinet_->set_det_threshold(multinet_model_data_, threshold_);
+    if (!multinet_model_data_) return false;
     input_buffer_.reserve(multinet_->get_samp_chunksize(multinet_model_data_));
     esp_mn_commands_clear();
     for (int i = 0; i < commands_.size(); i++) {
         esp_mn_commands_add(i + 1, commands_[i].command.c_str());
     }
     esp_mn_commands_update();
+    multinet_->set_det_threshold(multinet_model_data_, threshold_);
+    bian::voice_path().wake_pct = static_cast<uint32_t>(threshold_ * 100.f + .5f);
 
     multinet_->print_active_speech_commands(multinet_model_data_);
 #if CONFIG_SEND_WAKE_WORD_DATA
@@ -206,6 +152,7 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
 
         esp_mn_state_t mn_state = multinet_->detect(multinet_model_data_, input_buffer_.data());
 
+        ++bian::voice_path().mn_frames;
         if (mn_state == ESP_MN_STATE_DETECTED) {
             esp_mn_results_t *mn_result = multinet_->get_results(multinet_model_data_);
             for (int i = 0; i < mn_result->num && running_; i++) {

@@ -1,12 +1,26 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 10:15 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 12:46 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 12:46** 12:46:05 RAM 测试退出后正式固件已重新连回，hello=4，detector=1，wake_pct=16，mn_frames=112，设备及桥在线、禁动。复验发现 403、设备和桥 401、软件站点 200。未配置无线 OTA。下一步按独立测试听感区分声道配置与硬件供电。
+
+**2026-12-27 12:45** 12:45:15 双槽 11/10 均 VALID，5.0.6 ota_0 和 5.0.5 ota_1 与签署文件读回匹配，检查时未见持久化 output_volume 字段。RAM 独立测试 24 kHz、标准 I2S、32 位、双声道同样本，回报两次写完成，已硬复位。实听等待用户确认。回退须在 USB 独供电、动力隔离并核对注册板身份与签署镜像后用反向限定版本的 RAM 工具切回 5.0.5，不能直接改 otadata。
+
+**2026-12-27 12:43** 12:42:05 实机 wake_pct=16，mn_frames 持续增长。用户确认在叫它，触发一次、cue 提交一次、实际没听到。上行 487 帧均解码，6 段中 empty 5、recognized 1、ignored 6，replies 0；30 秒自动收音截止后自行重连。准备 USB 供电下 RAM 独立外放，WSL ~/bian-v5-stock/check-speaker-506，仅以 GPIO15/16/17 双声道输出固定合成“我在”两遍，测试不写闪存不录音，不能当声音已听到。
+
+**2026-12-27 12:41** 12:41:11 5.0.6 已写入 ota_0，两签署镜像读回均匹配，切换前引导记录 9/10 未变。12:41:42 RAM 工具六项检查通过，收到 NEW 并确认 SPI 启动。12:44:45 前不得复位。12:41:50 公开探测 discovery 403、device 与 hub 均 401、companion 200。当前新槽待握手和 VALID 验证。
+
+**2026-12-27 12:40** 12:40 网关已切至 /opt/bian/releases/1a2b728，哈希核验、--check 与待机检查通过，桥恢复、hello=1。回退用 /opt/bian/stage-1a2b728/before.service 恢复 bian-device.service 然后 daemon-reload 及重启。用户确认动力隔离且仅 USB 供电，COM15 芯片身份、分区、5.0.5 恢复镜像及记录 9/10 VALID 核对通过，备用槽写入中。
+
+**2026-12-27 12:39** 12:38:11 新断开快照 488 解码、segments=5、relative_end=4、empty=4、recognized=1、ignored=5、replies=0。未记录文本，不能认定忽略顺序。修复自动 Vosk 空段消耗唤醒许可，不延长 6 秒时限。test_empty_rover_segment_does_not_spend_or_renew_wake 和 numeric 通过。8249a59 固件双构建一致，两端签名和载荷核对通过，未写板。网关候选 8249a59 因切换时非待机未上线。SSH 核实 offer_release 关闭，rover/main/ota.cc 还要求预置 release_url/release_ver，不可仅开云端报价。普通 USB 接电脑时须关电池总开关，见 docs/bian_rover_kernel_architecture.md 第 91 行，不能仅凭驱动隔离或单个 1N5819 认定可双供电。
+
+**2026-12-27 12:36** codex/bian-wake-input 基线 cf3b8d6。12:34 网关 a93f30f 在线，本次及前次 wakes=0。COM15 已接、用户确认动力隔离。只核对本机加密备份资源分区 index 中 mn7 中文配置，1 个正确唤醒词，阈值 0.25。5.0.5 加载该配置覆盖固件 0.16，之前未核实。5.0.6 移除资源策略覆盖，仅使用编译词和阈值，在注册后设置阈值。新增 wake_pct 表示调用参数（非模型内部读回）和 mn_frames 处理帧计数。计划写 ota_0，保留 5.0.5 ota_1。待双构建、签署、部署、实机及误唤醒验证。
 
 **2026-12-27 10:15** 10:14:40 北京时间已在 vultr-main 上把 bian-device 从 d5581c0 切至 /opt/bian/releases/a93f30f。核对两个文件哈希、--check、待机后切换。10:15:00 实机自动重连成功，hello=1，bridge/device=true，motion=false，待机上传 0。匿名 discovery 403、设备和桥 401、companion 200。未刷机，未改桌面。回退将 /opt/bian/stage-a93f30f/before.service 恢复到 /etc/systemd/system/bian-device.service，systemctl daemon-reload 后重启 bian-device 并验握手。真机分句和听感待验。诊断看 /bian/uplink 或 ?last=1 内 stages.relative_end、overlong、empty、recognized、ignored、synthesis_failed 和 replies。
 
