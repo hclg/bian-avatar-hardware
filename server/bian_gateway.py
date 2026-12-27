@@ -22,7 +22,7 @@ import bian_owner
 import bian_status
 import bian_identity as identity
 from addressee_detector import NAME, command, compact, direct_stop, route
-from aiohttp import ClientError, WSMsgType, web
+from aiohttp import ClientSession, UnixConnector, ClientError, WSMsgType, web
 from bian_link import PAIRING_PROTOCOL, Broker, authenticated, record, secret
 from bian_media import Codec, Segment, UtteranceTooLong, frame, unframe
 from bian_meter import Meter
@@ -138,6 +138,11 @@ class ReadTurn:
 class Gateway:
     def __init__(self, config):
         self.cfg = config
+        if "device_models" in config and (config["device_models"] is not True or
+                not config.get("registry") or config.get("software_only") or config.get("text_input")
+                or config.get("address") != "enforce" or config.get("share_context")
+                or any(k in config for k in ("llm", "fallback", "ag", "qwen"))):
+            raise ValueError("expected registered voice-only shared model route")
         if type(config.get("voice_timing",False)) is not bool:
             raise ValueError("voice_timing must be boolean")
         self.software_only = config.get("software_only", False)
@@ -539,6 +544,7 @@ class Voice:
         self.status_calls = set()
         self.tools = set()
         self.history = []
+        self.speech_onset = None
         self.epoch = self.speaker = None
         self.block_shared = False
         self.last_reply = self.wake_until = self.read_until = self.read_revision = 0
@@ -896,6 +902,8 @@ class Voice:
             self.stages["relative_end"] += 1
         if segment.voice_ms and not segment.first_voiced_frame:
             segment.first_voiced_frame = self.rx_frames
+            if segment is self.segment:
+                self.speech_onset = time.monotonic()
             if segment is self.barge:
                 # An overlap is already the next utterance, even when it is
                 # echo. Its suffix must never seed a new conversation.
@@ -1119,11 +1127,13 @@ class Voice:
             if recognition:
                 recognition.cancel()
             return
-        self.task = asyncio.create_task(self.process(audio, text, recognition, brake, scan, stop, monitor, read=read, event=event))
+        self.task = asyncio.create_task(self.process(
+            audio, text, recognition, brake, scan, stop, monitor, read=read, event=event,
+            onset=self.speech_onset if audio else None))
         if recognition:
             self.task.add_done_callback(lambda _: recognition.cancel())
 
-    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None, *, read, event=None):
+    async def process(self, audio, text, recognition=None, brake=None, scan=None, stop=None, monitor=None, *, read, event=None, onset=None):
         # Keep SQLite off the WS reader. Redelivery after a gateway restart
         # must not spend a second budget slot or replay a pending proposal.
         if event is not None and text and not direct_stop(text) and self.g.delivery:
@@ -1189,6 +1199,18 @@ class Voice:
                 **evidence,
                 grants={"app"} if not limited and self.g.cfg.get("app") is True else (),
             )
+            device_voice = bool(audio and not limited and self.uplink == "button-half-v1"
+                                and self.g.cfg.get("device_models") and not self.g.providers.guard)
+            # Recognition can finish after the wake window. Only a complete chat
+            # utterance that actually started within it may inherit addressing.
+            if (device_voice and choice.reason == "expired" and onset is not None
+                    and 0 < self.wake_until - onset <= 6 and 0 <= now - onset <= 15):
+                timely = route(text, mode="enforce", wake=True, **evidence)
+                if timely.address == "YES" and timely.intent == "chat" and timely.reason == "direct":
+                    choice = timely
+            if device_voice:
+                reason = choice.reason if choice.reason in ("expired", "background", "direct", "aside") else "other"
+                self.stages[reason] = self.stages.get(reason, 0) + 1
             if (limited and not follow and choice.reason == "direct"
                     and not NAME.match(compact(text))):
                 read.explicit_until = max(self.wake_until, self.manual_until if self.manual else 0)
@@ -1319,7 +1341,19 @@ class Voice:
                     and not command(text).startswith("规划")):
                 status = "ignored"
                 return
-            reply, status = await self.respond(text, choice, turn, brake, event=event)
+            voice_chat = (device_voice and choice.address == "YES"
+                          and choice.intent == "chat" and choice.reason == "direct")
+            if voice_chat:
+                # Half duplex. Residual noise must not call submit() and cancel
+                # the answer. Abort and new listen still retire the active turn.
+                self.discard_capture = True
+                self.segment.clear()
+                if self.recognition:
+                    self.recognition.cancel()
+                    self.recognition = None
+                self.stages["accepted"] = self.stages.get("accepted", 0) + 1
+            reply, status = await self.respond(
+                text, choice, turn, brake, event=event, voice_chat=voice_chat)
             if self.playing:
                 await self.send("tts", state="stop")
                 self.playing = False
@@ -1340,6 +1374,8 @@ class Voice:
                 await self.say(reply, turn, display_only=True)
             self.last_reply = time.monotonic()
         except asyncio.CancelledError:
+            if audio:
+                self.stages["cancelled"] = self.stages.get("cancelled", 0) + 1
             status = "cancelled"
             raise
         except SpeechUnavailable:
@@ -1368,7 +1404,34 @@ class Voice:
             return "设备声明按键短会话，播报时不收音。请用现场急停。"
         return "按键和播报时的收音能力未确认。请用现场急停。"
 
-    async def respond(self, text, choice, turn, brake=None, *, event=None):
+    async def model_reply(self, text, turn):
+        if not self.g.registry or self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
+            raise Unavailable()
+        self.stages["model_start"] = self.stages.get("model_start", 0) + 1
+        name = "ag" if command(text).startswith("深度思考") else "qwen"
+        history = [dict(user=p["user"], reply=p["reply"]) for p in self.history[-2:]
+                   if p.get("provider") == name and time.monotonic() - p.get("at", 0) < 120]
+        try:
+            async with asyncio.timeout(16), ClientSession(
+                    connector=UnixConnector(path="/run/bian-models/chat.sock")) as client:
+                async with client.post("http://localhost/chat", allow_redirects=False,
+                                       json=dict(provider=name, text=text, history=history)) as response:
+                    if response.status == 429:
+                        turn.budget_denied += 1
+                    if response.status != 200:
+                        raise Unavailable()
+                    reply = (await response.json())["reply"]
+        except (TimeoutError, OSError, ClientError, ValueError, TypeError, KeyError):
+            raise Unavailable() from None
+        if not isinstance(reply, str) or not reply.strip() or len(reply) > 160:
+            raise Unavailable()
+        if self.g.active is not self or self.ws.closed or not self.valid() or self.block_shared:
+            raise asyncio.CancelledError()
+        self.stages[name + "_reply"] = self.stages.get(name + "_reply", 0) + 1
+        self.history = [*self.history[-1:], dict(user=text, reply=reply, provider=name, at=time.monotonic())]
+        return reply
+
+    async def respond(self, text, choice, turn, brake=None, *, event=None, voice_chat=False):
         g = self.g
         if choice.address == "ASK":
             return "你指的是哪一个？", "clarify"
@@ -1383,6 +1446,8 @@ class Voice:
         if (not choice.allowed or self.block_shared) and choice.intent != "chat":
             return "没有执行，请在电脑确认。", "denied"
         cmd = command(text)
+        if voice_chat and cmd in ("你好", "在吗", "你在吗"):
+            return "你好呀，今天想聊点什么？", "replied"
         if cmd in ("", "在吗", "在吗？", "你好", "你在吗"):
             return "我在。", "replied"
         quick = quick_reply(text) if choice.intent == "chat" else None
@@ -1450,6 +1515,8 @@ class Voice:
         try:
             if quick:
                 reply = quick[1]
+            elif voice_chat:
+                return await self.model_reply(text, turn), "replied"
             elif g.cfg.get("llm", {}).get("stream") and "history" not in shared:
 
                 async def sentence(chunk):

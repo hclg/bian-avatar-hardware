@@ -1,12 +1,32 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 13:18 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 13:43 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 13:43** codex/bian-voice-quality / 177ecaa。主人确认听到故事，但音质差，交互仍不自然。第二轮认证快照 13:38:23 Qwen 回复 1、板端累计输出 177。已听固定句合成、编解码对照和两款候选，未听到真实扬声器。参见 [V5 语音与模型](docs/V5_DEVICE_VOICE.md)，含 SSH、服务、发布、试听路径与开源项目取舍。新增远端 audition 子目录用于一次限资源 Kokoro 对比，未接入服务，保留 Melo。当前先查声音来源和分句延迟。无新固件或模型计费探针。
+
+**2026-12-27 13:38** codex/bian-voice-quality 基线 177ecaa。13:36:53 vultr-main bian-device 切 /opt/bian/releases/8a2e7ca。13:37:38 首轮实机已见 accepted=1、model_start=1、qwen_reply=1、replies=1、synthesis_failed=0、板端 outputs 0→126；13:37:43 断线快照 code=0，13:37:55 已重连握手、设备与桥在线、运动关。不能推断真人听清或多轮稳定。WPF 5.0.2+0cef51b 运行，EXE 提取星轨图标，本机和桌面两处快捷方式均指向正确图标。当前无 OTA 报价。网关回退先用 /opt/bian/stage-8a2e7ca/before.service 回到 ec2a754，完全关闭模型和语音变更须恢复 /opt/bian/stage-ec2a754/{before.service,before.toml} 至在役 unit、/etc/bian-device/gateway.toml，daemon-reload 后重启 bian-device，确认握手再停适配服务，勿改网页账本。
+
+**2026-12-27 13:36** codex/bian-voice-quality / 177ecaa。13:33:21 网关 ec2a754 与常驻人声上线，设备/桥在线。主人试问仍仅听“我在”。13:34:10 断线快照 486 帧全解码，8 段，2 个非空识别，0 回复。后段 submit 会取消在途处理，是否触发待计数确认。修正设备半双工已接受直接聊天后拒绝残余收音，以语音开始时间补判原 6 秒内开始的纯聊天，禁止延长工具权限。新增阶段计数，身份/模型关键测试通过。WPF 已正常退出旧版，启动器与本地及桌面 lnk 指向 0cef51b，旧 Hub 父进程已退出但子进程仍占 18110，已按精确路径和进程核实处理。回退备份 %LOCALAPPDATA%/BianV5/windows-pre-0cef51b.ps1。
+
+**2026-12-27 13:33** 13:32:36 实机 509 / 0x410000 VALID 且 ELF 与 5d4e9ae 签名构建匹配。13:32:45 已撤报价、关静态路径。首次 WPF --verify 缺输出目录，已关闭该验证进程并建目录重验通过，5.0.2+0cef51b 在 dist/0cef51b，尚未换启动器。下一步切 ec2a754 网关和常驻语音。
+
+**2026-12-27 13:31** codex/bian-voice-quality / 177ecaa。WPF 5.0.2 新增自绘星轨多尺寸 Art/Bian.ico（16 至 256px），项目嵌入 EXE，主窗口显式加载，托盘通过 ExtractAssociatedIcon 跟随。待 8.0.428 SDK 发布、验证、替换两个 V5 快捷方式图标和启动器。回退保留 dist/2f22a44。
+
+**2026-12-27 13:30** codex/bian-voice-quality / 177ecaa。提交 bian_gateway.py 与 bian_device_models.py 设备路由，显式 device_models=true、登记认证、语音直接寻址、禁共享与文字输入才走私有 socket。普通聊天 Qwen，“深度思考”前缀 AG，分模型只存近期两轮内存，不自动跨模型重试。问候本地短答。身份轮换与 test_bian_device_models（路由/上下文/429/撤权）通过。尚待网关上线与本人实听。
+
+**2026-12-27 13:29** codex/bian-voice-quality / 177ecaa。13:28 bian-models.service 在 /opt/bian/models-20261227 复用 9f3c257 Providers 和 /var/lib/bian-web-e102106/private/gateway.toml，providers.conf 只从在役 web unit 提取两个 LoadCredential 引用，不复制密钥。首启读配置失败，已补 SupplementaryGroups=bian-web-e102106，Unix socket 限 bian-device UID。合成问题走共享日限各 1 次返回 200，Qwen 0.695s，AG 3.725s，未核账单。待接网关，回退停用 bian-models。13:29:24 已开启 5.0.9 --idle-reboot，源码 5d4e9ae 双构建 PASS，SHA256 c1fc27fcb286a86ecd507d8d6fe547f20184d9e84deda4bba2df3be305f91908，ELF 26fde8198f7acebef16ae0885e6b88d6c65e0cac878338f3921c1ce1c7b1b26a。勿断电，等待槽 0x410000 VALID 并撤报价。
+
+**2026-12-27 13:27** codex/bian-voice-quality / 177ecaa。vultr-main 独立 bian-melo.service 已启用，scripts/melo.py 常驻、scripts/melo.sh 走 /run/bian-melo/voice.sock，进程禁网。固定短句输出 99372B 约 0.91s，RSS 等待另核。设备网关尚未切 TTS。回退先将网关换回原配置再 systemctl disable --now bian-melo。计划以同一 Web 配置和日限账本提供设备对话，仅授权已登记语音，默认 Qwen、明确深度思考走 AG，不转发录音。
+
+**2026-12-27 13:25** codex/bian-voice-quality 基线 177ecaa。主人要求直接共用模型架构。已在独立 venv 以 sherpa-onnx 1.12.40、numpy 1.26.4、MeloTTS zh_en 生成固定“我在。”，单声道 24kHz，峰值 14500，前后留 50/60ms。5.0.9 仅替换唤醒人声，待构建、OTA 和实听。模型压缩包 SHA256 826530766943389dad1512371db97997f51676922039268178105d79b5db8217，来自 k2-fsa/sherpa-onnx tts-models。试验脚本 scripts/melo.py 和 melo.sh 冷启 10 秒，不投入逐句使用。准备常驻版本。回退应用为 508。
+
+**2026-12-27 13:23** codex/bian-voice-quality 基线 177ecaa。主人确认能听到“我在”，人声机械。13:20:26 508 在线，cues=1、outputs=0、reconnects=2，当前连接 replies=0，勿将唤醒音算模型回复。机器人 /etc/bian-device/gateway.toml 无 llm/fallback、第三方日限 0、eSpeak NG。独立 bian-web-e102106 配置 Qwen/Qwen3-8B 日限 200，AG gemini-4-hydrogen-low 日限 20，匿名 models 各 401，未验证推理或费用。未迁移授权。vultr-main /opt/bian/voice-melo-20261227 暂存已验 SHA 的 sherpa-onnx vits-melo-tts-zh_en，独立 venv，系统缺 ensurepip，改用校验后 pip 25.3 wheel。未切服务，未 OTA。后续优先替换本地应答和网关人声，修 WPF 未嵌图标与 lnk 指向旧路径。
 
 **2026-12-27 13:18** codex/bian-signed-ota 基线 bef7ed1，实机远程 OTA 验收通过。13:12:58 开窗，507 在线空闲接收提示、自行重启、认证发现，13:16:45 第二次 GET 200 完整 2625536 B，13:17:37 认证回报 5.0.8 / 0x20000 / VALID，ELF 与下方 9f3c257 构建一致。全程 USB 只供电，无串口操作或按键。上一槽保留此前验证过的 5.0.7，没有再次读闪存。13:17:47 已 withdraw --idle-reboot 和 unpublish。两个 bin URL 均回站点 HTML 200，不再返回镜像。13:17:55 网关 /opt/bian/releases/9f3c257 ready、device、bridge 真，motion 假，508 再握手且摘要相同。匿名发现/设备/Hub/陪伴页依次 403/401/401/200。以后按 docs/OTA_READINESS.md 手动发版，无需再接串口。已 VALID 后优先更高版本修复，本轮未做破坏性断电或回滚测试。下一步仍是听不到声音。12:42 主人确认唤醒但未听到，USB 单供电时 MAX98357A VIN 未实测。核对 web-design/wiring_master.html 和 rover/main/boards/bread-compact-wifi-lcd/config.h，先查功放电源、共地和使能，再查 I2S 与喇叭。保持动力隔离，禁止双路并供。第三方模型仍需先确认厂商费用。
 
