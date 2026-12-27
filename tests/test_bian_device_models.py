@@ -1,9 +1,13 @@
 import unittest
 import asyncio
+import time
 from types import SimpleNamespace as NS
 from unittest.mock import patch, MagicMock, AsyncMock
+import bian_gateway
 from bian_gateway import Voice, speech_parts
 from bian_providers import Unavailable
+import test_bian_runtime as rt
+import test_bian_names as names
 
 
 class DeviceChat(unittest.IsolatedAsyncioTestCase):
@@ -58,3 +62,175 @@ class DeviceChat(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.CancelledError):
             await task
         self.assertTrue(closed.is_set())
+
+
+class DeviceVoiceTurnReliability(unittest.IsolatedAsyncioTestCase):
+    client, connect, add_hub = rt.Offline.client, rt.Offline.connect, rt.Offline.add_hub
+    pair, post = rt.Offline.pair, rt.Offline.post
+
+    async def asyncSetUp(self):
+        await rt.Offline.asyncSetUp(self)
+        await names.Status.start(self)
+        self.now = 1000.0
+        clock = self.enterContext(patch.object(bian_gateway, "time", wraps=time))
+        clock.monotonic.side_effect = lambda: self.now
+        self.peer = self.g.active
+        self.peer.uplink = "button-half-v1"
+        self.g.cfg["device_models"] = True
+        self.g.cfg["share_context"] = False
+        self.g.cfg["asr"] = {"engine": "vosk"}
+        self.g.providers.read_only = False
+        self.g.providers.guard = None
+        self.replies = []
+
+        async def fake_model(text, turn):
+            return f"收到：{text}"
+
+        async def fake_say(text, turn, **kw):
+            self.peer.replies += 1
+            self.replies.append(text)
+
+        self.peer.model_reply = fake_model
+        self.peer.say = fake_say
+
+    async def open_wake(self):
+        before = self.peer.listens
+        await self.sock.send_json(dict(type="listen", state="detect"))
+        async with asyncio.timeout(2):
+            while self.peer.listens == before:
+                await asyncio.sleep(0.01)
+
+    async def test_trailing_noise_does_not_cancel_inflight_vosk_segment(self):
+        await self.open_wake()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        seg2_cancelled = False
+
+        async def finish1():
+            started.set()
+            await release.wait()
+            return "给我说个故事"
+
+        async def finish2():
+            return ""
+
+        def cancel2():
+            nonlocal seg2_cancelled
+            seg2_cancelled = True
+
+        rec1 = NS(finish=finish1, greeting=False, readback="", brake=False, cancel=lambda: None)
+        rec2 = NS(finish=finish2, greeting=False, readback="", brake=False, cancel=cancel2)
+        self.peer.speech_onset = self.now + 2
+        await self.peer.submit(audio=bytes(3200), recognition=rec1)
+        await asyncio.wait_for(started.wait(), 1)
+        # Trailing room-noise segment arrives while segment 1 is still in Vosk.
+        self.now += 3
+        self.peer.speech_onset = self.now
+        await self.peer.submit(audio=bytes(3200), recognition=rec2)
+        self.assertEqual(len(self.peer.pending_segments), 1)
+        release.set()
+        await self.peer.task
+        self.assertTrue(seg2_cancelled)
+        self.assertFalse(self.peer.pending_segments)
+        self.assertEqual(self.peer.stages.get("cancelled", 0), 0)
+        self.assertEqual(self.peer.stages.get("expired", 0), 0)
+        self.assertEqual(self.peer.stages.get("accepted", 0), 1)
+        self.assertEqual(self.replies, ["收到：给我说个故事"])
+
+    async def test_queued_valid_segment_runs_after_early_empty_segment(self):
+        await self.open_wake()
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def finish1():
+            started.set()
+            await release.wait()
+            return ""
+
+        async def finish2():
+            return "今天天气怎么样"
+
+        rec1 = NS(finish=finish1, greeting=False, readback="", brake=False, cancel=lambda: None)
+        rec2 = NS(finish=finish2, greeting=False, readback="", brake=False, cancel=lambda: None)
+        self.peer.speech_onset = self.now + 1
+        await self.peer.submit(audio=bytes(3200), recognition=rec1)
+        await asyncio.wait_for(started.wait(), 1)
+        self.now += 2
+        self.peer.speech_onset = self.now
+        await self.peer.submit(audio=bytes(3200), recognition=rec2)
+        t1 = self.peer.task
+        release.set()
+        await t1
+        # Segment 2 should have been drained automatically after empty segment 1.
+        self.assertIsNot(self.peer.task, t1)
+        await self.peer.task
+        self.assertEqual(self.peer.stages.get("cancelled", 0), 0)
+        self.assertEqual(self.peer.stages.get("expired", 0), 0)
+        self.assertEqual(self.peer.stages.get("empty", 0), 1)
+        self.assertEqual(self.peer.stages.get("accepted", 0), 1)
+        self.assertEqual(self.replies, ["收到：今天天气怎么样"])
+
+    async def test_wake_window_accepts_ten_second_pause_and_caps_renewal(self):
+        await self.open_wake()
+        self.assertEqual(self.peer.wake_until, 1020.0)
+        self.assertEqual(self.peer.wake_cap, 1030.0)
+        # Pause 10 seconds after wake cue before speaking.
+        self.now += 10.0
+        self.peer.speech_onset = self.now
+
+        async def finish():
+            self.now += 1.5
+            return "你能听见我说话吗"
+
+        rec = NS(finish=finish, greeting=False, readback="", brake=False, cancel=lambda: None)
+        await self.peer.submit(audio=bytes(3200), recognition=rec)
+        await self.peer.task
+        self.assertEqual(self.peer.stages.get("cancelled", 0), 0)
+        self.assertEqual(self.peer.stages.get("expired", 0), 0)
+        self.assertEqual(self.peer.stages.get("accepted", 0), 1)
+        self.assertEqual(self.replies, ["收到：你能听见我说话吗"])
+
+    async def test_voiced_frames_renew_wake_window_up_to_thirty_second_cap(self):
+        from bian_media import Codec, frame
+        await self.open_wake()
+        dev = Codec(rt.OPUS, self.peer.codec.duration, device=True)
+        self.addCleanup(dev.close)
+        voiced = (bytes.fromhex("001f") * 30 + bytes.fromhex("00e1") * 30) * 96
+        packets = [frame(self.peer.version, p) for p in dev.encode(voiced)]
+        # User starts speaking 15 seconds after wake cue.
+        self.now += 15.0
+        for p in packets[:3]:
+            self.peer.receive_audio(p, self.peer.segment)
+        self.assertGreaterEqual(self.peer.segment.voice_ms, 120)
+        self.assertEqual(self.peer.wake_until, 1025.0)
+        # Even at t=26s, renewal never exceeds the 30-second hardware cap.
+        self.now = 1024.5
+        self.peer.receive_audio(packets[3], self.peer.segment)
+        self.assertEqual(self.peer.wake_until, 1030.0)
+        self.peer.segment.clear()
+
+    async def test_explicit_rewake_or_abort_cancels_queued_and_active_turns(self):
+        await self.open_wake()
+        started = asyncio.Event()
+        seg2_cancelled = False
+
+        async def finish1():
+            started.set()
+            await asyncio.Future()
+
+        def cancel2():
+            nonlocal seg2_cancelled
+            seg2_cancelled = True
+
+        rec1 = NS(finish=finish1, greeting=False, readback="", brake=False, cancel=lambda: None)
+        rec2 = NS(finish=AsyncMock(return_value="第二句"), greeting=False, readback="", brake=False, cancel=cancel2)
+        await self.peer.submit(audio=bytes(3200), recognition=rec1)
+        await asyncio.wait_for(started.wait(), 1)
+        t1 = self.peer.task
+        await self.peer.submit(audio=bytes(3200), recognition=rec2)
+        self.assertEqual(len(self.peer.pending_segments), 1)
+        await self.open_wake()
+        await asyncio.gather(t1, return_exceptions=True)
+        self.assertTrue(seg2_cancelled)
+        self.assertFalse(self.peer.pending_segments)
+        self.assertEqual(self.peer.stages.get("cancelled", 0), 1)
