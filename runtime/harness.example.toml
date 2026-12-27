@@ -1,0 +1,65 @@
+# Bian Independent Agent Harness configuration example (no secrets in this file).
+# Inject upstream credentials via Windows DPAPI / environment variables only.
+
+host = "127.0.0.1"
+port = 18115
+model_alias = "bian-harness"
+database = "data/harness.sqlite"
+max_steps = 5
+max_history_turns = 8
+request_timeout = 28.0
+max_tokens = 700
+temperature = 0.3
+
+# Optional loopback bearer auth for /v1/* endpoints:
+# local_key_env = "BIAN_HARNESS_LOCAL_KEY"
+
+# Progressive-disclosure Skill directories (scans for **/SKILL.md)
+skill_dirs = ["runtime/skills"]
+
+[primary]
+url = "https://api.siliconflow.cn/v1"
+model = "Qwen/Qwen3-8B"
+key_env = "BIAN_HARNESS_API_KEY"
+daily_limit = 200
+timeout = 15.0
+extra_body = { enable_thinking = false }
+
+[fallback]
+url = "https://ag1.hclogo.cn/v1"
+model = "gemini-4-hydrogen-low"
+key_env = "BIAN_HARNESS_FALLBACK_KEY"
+daily_limit = 50
+timeout = 20.0
+
+[orca]
+enabled = true
+timeout = 12.0
+# binary = "C:\\Users\\HCLG\\AppData\\Local\\Programs\\Orca\\resources\\bin\\orca.exe"
+
+# Phase 2.2 Wake-on-LAN & Remote Power extension slot (L3 confirmation gated)
+[wol]
+enabled = false
+# [[wol.hosts]]
+# name = "home-workstation"
+# mac = "AA:BB:CC:DD:EE:FF"
+# broadcast = "192.168.1.255"
+# port = 9
+# description = "主力台式机"
+
+# Declarative allowlisted CLI tools (strict argv exec, no shell=True)
+# [[cli_tools]]
+# name = "git_status"
+# description = "Check git status in a fixed repository"
+# command = ["git", "status", "-sb"]
+# cwd = "C:\\Users\\HCLG\\Projects\\bian-avatar-hardware"
+# tier = "L1"
+# timeout = 5.0
+
+# Standard MCP servers (JSON-RPC 2.0 over http or stdio)
+# [[mcp_servers]]
+# name = "local-tools"
+# transport = "http"
+# url = "http://127.0.0.1:18200/mcp"
+# tier = "L2"
+# enabled = false

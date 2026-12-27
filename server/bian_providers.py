@@ -554,6 +554,17 @@ class Providers:
         llm = cfg.get("llm",{})
         if "text_profile" in llm and not companion_channel(cfg):
             raise ValueError("companion requires local non-streaming software chat or standalone PC")
+        if "harness" in llm:
+            if type(llm["harness"]) is not bool:
+                raise ValueError("llm.harness must be boolean")
+            if llm["harness"]:
+                if (cfg.get("role") != "hub" or llm.get("cloud") is True
+                        or "text_profile" in llm or not llm.get("url")
+                        or not endpoint(llm).startswith(("http://127.0.0.1", "http://[::1]"))):
+                    raise ValueError("harness requires a local loopback hub llm")
+                for opt, lo, hi in (("max_tokens", 64, 4096), ("max_chars", 180, 8000)):
+                    if opt in llm and (type(llm[opt]) is not int or not lo <= llm[opt] <= hi):
+                        raise ValueError(f"invalid llm.{opt} for harness")
         self.budget = DailyLimit(cfg)
         self.page_remote = "gateway_inference" in cfg
         self.model_free = cfg.get("gateway_inference")=="off"
@@ -812,21 +823,33 @@ class Providers:
         finally:
             turn.record(k, "estimated" if cloud else "local", characters=n)
 
-    async def chat(self, text, history, turn, sentence=None, *, primary_only=False, companion=False):
+    async def chat(self, text, history, turn, sentence=None, *, primary_only=False, companion=False, session_id=None):
+        llm_cfg = self.cfg.get("llm", {})
+        harness_mode = (
+            primary_only
+            and not companion
+            and sentence is None
+            and self.cfg.get("role") == "hub"
+            and llm_cfg.get("harness") is True
+            and not llm_cfg.get("cloud")
+        )
+        max_chars = int(llm_cfg.get("max_chars", 1600)) if harness_mode else 180
+        req_max_tokens = int(llm_cfg.get("max_tokens", 700)) if harness_mode else 128
         instruction="中文简短回答。只有对话权限，不能声称已执行任何操作。"
         if companion:
             if not primary_only or sentence is not None or not companion_channel(self.cfg):
                 raise Unavailable()
             instruction="你只能用文字交流。请结合上下文，用自然、具体的中文简短回应，尊重用户最新的要求。"
-        messages = [dict(role="system", content=instruction)]
+        messages = [] if harness_mode else [dict(role="system", content=instruction)]
+        hist_cap = max_chars if harness_mode else 300
         for old in history[-2:]:
             messages.extend(
                 [
-                    dict(role="user", content=old["user"][:300]),
-                    dict(role="assistant", content=old["reply"][:300]),
+                    dict(role="user", content=old["user"][:hist_cap]),
+                    dict(role="assistant", content=old["reply"][:hist_cap]),
                 ]
             )
-        messages.append(dict(role="user", content=bian_dialogue.prompt(text,history) if primary_only else text))
+        messages.append(dict(role="user", content=bian_dialogue.prompt(text,history) if primary_only and not harness_mode else text))
         if companion and any(re.search(r"<\|(?:im_start|im_end|endoftext)\|>",m["content"]) for m in messages):
             raise Unavailable()
         attempted = None
@@ -844,8 +867,8 @@ class Providers:
             if key is None:
                 continue
             attempted = identity
-            text_only = primary_only and not cloud and sentence is None
-            limit = self.text_timeout if text_only else self.timeout
+            text_only = primary_only and not cloud and sentence is None and not harness_mode
+            limit = self.text_timeout if (primary_only and not cloud and sentence is None) else self.timeout
             emitted = False
             try:
                 if cfg.get("stream") is True:
@@ -858,7 +881,7 @@ class Providers:
                             part = choice.get("delta", {}).get("content") or ""
                             if not isinstance(part, str):
                                 raise Unavailable()
-                            part = part[: 180 - len(answer)]
+                            part = part[: max_chars - len(answer)]
                             answer += part
                             pending += part
                             if (
@@ -870,19 +893,22 @@ class Providers:
                                 await sentence(pending.strip())
                                 pending = ""
 
+                    body = dict(
+                        model=cfg["model"],
+                        messages=messages,
+                        max_tokens=req_max_tokens,
+                        stream=True,
+                        stream_options={"include_usage": True},
+                    )
+                    if harness_mode and session_id:
+                        body["user"] = session_id
                     async with asyncio.timeout(limit):
                         await request(
                             cfg,
                             "/chat/completions",
                             on_event=receive,
                             attempt=turn.events[key],
-                            json=dict(
-                                model=cfg["model"],
-                                messages=messages,
-                                max_tokens=128,
-                                stream=True,
-                                stream_options={"include_usage": True},
-                            ),
+                            json=body,
                         )
                     if not answer.strip():
                         raise Unavailable()
@@ -890,15 +916,18 @@ class Providers:
                         emitted = True
                         await sentence(pending.strip())
                     return text_answer(answer.strip(), text_only)
+                body = dict(
+                    model=cfg["model"], messages=messages, max_tokens=req_max_tokens, stream=False
+                )
+                if harness_mode and session_id:
+                    body["user"] = session_id
                 async with asyncio.timeout(limit):
                     data = json.loads(
                         await request(
                             cfg,
                             "/chat/completions",
                             attempt=turn.events[key],
-                            json=dict(
-                                model=cfg["model"], messages=messages, max_tokens=128, stream=False
-                            ),
+                            json=body,
                         ), object_pairs_hook=unique
                     )
                 turn.tokens(key, data.get("usage"))
@@ -906,7 +935,7 @@ class Providers:
                     return companion_answer(data["choices"][0])
                 answer = data["choices"][0]["message"]["content"]
                 if isinstance(answer, str) and answer.strip():
-                    return text_answer(answer.strip()[:180], text_only)
+                    return text_answer(answer.strip()[:max_chars], text_only)
             except (
                 aiohttp.ClientError,
                 TimeoutError,
