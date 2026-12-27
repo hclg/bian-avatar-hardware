@@ -71,7 +71,6 @@ private:
     std::condition_variable wake_word_cv_;
 
     void FeedSamples(const int16_t* data, size_t samples, bool mono);
-    void ParseWakenetModelConfig();
 };
 
 #endif

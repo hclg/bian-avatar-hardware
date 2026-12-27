@@ -1,12 +1,14 @@
 # 彼岸 V5 · AI 接手文件
 
-更新于 2026-12-27 10:15 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
+更新于 2026-12-27 12:36 北京时间。每次变更同步本文件。新会话先读本文件、AGENTS.md、docs/V5_RELEASE.md，按当前任务查看对应源码。不要重复从头审计。用户要求节省额度，默认只跑关键测试。
 
 ## 当前结论与接手第一步
 
 目标是独立运行的彼岸。正式发行只使用单仓 Gateway、Windows Hub、WPF、Rover。不得重新依赖相邻小智、WSL、旧转发、GCP 隧道或小智插件。兼容协议名如 /xiaozhi/v1/ 不代表仍依赖该服务。原程序只作过渡和回退。用户允许安装和切换，验收后才清旧依赖。未授权发消息、读取私人健康或位置数据、执行行驶。刷机由独立 OTA 会话协调，禁止争用实机。
 
 ## 最新进度与下一步（优先于旧快照）
+
+**2026-12-27 12:36** codex/bian-wake-input 基线 cf3b8d6。12:34 网关 a93f30f 在线，本次及前次 wakes=0。COM15 已接、用户确认动力隔离。只核对本机加密备份资源分区 index 中 mn7 中文配置，1 个正确唤醒词，阈值 0.25。5.0.5 加载该配置覆盖固件 0.16，之前未核实。5.0.6 移除资源策略覆盖，仅使用编译词和阈值，在注册后设置阈值。新增 wake_pct 表示调用参数（非模型内部读回）和 mn_frames 处理帧计数。计划写 ota_0，保留 5.0.5 ota_1。待双构建、签署、部署、实机及误唤醒验证。
 
 **2026-12-27 10:15** 10:14:40 北京时间已在 vultr-main 上把 bian-device 从 d5581c0 切至 /opt/bian/releases/a93f30f。核对两个文件哈希、--check、待机后切换。10:15:00 实机自动重连成功，hello=1，bridge/device=true，motion=false，待机上传 0。匿名 discovery 403、设备和桥 401、companion 200。未刷机，未改桌面。回退将 /opt/bian/stage-a93f30f/before.service 恢复到 /etc/systemd/system/bian-device.service，systemctl daemon-reload 后重启 bian-device 并验握手。真机分句和听感待验。诊断看 /bian/uplink 或 ?last=1 内 stages.relative_end、overlong、empty、recognized、ignored、synthesis_failed 和 replies。
 

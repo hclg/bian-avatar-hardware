@@ -984,7 +984,7 @@ class Voice:
                           "read_failed", "encoded", "sent", "dropped", "reconnects")
                 if all(type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff for k in fields):
                     self.board_stats = {k: obj[k] for k in fields}
-                    for k in ("cues", "outputs"):
+                    for k in ("cues", "outputs", "wake_pct", "mn_frames"):
                         if type(obj.get(k)) is int and 0 <= obj[k] <= 0xffffffff:
                             self.board_stats[k] = obj[k]
                     self.board_stats["at"] = int(time.time())
